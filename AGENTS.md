@@ -9037,7 +9037,7 @@ parando os "pets" de propósito.
 ### O estado do aparelho no fim da sessão
 
 O X55 ficou com o **kernel construído à mão** a partir deste patch
-(`Image` md5 `f76a5f51…`, `sha256 f76a5f51…`) por cima do rootfs de `64b7d0d`, e
+(`Image` md5 `f76a5f51…`, sha256 `4a43e398…`) por cima do rootfs de `64b7d0d`, e
 o `/etc/giochi/build-info.txt` continua dizendo `commit=64b7d0d` — o carimbo é do
 rootfs, não do kernel. A imagem do CI com o patch corrige isso sozinha: basta
 gravar. O `Image.bom` (kernel prístino) foi apagado do `/boot` de propósito, para
