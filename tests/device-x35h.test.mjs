@@ -74,7 +74,16 @@ test("sem rádio: nenhum driver de Wi-Fi/BT no fragmento", async () => {
 
 test("os patches declarados existem e são os do X35H", async () => {
   const device = await loadDevice("powkiddy-x35h");
-  assert.ok(Array.isArray(device.kernelPatches) && device.kernelPatches.length === 2);
+  // Os dois patches do aparelho (DTS e painel) mais o do panfrost, que é comum
+  // aos três handhelds com GPU (issue #9). O que este teste protege é o
+  // CONTEÚDO: patch do aparelho é só o que é do aparelho.
+  assert.ok(Array.isArray(device.kernelPatches) && device.kernelPatches.length >= 2);
+  for (const obrigatorio of [
+    "patches/0001-giochi-system-x35h-dts.patch",
+    "patches/0002-giochi-system-x35h-panel-st7703.patch",
+  ]) {
+    assert.ok(device.kernelPatches.includes(obrigatorio), `${obrigatorio} saiu da lista`);
+  }
   for (const patchPath of device.kernelPatches) {
     const text = await readFile(path.join(DIR, patchPath), "utf8");
     assert.match(text, /^diff --git /m, `${patchPath} não é um diff`);

@@ -1,0 +1,187 @@
+drm/panfrost: manter a GPU ligada durante o reset e nao reenviar job
+quando o reset falha
+
+Dois defeitos no caminho de reset, medidos no Powkiddy X55 (RK3566,
+Mali-G52, kernel 6.12.0) com um job de GPU que estoura o timeout.
+
+1. O RESET ACESSA REGISTRADOR DE GPU DESLIGADA.
+
+   panfrost_reset() chama drm_sched_stop(), que zera os contadores de
+   credito dos schedulers; panfrost_job_is_idle() passa a devolver true.
+   Em seguida o laco de limpeza faz pm_runtime_put_noidle() por job preso,
+   liberando as referencias tomadas em panfrost_job_hw_submit(). A contagem
+   chega a zero e o nucleo de runtime PM pode enfileirar um idle
+   assincrono - que agora suspende o device, porque "esta ocioso".
+
+   O suspend desliga a GPU (panfrost_gpu_power_off + power domain), e o
+   panfrost_device_reset() logo abaixo le GPU_INT_RAWSTAT num device sem
+   alimentacao. O acesso aborta:
+
+     Internal error: synchronous external abort: 0000000096000010 [#1] PREEMPT SMP
+     pc : panfrost_gpu_soft_reset+0x70/0x1e0
+     Workqueue: panfrost-reset drm_sched_job_timedout
+
+   (o +0x70 e' exatamente o `ldr w2, [x2]` que le GPU_INT_RAWSTAT; as
+   escritas anteriores sao posted e nao reportam o abort.)
+
+   O Oops mata o kworker do panfrost-reset com os schedulers parados, entao
+   a fence do job nunca e' sinalizada e o app fica preso em
+   dma_fence_default_wait para sempre.
+
+   Reproduzido de forma deterministica no mesmo aparelho forcando a
+   suspensao antes do reset: o sistema inteiro trava, e nao so' a GPU.
+
+   Correcao: segurar uma referencia de runtime PM do inicio ao fim do
+   reset, devolvida depois da ultima escrita de registrador.
+
+2. O RESET FALHO ERA IGNORADO.
+
+   panfrost_device_reset() descartava o erro do soft reset, e
+   panfrost_reset() seguia para drm_sched_resubmit_jobs() - reescrevendo
+   registradores de job numa GPU que nao voltou, o que deixa os jobs sem
+   fence. Agora o erro e' devolvido; sem resubmissao, o drm_sched_start()
+   cancela os jobs pendentes e sinaliza as fences com -ECANCELED, que e' o
+   que faz o app terminar com erro em vez de travar.
+
+   A sequencia de recuperacao (power_on + mmu_reset + interrupcoes)
+   permanece identica a do upstream, inclusive quando o soft reset falha:
+   so' a resubmissao e' condicionada.
+
+Medido no X55 em 01/12/2026 (issue #9 do GIOCHI-SYSTEM).
+diff --git a/drivers/gpu/drm/panfrost/panfrost_device.c b/drivers/gpu/drm/panfrost/panfrost_device.c
+index a45e4ad..9a5f803 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_device.c
++++ b/drivers/gpu/drm/panfrost/panfrost_device.c
+@@ -394,20 +394,34 @@ bool panfrost_exception_needs_reset(const struct panfrost_device *pfdev,
+ 	return false;
+ }
+ 
+-void panfrost_device_reset(struct panfrost_device *pfdev)
++int panfrost_device_reset(struct panfrost_device *pfdev)
+ {
+-	panfrost_gpu_soft_reset(pfdev);
++	int ret;
++
++	ret = panfrost_gpu_soft_reset(pfdev);
+ 
++	/*
++	 * A recuperacao abaixo continua identica ao que o driver sempre fez,
++	 * inclusive quando o soft reset estoura: religar a GPU, reprogramar a
++	 * MMU e reabilitar as interrupcoes. O valor devolvido serve so' para o
++	 * chamador decidir se ainda adianta reenviar os jobs pendentes.
++	 */
+ 	panfrost_gpu_power_on(pfdev);
+ 	panfrost_mmu_reset(pfdev);
+ 	panfrost_job_enable_interrupts(pfdev);
++
++	return ret;
+ }
+ 
+ static int panfrost_device_runtime_resume(struct device *dev)
+ {
+ 	struct panfrost_device *pfdev = dev_get_drvdata(dev);
++	int ret;
++
++	ret = panfrost_device_reset(pfdev);
++	if (ret)
++		dev_err(dev, "GPU reset failed on runtime resume: %d\n", ret);
+ 
+-	panfrost_device_reset(pfdev);
+ 	panfrost_devfreq_resume(pfdev);
+ 
+ 	return 0;
+diff --git a/drivers/gpu/drm/panfrost/panfrost_device.h b/drivers/gpu/drm/panfrost/panfrost_device.h
+index cffcb0a..7d903fa 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_device.h
++++ b/drivers/gpu/drm/panfrost/panfrost_device.h
+@@ -207,7 +207,7 @@ int panfrost_unstable_ioctl_check(void);
+ 
+ int panfrost_device_init(struct panfrost_device *pfdev);
+ void panfrost_device_fini(struct panfrost_device *pfdev);
+-void panfrost_device_reset(struct panfrost_device *pfdev);
++int panfrost_device_reset(struct panfrost_device *pfdev);
+ 
+ extern const struct dev_pm_ops panfrost_pm_ops;
+ 
+diff --git a/drivers/gpu/drm/panfrost/panfrost_job.c b/drivers/gpu/drm/panfrost/panfrost_job.c
+index df49d37..1b03197 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_job.c
++++ b/drivers/gpu/drm/panfrost/panfrost_job.c
+@@ -634,7 +634,7 @@ panfrost_reset(struct panfrost_device *pfdev,
+ 	u32 js_state, js_state_mask = 0xffffffff;
+ 	unsigned int i, j;
+ 	bool cookie;
+-	int ret;
++	int ret, get_ret, reset_ret;
+ 
+ 	if (!atomic_read(&pfdev->reset.pending))
+ 		return;
+@@ -702,8 +702,32 @@ panfrost_reset(struct panfrost_device *pfdev,
+ 	memset(pfdev->jobs, 0, sizeof(pfdev->jobs));
+ 	spin_unlock(&pfdev->js->job_lock);
+ 
+-	/* Proceed with reset now. */
+-	panfrost_device_reset(pfdev);
++	/*
++	 * Segura o device ligado ate' o fim do reset.
++	 *
++	 * O laco acima devolve as referencias de runtime PM tomadas no submit e
++	 * drm_sched_stop() ja' zerou os contadores de credito dos schedulers,
++	 * entao panfrost_job_is_idle() passa a responder "ocioso". Um pedido de
++	 * idle assincrono pode suspender o device nesse instante e desligar a
++	 * GPU; o primeiro readl de panfrost_gpu_soft_reset() (GPU_INT_RAWSTAT)
++	 * entao aborta com synchronous external abort, o kworker do
++	 * panfrost-reset morre e a fence do job nunca e' sinalizada - o app
++	 * fica preso em dma_fence_default_wait para sempre.
++	 *
++	 * A referencia so' e' devolvida no fim da funcao, depois de todas as
++	 * escritas de registrador: resubmissao e reabilitacao das interrupcoes
++	 * tambem nao podem acontecer com o device suspenso.
++	 */
++	get_ret = pm_runtime_resume_and_get(pfdev->dev);
++	if (get_ret) {
++		dev_err(pfdev->dev, "Failed to resume device for GPU reset: %d\n",
++			get_ret);
++		reset_ret = get_ret;
++	} else {
++		reset_ret = panfrost_device_reset(pfdev);
++		if (reset_ret)
++			dev_err(pfdev->dev, "GPU reset failed: %d\n", reset_ret);
++	}
+ 
+ 	/* panfrost_device_reset() unmasks job interrupts, but we want to
+ 	 * keep them masked a bit longer.
+@@ -719,11 +743,19 @@ panfrost_reset(struct panfrost_device *pfdev,
+ 	 * while resubmitting jobs because the job submission logic will
+ 	 * allocate memory with the GFP_KERNEL flag which can trigger memory
+ 	 * reclaim and exposes a lock ordering issue.
++	 *
++	 * So' reenvia se a GPU voltou: reenviar sobre uma GPU que falhou no
++	 * reset so' reescreve registradores de job num device morto, e os jobs
++	 * nunca completam. Sem o reenvio o drm_sched_start() logo abaixo
++	 * cancela os jobs pendentes e sinaliza as fences com -ECANCELED - o
++	 * app termina com erro em vez de esperar para sempre.
+ 	 */
+-	dma_fence_end_signalling(cookie);
+-	for (i = 0; i < NUM_JOB_SLOTS; i++)
+-		drm_sched_resubmit_jobs(&pfdev->js->queue[i].sched);
+-	cookie = dma_fence_begin_signalling();
++	if (!reset_ret) {
++		dma_fence_end_signalling(cookie);
++		for (i = 0; i < NUM_JOB_SLOTS; i++)
++			drm_sched_resubmit_jobs(&pfdev->js->queue[i].sched);
++		cookie = dma_fence_begin_signalling();
++	}
+ 
+ 	/* Restart the schedulers */
+ 	for (i = 0; i < NUM_JOB_SLOTS; i++)
+@@ -735,6 +767,9 @@ panfrost_reset(struct panfrost_device *pfdev,
+ 		  GENMASK(NUM_JOB_SLOTS - 1, 0));
+ 
+ 	dma_fence_end_signalling(cookie);
++
++	if (!get_ret)
++		pm_runtime_put_autosuspend(pfdev->dev);
+ }
+ 
+ static enum drm_gpu_sched_stat panfrost_job_timedout(struct drm_sched_job

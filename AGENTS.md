@@ -8929,3 +8929,118 @@ removida quando a p3 já tem conteúdo, com teste.
 São dois números, e quem responde a pergunta de espaço precisa dos dois. O
 estado vai em `/run/giochi/userdata` porque a resposta tem de morar onde a
 pergunta aparece — no aparelho, sem `df` e sem adivinhação.
+
+## 49. O reset do panfrost que matava o kworker — e a correção que travava o aparelho (01/12/2026)
+
+Issue #9: um jogo de terceiro (SuperTuxKart do itch.io, build `linux-arm64`)
+trava a GPU, o caminho de reset do panfrost dá Oops, e o app fica preso em
+`dma_fence_default_wait` **para sempre**.
+
+```text
+[1012.555977] panfrost fde60000.gpu: gpu sched timeout, js=0, config=0x7300,
+              status=0x8, head=0x19834980, tail=0x19834980
+[1013.294566] panfrost fde60000.gpu: Panfrost Dump: BO has no sgt, cannot dump
+[1013.295617] Internal error: synchronous external abort: 0000000096000010 [#1]
+[1013.299979] pc : panfrost_gpu_soft_reset+0x70/0x1e0
+[1013.308453]  panfrost_reset+0x19c/0x354
+[1013.309190]  drm_sched_job_timedout+0x74/0x118
+```
+
+### O `+0x70` é a prova, não a pista
+
+Desmontando o `vmlinux` do build que roda no aparelho:
+
+```text
+ffff8000809a8a14:  ldr  x1, [x19, #32]     ; pfdev->iomem
+ffff8000809a8a18:  add  x2, x1, #0x20
+ffff8000809a8a1c:  ldr  w2, [x2]           ; ← GPU_INT_RAWSTAT (+0x70)
+```
+
+É a **primeira leitura** de registrador do soft reset. As escritas anteriores
+(`GPU_INT_MASK`, `GPU_INT_CLEAR`, `GPU_CMD`) são posted e não reportam o abort;
+a leitura é síncrona e leva o `synchronous external abort`. Ou seja: **o device
+não estava respondendo.**
+
+### O mecanismo
+
+`panfrost_reset()` chama `drm_sched_stop()`, que zera os contadores de crédito
+dos schedulers → `panfrost_job_is_idle()` passa a devolver true. O laço de
+limpeza faz `pm_runtime_put_noidle()` por job preso, liberando as referências
+tomadas em `panfrost_job_hw_submit()`. A contagem chega a zero e o núcleo de
+runtime PM pode enfileirar um idle **assíncrono** — que agora suspende o device,
+porque "está ocioso". O suspend desliga a GPU, e o `panfrost_device_reset()`
+seguinte lê registrador de GPU sem alimentação.
+
+O Oops mata o kworker do `panfrost-reset` **com os schedulers parados**: a fence
+do job nunca é sinalizada e o app espera para sempre.
+
+### O segundo defeito, e o que ele custava
+
+`panfrost_device_reset()` devolvia `void` e descartava o erro do soft reset. O
+`panfrost_reset()` seguia para `drm_sched_resubmit_jobs()` — reescrevendo
+registradores de job numa GPU que não voltou. Agora o erro é propagado e a
+resubmissão só acontece quando o reset deu certo; sem ela, o
+`drm_sched_start()` cancela os jobs pendentes e **sinaliza as fences com
+`-ECANCELED`**. É o que faz o app terminar com erro em vez de travar.
+
+### A primeira versão do patch travava o aparelho — e o teste é que contou
+
+A correção óbvia é "segurar uma referência de runtime PM em volta do reset". A
+primeira versão devolvia essa referência **logo depois** do
+`panfrost_device_reset()`:
+
+```c
+	reset_ret = ret ? ret : panfrost_device_reset(pfdev);
+	if (!ret)
+		pm_runtime_put_autosuspend(pfdev->dev);
+	job_write(pfdev, JOB_INT_MASK, 0);      /* ← device possivelmente suspenso */
+	... drm_sched_resubmit_jobs(...)        /* ← idem */
+```
+
+`pm_runtime_put_autosuspend()` com o atraso já vencido (50 ms) suspende o device
+**na chamada**. As escritas seguintes caem num device desligado — o **mesmo**
+abort, uma linha abaixo. Resultado medido: o aparelho travou inteiro na rodada
+seguinte, e não só a GPU.
+
+A referência agora sobrevive até a **última** escrita de registrador do reset, e
+o `if (!get_ret)` (e não `!reset_ret`) é o que evita vazar a referência quando o
+reset falha — com `reset_ret`, a GPU nunca mais suspenderia.
+
+### O que foi medido, kernel por kernel
+
+| Kernel | Resultado no X55 |
+| --- | --- |
+| prístino | **24 tentativas** de travar a GPU **sem** o abort aparecer |
+| prístino + suspensão forçada antes do reset | sistema inteiro travou |
+| patch, reset normal | `reset_ret=0`, device ativo com 1 referência, fence em ~590 ms, 6/6 rodadas |
+| patch, reset forçado a falhar | `GPU reset failed: -110`, app volta em **568 ms** |
+| prístino, reset forçado a falhar | app **nunca** volta (morto no `timeout`) e o watchdog reiniciou o aparelho |
+
+Os dois "forçados" são kernels de diagnóstico com **uma linha** inserida de
+propósito, não versionada. Eles existem porque a corrida natural é estreita: o
+reset leva ~60 ms e o idle assíncrono precisa cair dentro dessa janela. Forçar a
+suspensão foi o que transformou "acho que é isso" em mecanismo medido.
+
+### Três ferramentas que ficaram
+
+| Peça | Para quê |
+| --- | --- |
+| `scripts/gpu-hang.c` + `.sh` | força um job de GPU que nunca termina (shader em laço infinito por uniforme) e diz se a fence voltou |
+| `tests/panfrost-reset.test.mjs` | 6 casos: invariante por `CONFIG_DRM_PANFROST=y`, cópias byte a byte, ordem get→reset→…→put, `get_ret` na devolução, recuperação incondicional, e `patch --dry-run` no tarball |
+| watchdog de hardware | `setsid sh -c 'exec 3>/dev/watchdog; while :; do printf x >&3; sleep 5; done'` — se a CPU travar, o SoC reinicia em ~43 s |
+
+O watchdog não é do produto: é **ferramenta de bancada**. Sem ele, cada
+travessão custava um reboot na mão e um pedido a quem estava com o aparelho. Com
+ele, um teste que trava o kernel se recupera sozinho em ~80 s — verificado
+parando os "pets" de propósito.
+
+### O que NÃO foi provado
+
+- **que o SuperTuxKart passe a rodar.** O que se provou é o caminho de reset com
+  um job que não termina — o mesmo estado em que ele chegou. Se o jogo volta a
+  travar, agora ele morre com erro em vez de pendurar o sistema.
+- **a corrida natural.** Em 24 tentativas o abort não apareceu; o que o patch
+  garante é o invariante (o device não pode suspender durante o reset), não uma
+  taxa de reprodução.
+- **o reset falhando por hardware de verdade.** O caminho foi exercitado com
+  falha injetada, que é o que dá para fazer sem GPU quebrada.

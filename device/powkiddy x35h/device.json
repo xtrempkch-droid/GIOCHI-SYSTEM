@@ -36,6 +36,7 @@
   "docs": "README.md",
   "kernelPatches": [
     "patches/0001-giochi-system-x35h-dts.patch",
-    "patches/0002-giochi-system-x35h-panel-st7703.patch"
+    "patches/0002-giochi-system-x35h-panel-st7703.patch",
+    "patches/0003-panfrost-reset-pm-e-falha.patch"
   ]
 }

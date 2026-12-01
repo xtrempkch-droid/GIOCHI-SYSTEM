@@ -40,6 +40,7 @@ import "./build-device-vars.test.mjs";
 import "./sha256sums.test.mjs";
 import "./rk3326-legacy-boot.test.mjs";
 import "./joypad-driver.test.mjs";
+import "./panfrost-reset.test.mjs";
 import "./bootsplash.test.mjs";
 import "./chave-da-loja.test.mjs";
 import "./godot.test.mjs";

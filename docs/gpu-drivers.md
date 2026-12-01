@@ -330,6 +330,79 @@ pixel de volta antes de publicar o número. Teste que não escreveu nada sai com
 
 ---
 
+## 7-A. O driver esperado, e o que acontece quando um app estoura o timeout
+
+**O driver esperado é o panfrost, e só ele.** `CONFIG_DRM_PANFROST=y` (não `=m`)
+nos três aparelhos com GPU, preso em `tests/gpu-drivers.test.mjs` e
+`tests/onboard-drivers.test.mjs`. O `libmali` da ARM não está na imagem (§15 do
+AGENTS), e o `softpipe`/`swrast` do Mesa só aparece como **sintoma** de que o
+panfrost não assumiu — a `GL_VERSION` é a mesma nos dois casos (§12.51).
+
+### Apps que trazem o próprio SDL2
+
+Medido em 01/12/2026 com o SuperTuxKart do itch.io (build `linux-arm64`): o
+pacote traz o próprio `libSDL2-2.0.so.0`, e ele **não tem KMSDRM**
+(`grep -c kmsdrm` = 0 no binário). Mesmo assim o app cria contexto EGL — pelo
+`renderD128`, sem nunca abrir o `card0`.
+
+Consequência prática: **todo** app que usa GLES passa pelo panfrost, tenha ele
+KMSDRM ou não. Não há "outro driver" para onde cair. O `opengles2` do launcher e
+o GLES de um app empacotado são o mesmo driver e o mesmo hardware; o que muda é
+quem é dono do `card0` (e o KMSDRM ser exclusivo, §12.72).
+
+Isso importa para diagnosticar: "o jogo travou a GPU" não é "o jogo usou um
+driver errado". É trabalho de GPU de verdade, e o que o sistema tem de garantir é
+que **um app não derrube o kernel** — nem fique pendurado para sempre.
+
+### O caminho de reset, depois da correção (issue #9)
+
+Um job que estoura o timeout leva o driver a `panfrost_reset()`. Duas coisas
+eram erradas ali, e as duas só apareciam **com hardware travado**:
+
+| Defeito | Efeito medido no X55 | Correção |
+| --- | --- | --- |
+| o reset tocava registrador de GPU **desligada** | `synchronous external abort` em `panfrost_gpu_soft_reset+0x70` (a leitura de `GPU_INT_RAWSTAT`), matando o kworker do `panfrost-reset` | `pm_runtime_resume_and_get()` em volta do reset |
+| o erro do reset era descartado | o driver seguia e ressubmetia jobs numa GPU morta, e a fence nunca era sinalizada | erro propagado; sem resubmissão, o `drm_sched_start()` cancela e sinaliza com `-ECANCELED` |
+
+O efeito para quem usa: um app que travar a GPU agora **morre com erro** em vez
+de ficar em `dma_fence_default_wait` para sempre. O sistema continua, e o
+launcher volta pela `respawn` do `giochi-init`.
+
+O patch é `panfrost-reset-pm-e-falha.patch`, em `device/<aparelho>/patches/`
+(idêntico nos três, preso por hash em `tests/panfrost-reset.test.mjs`).
+
+#### A referência de PM tem de durar até a ÚLTIMA escrita de registrador
+
+A primeira versão do patch devolvia a referência logo depois do
+`panfrost_device_reset()` — e **travava o aparelho inteiro** na rodada seguinte.
+`pm_runtime_put_autosuspend()` com o atraso já vencido (50 ms) suspende o device
+**na chamada**, e as escritas que vêm depois do reset — `JOB_INT_MASK`, a
+resubmissão dos jobs, a reabilitação das interrupções — caem num device
+desligado. É o mesmo abort, uma linha abaixo.
+
+Regra que fica: em `panfrost_reset()`, nada toca registrador depois do `put`.
+
+#### Como isso foi medido, e o que não foi
+
+| Kernel | O que aconteceu no X55 |
+| --- | --- |
+| prístino | 24 tentativas de travar a GPU **sem** o abort aparecer — a corrida é estreita (o reset leva ~60 ms) |
+| prístino + suspensão forçada antes do reset | sistema inteiro travou |
+| patch, reset OK | `reset_ret=0`, device ativo com 1 referência, fence sinalizada em ~590 ms |
+| patch, reset forçado a falhar | `GPU reset failed: -110` e o app volta em 568 ms |
+| prístino, reset forçado a falhar | o app **nunca** volta, e o watchdog de hardware reiniciou o aparelho |
+
+O "suspensão forçada" e o "reset forçado a falhar" são kernels de diagnóstico,
+com uma linha inserida de propósito e **não** versionada: são a contraprova que
+o caminho normal não dá, porque a corrida depende de o idle assíncrono cair
+dentro dos ~60 ms do reset.
+
+O que **não** foi provado: que um app de terceiro qualquer que estoure o timeout
+passe a se comportar bem. O que se provou é o caminho de reset — com o job que
+não termina, que é o mesmo estado em que o SuperTuxKart chegou.
+
+---
+
 ## 8. Referências
 
 - [`../scripts/gpu-bench.c`](../scripts/gpu-bench.c) — o benchmark e cada

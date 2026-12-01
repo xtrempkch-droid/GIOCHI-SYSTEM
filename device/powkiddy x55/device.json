@@ -36,6 +36,7 @@
   "docs": "README.md",
   "kernelPatches": [
     "patches/0001-giochi-system-x55-dts.patch",
-    "patches/0002-giochi-system-x55-btn-mode.patch"
+    "patches/0002-giochi-system-x55-btn-mode.patch",
+    "patches/0003-panfrost-reset-pm-e-falha.patch"
   ]
 }
