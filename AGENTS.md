@@ -8741,7 +8741,10 @@ coberto por nenhum dos ramos.
 
 Crescer a TABELA não cresce o que o **kernel** enxerga. O `mkfs`/`resize2fs`
 operam sobre o device, e a partição estava em uso (o rootfs é uma das partições
-do mesmo disco): o kernel recusa re-ler a tabela com `EBUSY`. O script antigo
+do mesmo disco): o kernel **pode** recusar re-ler a tabela com `EBUSY` — e o
+script antigo nem pedia a re-leitura nem conferia, então operava com o tamanho
+que o kernel tinha no boot (medido em 01/12/2026: nesta placa o `partx -u` do
+caminho novo funcionou; o adiamento é a reserva). O script antigo
 gravava o MBR e chamava `mkfs.exfat` **na mesma passada**, sem conferir nada —
 o `mkfs` formatava os **704 MiB** que o kernel ainda via, e a imagem nascia com
 o filesystem menor que a partição. Pior: `partprobe` **não existe** nesta
@@ -8798,6 +8801,48 @@ a colisão. Os casos novos:
 `tests/userdata-particao.test.mjs` ganhou quatro casos para o arquivo de estado:
 os dois tamanhos iguais (sem aviso), divergentes (aviso com a correção), `sem
 partição → montado=0`, e `/user` **já montado** também escreve o estado.
+
+### MEDIDO NA X55 em 01/12/2026 — o aparelho do relato, `main-2459559`
+
+A X55 foi liberada e reproduziu **o número da issue, byte a byte**:
+
+```text
+mmcblk1p3   120761344 KiB (115,2 GiB)    ← igual ao relato
+df /user       718848 KiB (702 MiB)      ← igual ao relato
+```
+
+Três caminhos, os três medidos nesta placa:
+
+| Caminho | Como foi provocado | Resultado |
+| --- | --- | --- |
+| **só o filesystem** (o da issue) | esvaziei a p3 (24 arquivos, backup no host, md5 conferido) e rodei o script | `704 MiB → 117931 MiB`; partição = volume = `120761344` KiB |
+| **primeiro boot completo** | encolhi a entrada da p3 no MBR para 1441792 setores, `partx -u`, `mkfs.exfat` de 704 MiB → estado de cartão novo | tabela cresceu, **`partx -u` funcionou**, `mkfs` no tamanho NOVO — no mesmo boot |
+| **adiamento** (kernel não re-lê) | mesma preparação, com `partx`/`partprobe`/`blockdev` fora do PATH | tabela cresceu, avisou `o kernel ainda vê a partição com 704 MiB`, e **NÃO formatou** |
+
+O terceiro é o que importa: é o defeito da issue. O script antigo chamava o
+`mkfs` na mesma passada e formatava o tamanho que o kernel via — 704 MiB dentro
+de uma partição de 115 GiB. O novo **confere** e adia. O "próximo boot" foi
+verificado com reboot de verdade: o kernel leu a tabela nova e o script cresceu
+o filesystem sozinho.
+
+Depois de tudo, com os apps restaurados: **PASS 44 · WARN 1 · FAIL 0 · SKIP 1**
+(o WARN é a bateria ausente, que é verdadeira nesta unidade), p1/p2 do MBR
+intactas (LBA e tamanho iguais), assinatura `55AA` no lugar, launcher no ar.
+
+#### O que a placa desmentiu na documentação: `EBUSY` não é regra
+
+O §48 (abaixo) afirmava que crescer a tabela de um disco **com partição em uso**
+falha com `EBUSY`. **Medido: nesta placa `partx -u` funcionou** com o rootfs
+montado, e o ajuste saiu no mesmo boot. O `EBUSY` é uma possibilidade, não uma
+certeza — e o diagnóstico da issue continua válido por outro motivo: o script
+antigo **nunca pedia a re-leitura nem conferia**, então operava com o tamanho
+que o kernel tinha no instante do boot, independentemente de a re-leitura
+funcionar ou não.
+
+É a diferença entre "a re-leitura falhou" e "ninguém perguntou". A segunda é a
+causa real, e é por isso que a correção é **conferir o sysfs**, não "tratar o
+EBUSY". Quem lê este documento precisa saber que o caminho ideal (mesmo boot) é
+o normal quando as ferramentas existem — o adiamento é reserva.
 
 ### MEDIDO NO APARELHO em 01/12/2026 — R35S, imagem `main-2459559`
 
@@ -8857,20 +8902,26 @@ removida quando a p3 já tem conteúdo, com teste.
 
 ### O que CONTINUA não provado
 
-- **O caminho "kernel não releu a tabela"** (tabela cresce e o kernel segue com
-  o tamanho antigo) exige uma imagem **recém-gravada** — a p3 deste aparelho já
-  estava no tamanho final. Está coberto pelo teste de integração com sysfs
-  falso, mas **não** foi medido em hardware. É o caminho do primeiro boot de um
-  cartão novo, e ele é o desenho de segurança exatamente para o caso da issue.
-- **A re-leitura da tabela** (`partx -u`/`partprobe`/`blockdev --rereadpt`) não
-  foi exercitada no hardware: o R35S não tem `partx` nem `blockdev`, e a tabela
-  já estava certa. O caminho "conferir e adiar" é o que funciona quando ela
-  falha, e esse está coberto.
 - **O Explorer do Windows** atribuindo letra à p3 continua não medido (§46).
-- **A imagem no cartão do R35S agora diverge do build**: o script corrigido foi
-  instalado à mão em `/etc/init.d/S20userdata` (é o que permitiu medir o
-  caminho de boot). O próximo build do `main` já o inclui; gravar de novo
-  reescreve o rootfs e o comportamento é o mesmo.
+- **O `flash-sd.sh --grow` num cartão de verdade, com a p3 exFAT.** O `--grow`
+  só cresce ext4 (exFAT não tem resize no host); num cartão p3 exFAT ele avisa
+  e não cresce, e o primeiro boot faz o trabalho. Esse aviso não foi observado
+  num cartão real — foi medido no script (`tests/flash-grow.test.mjs`) e o
+  caminho do aparelho foi medido pelos dois lados (tabela e filesystem).
+- **Cartão com `--user-fs ext4` no aparelho**: o `resize2fs` do ramo ext4 foi
+  exercitado num arquivo real (100 MiB → 200 MiB, `Block count` 25600 → 51200)
+  e no teste de integração, mas não num cartão ext4 físico.
+- **A imagem no cartão da X55 agora diverge do build**: o script corrigido foi
+  instalado à mão em `/etc/init.d/S20userdata` (é o que permitiu medir o boot
+  real). O próximo build do `main` já o inclui; gravar de novo reescreve o
+  rootfs e o comportamento é o mesmo. Idem para o cartão do R35S.
+
+### O que DEIXOU de ser pendência (medido em 01/12/2026)
+
+| Antes | Agora |
+| --- | --- |
+| "o caminho 'kernel não releu a tabela' não foi medido em hardware" | **medido na X55**, com `partx`/`partprobe`/`blockdev` fora do PATH: o script cresceu a tabela, avisou e **não** formatou com o tamanho velho; o reboot seguinte completou |
+| "a re-leitura da tabela não foi exercitada no hardware" | **medida**: na X55 o `partx -u` funcionou com o rootfs montado, e o ajuste saiu no mesmo boot |
 
 ### Regra que fica
 

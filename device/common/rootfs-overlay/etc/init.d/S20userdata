@@ -357,8 +357,9 @@ so_numero() {
 
 # Pede ao kernel para reler a tabela, tentando as ferramentas que a imagem
 # pode ter. NÃO é garantido: com partição do disco em uso (o rootfs é) o
-# kernel pode recusar com EBUSY. Quem chama CONFERE o tamanho no sysfs depois
-# e decide — nunca assume que funcionou.
+# kernel PODE recusar com EBUSY — medido em 01/12/2026: no X55 o `partx -u`
+# funcionou, no R35S as três ferramentas não existem. Por isso quem chama
+# CONFERE o tamanho no sysfs depois e decide — nunca assume que funcionou.
 reler_tabela() {
     _disco="$1"; _nome="$2"; _antigo="$3"
     _agora="$(setores_do_kernel "$_nome" 2>/dev/null || true)"
@@ -422,10 +423,11 @@ crescer_particao_dados() {
     # ── o que o KERNEL enxerga hoje, e o que os arquivos alcançam ────────────
     #
     # O tamanho da tabela NÃO é o que `mkfs`/`resize2fs` usam: eles operam
-    # sobre o device, e o kernel pode continuar vendo o tamanho antigo
-    # (partição em uso recusa re-ler a tabela com EBUSY). Foi assim que a X55
-    # ficou com 115 GiB de partição e 702 MiB de exFAT (issue #8): o script
-    # antigo gravava a tabela e chamava o `mkfs` na mesma passada, sem conferir.
+    # sobre o device, e o kernel pode continuar vendo o tamanho antigo. Foi
+    # assim que a X55 ficou com 115 GiB de partição e 702 MiB de exFAT
+    # (issue #8): o script antigo gravava a tabela e chamava o `mkfs` na MESMA
+    # passada, sem pedir re-leitura e sem conferir — medido em 01/12/2026 que o
+    # `partx -u` funciona nesta placa, mas ninguém o chamava.
     _parte_setores="$(setores_do_kernel "$_nome" 2>/dev/null || true)"
     case "$_parte_setores" in ''|*[!0-9]*) _parte_setores="$_lba_tam" ;; esac
     _parte_kib=$(( _parte_setores / 2 ))

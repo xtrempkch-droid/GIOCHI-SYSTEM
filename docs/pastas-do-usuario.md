@@ -181,7 +181,8 @@ que a partição está desmontada, e crescer exige isso.
 
 O passo 5 é o que faltava (issue #8). Crescer a TABELA não cresce o que o
 **kernel** enxerga: com a partição em uso (o rootfs é uma delas), o kernel
-recusa re-ler a tabela com `EBUSY`. O `mkfs`/`resize2fs` seguintes operam sobre o
+pode recusar re-ler a tabela com `EBUSY` — e o script antigo nem pedia nem
+conferia. O `mkfs`/`resize2fs` seguintes operam sobre o
 tamanho VELHO — foi assim que a X55 ficou com 115 GiB de partição e 702 MiB de
 filesystem. Agora, se o kernel não releu, o script **não toca no filesystem** e
 avisa; o ajuste acontece no próximo boot, quando o kernel lê a tabela nova na
