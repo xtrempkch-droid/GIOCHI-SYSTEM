@@ -209,8 +209,9 @@ exFAT e FAT **não têm ferramenta de resize** — nem no Linux, nem no upstream
 isso o script monta a partição, confere que só há as quatro pastas, o marcador
 `giochi-user` e o `LEIA-ME.txt`, e só então reformata.
 
-Se houver **qualquer** arquivo do usuário — um save, uma música — o script **não
-mexe** e avisa os DOIS tamanhos (o do filesystem e o da partição):
+Se houver **qualquer** arquivo do usuário — um save, uma música, o
+`.config/giochi/language` que o launcher grava — o script **não mexe em nada**
+(nem na tabela de partições) e avisa os DOIS tamanhos:
 
 ```text
 S20userdata:   AVISO: a p3 é exfat e crescer exigiria reformatar
@@ -241,16 +242,42 @@ A cada boot o `S20userdata` escreve **`/run/giochi/userdata`**:
 device=/dev/mmcblk1p3
 tipo=exfat
 montado=1
-particao_kib=120761344      # o que o cartão oferece
-filesystem_kib=718848       # o que os arquivos alcançam (o que o df mostra)
-usado_kib=6048
-livre_kib=712800
+particao_kib=29789696       # o que o cartão oferece
+filesystem_kib=29789696     # o VOLUME do filesystem (superbloco)
+usado_kib=544               # df
+livre_kib=29784032          # df
 ```
 
-Os dois primeiros números respondem perguntas diferentes, e é a diferença entre
-eles que explica o `df` pequeno num cartão grande. Campo vazio = não deu para
-medir; nunca um zero inventado. Sem partição de dados, o arquivo tem só
-`montado=0`.
+`particao_kib` e `filesystem_kib` respondem perguntas diferentes — e são
+**comparáveis entre si**, porque os dois vêm do mesmo tipo de fonte (tabela de
+partições e superbloco). É a diferença entre eles que explica o `df` pequeno num
+cartão grande.
+
+**O `df` não entra nessa conta, e o aparelho mostrou por quê** (01/12/2026): o
+`df` reporta o espaço **utilizável para arquivos**, que é sempre menor que o
+volume — a FAT e as regiões de boot moram dentro dele, e o ext4 reserva 5% para
+o root por padrão. Num exFAT de 29 GiB a diferença é de ~5 MiB; num ext4 do
+mesmo tamanho, ~1,4 GiB. Por isso `usado_kib`/`livre_kib` vêm do `df` (é o que
+ele responde bem) e o tamanho vem do superbloco.
+
+### A conferência certa
+
+```console
+$ cat /proc/partitions | grep mmcblk1p3     # KiB da partição
+$ df -k /user | tail -1                     # KiB utilizáveis
+```
+
+Os dois **não** são iguais: o `df` é menor pelo metadado do filesystem. Quem tem
+de bater é o tamanho da partição com o **volume**:
+
+```console
+# exFAT: VolumeLength (offset 72) x bytes/setor (offset 108)
+$ dd if=/dev/mmcblk1p3 bs=1 skip=72 count=4 | od -An -tu4 -N4
+59579392            # setores de 512 -> 29789696 KiB == a partição
+```
+
+Campo vazio no arquivo de estado = não deu para medir; nunca um zero inventado.
+Sem partição de dados, o arquivo tem só `montado=0`.
 
 **O crescimento só acontece na p3 do cartão do sistema.** O segundo cartão não é
 tocado: ele já vem no tamanho que você formatou, e mexer na partição de um cartão

@@ -79,6 +79,18 @@ Medido em 26/11/2026: 704 MiB → ~115 GiB num cartão de 116. E o boot confere
 a partição cresceu e o filesystem ficou para trás (issue #8). Detalhe em
 [`pastas-do-usuario.md`](pastas-do-usuario.md).
 
+Desde 01/12/2026 o próprio aparelho resolve o caso "partição no tamanho certo,
+filesystem pequeno", medido no R35S com a imagem `main-2459559`:
+
+```text
+antes:   mmcblk1p3 29789696 KiB   df /user    718848 KiB (702 MiB)
+depois:  mmcblk1p3 29789696 KiB   volume      29789696 KiB — e df 29784576 KiB
+```
+
+A diferença de 5 MiB no `df` não é defeito: é o metadado do exFAT, que mora
+dentro do volume. **A conferência certa é partição × volume do filesystem**, não
+`/proc/partitions` × `df`.
+
 | Antes (até 25/11/2026) | Agora |
 | --- | --- |
 | p2 ext4 "resto" e `--grow` crescia o **rootfs** | p2 fixa; `--grow` cresce a **p3 de dados** |

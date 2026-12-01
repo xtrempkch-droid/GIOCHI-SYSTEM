@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **744/744 + 1 skip**, 76 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, …) |
+| `node tests/run-all.mjs` | **747/747 + 1 skip**, 76 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 744 testes + 1 skip
+node tests/run-all.mjs                          # 747 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **744/744 + 1 skip**, em **76 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **747/747 + 1 skip**, em **76 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -8799,15 +8799,78 @@ a colisão. Os casos novos:
 os dois tamanhos iguais (sem aviso), divergentes (aviso com a correção), `sem
 partição → montado=0`, e `/user` **já montado** também escreve o estado.
 
-### O que NÃO foi provado
+### MEDIDO NO APARELHO em 01/12/2026 — R35S, imagem `main-2459559`
 
-- **Nada foi medido no aparelho nesta correção.** O X55 da issue está com outra
-  equipe; a prova final é o próximo boot com a imagem nova: `df -k /user` e
-  `/proc/partitions` têm de bater (a menos de 1 MiB).
-- **A re-leitura da tabela no aparelho** (`partx -u`) não foi exercitada no
-  hardware. Ela é *tentativa*: o caminho correto — conferir e adiar — funciona
-  mesmo quando ela falha (o R35S não tem `partx`, `partprobe` nem `blockdev`).
+O aparelho na ponta do cabo era o **R35S**, não a X55 (§12.64: o serial USB
+`giochi-system-r35s-` é o único discriminante; `10.55.0.2` é compartilhado). Ele
+rodava **o mesmo commit do relato** — e reproduziu o defeito exato:
+
+```text
+mmcblk1p3   29789696 KiB (29,1 GiB)    ← partição certa
+df /user      718848 KiB (702 MiB)     ← filesystem pequeno
+```
+
+| Passo | Resultado medido |
+| --- | --- |
+| script corrigido com `/user` montado | avisa `702 MiB × 29091 MiB` e escreve o estado; **não toca em nada** |
+| desmontado, com `.config/giochi/language` presente | **recusa**: nomeia o arquivo do usuário e não mexe — nem na tabela |
+| p3 esvaziada (backup no host), desmontado | `crescido para 29091 MiB (reformatado — estava vazio)` |
+| reboot com o script instalado em `/etc/init.d` | `/user` monta; estado escrito **no boot** |
+| segundo reboot | idempotente, zero erro de `mmc`/`exFAT` |
+| `giochi-selftest` depois | **PASS 43 · WARN 0 · FAIL 0 · SKIP 3**, stderr 0 linha |
+
+E a conferência que a issue pedia, refeita no aparelho:
+
+```text
+/proc/partitions   mmcblk1p3  29789696 KiB
+superbloco exFAT   VolumeLength 59579392 × 512 = 29789696 KiB   ← igual
+df -k /user                   29784576 KiB                       ← 5 MiB menos
+```
+
+### O defeito que só o APARELHO mostrou: `df` não é o volume
+
+A primeira versão comparava o **total do `df`** com a partição. Depois de
+reformatar, o hardware acusou divergência num sistema recém-formatado:
+
+```text
+S20userdata: AVISO: o filesystem de /user tem 29086 MiB e a partição 29091 MiB
+```
+
+O `df` reporta o espaço **utilizável para arquivos**, que é sempre menor que o
+volume: a FAT e as regiões de boot moram dentro dele (exFAT: ~5 MiB num cartão
+de 29 GiB) e o **ext4 reserva 5% para o root** (~1,4 GiB no mesmo tamanho). Se
+tivesse sobrado, todo boot de todo aparelho teria um aviso falso — a família do
+§12.34/§12.62-C, um WARN que ensina a ignorar o bloco.
+
+Correção: `filesystem_kib` no estado vem do **superbloco** (`tamanho_fs_setores`,
+o mesmo que decide o resize) e o `df` fica só com `usado_kib`/`livre_kib`, que é
+o que ele responde bem. **Os dois números comparados passaram a vir da mesma
+pergunta** — tamanho do volume, não espaço livre para arquivos. Dois testes
+prendem: um com números realistas de `df` abaixo do volume (falharia com a
+comparação antiga), e outro que exige que `_fs_kib` saia de `tamanho_fs_setores`
+e não de `df`.
+
+O terceiro achado do aparelho foi menor e do mesmo tipo: `/run/giochi/user-antes-da-montagem`
+(antes) ficava em **tmpfs** a cada boot quando não havia o que migrar — cópia do
+`/user` do rootfs que ninguém usaria, em RAM, num aparelho de 1 GB. Agora é
+removida quando a p3 já tem conteúdo, com teste.
+
+### O que CONTINUA não provado
+
+- **O caminho "kernel não releu a tabela"** (tabela cresce e o kernel segue com
+  o tamanho antigo) exige uma imagem **recém-gravada** — a p3 deste aparelho já
+  estava no tamanho final. Está coberto pelo teste de integração com sysfs
+  falso, mas **não** foi medido em hardware. É o caminho do primeiro boot de um
+  cartão novo, e ele é o desenho de segurança exatamente para o caso da issue.
+- **A re-leitura da tabela** (`partx -u`/`partprobe`/`blockdev --rereadpt`) não
+  foi exercitada no hardware: o R35S não tem `partx` nem `blockdev`, e a tabela
+  já estava certa. O caminho "conferir e adiar" é o que funciona quando ela
+  falha, e esse está coberto.
 - **O Explorer do Windows** atribuindo letra à p3 continua não medido (§46).
+- **A imagem no cartão do R35S agora diverge do build**: o script corrigido foi
+  instalado à mão em `/etc/init.d/S20userdata` (é o que permitiu medir o
+  caminho de boot). O próximo build do `main` já o inclui; gravar de novo
+  reescreve o rootfs e o comportamento é o mesmo.
 
 ### Regra que fica
 

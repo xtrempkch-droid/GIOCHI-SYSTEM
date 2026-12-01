@@ -732,10 +732,22 @@ fi
 # que é escrito a cada boot e sempre diz qual dos dois está menor.
 #
 # Campos vazios = não deu para medir; nunca um zero inventado.
+#
+# `filesystem_kib` vem do SUPERBLOCO, não do `df` — e o hardware mostrou por quê
+# (01/12/2026, R35S): depois de reformatar um exFAT de 29091 MiB, o `df` dizia
+# 29086 MiB e a comparação acusava divergência num sistema recém-formatado. O
+# `df` reporta o espaço **utilizável para arquivos**, que é sempre menor que o
+# volume: a FAT e as regiões de boot moram dentro dele (exFAT: ~5 MiB num cartão
+# de 29 GiB) e o ext4 reserva 5% para o root por padrão (~1,4 GiB no mesmo
+# tamanho). Comparar `df` com a partição é perguntar a coisa errada — a mesma
+# família do §12.30/§12.34. O volume (superbloco) é o número comparável; o `df`
+# fica com o que ele responde bem: usado e livre.
 _parte_kib="$(particao_kib "$DATA_DEV" 2>/dev/null || true)"
 _parte_kib="$(so_numero "$_parte_kib")"
+_fs_setores="$(tamanho_fs_setores "$DATA_DEV" "$DATA_TIPO" 2>/dev/null || true)"
+_fs_kib=""
+[ -n "$_fs_setores" ] && _fs_kib=$(( _fs_setores / 2 ))
 _df_linha="$(df -k "$MNT" 2>/dev/null | awk 'NR==2 {print $2, $3, $4}')"
-_fs_kib="$(so_numero "$(echo "$_df_linha" | awk '{print $1}')")"
 _usado_kib="$(so_numero "$(echo "$_df_linha" | awk '{print $2}')")"
 _livre_kib="$(so_numero "$(echo "$_df_linha" | awk '{print $3}')")"
 mkdir -p /run/giochi 2>/dev/null
@@ -783,6 +795,10 @@ if [ -d "$GUARDADO" ]; then
         fi
     else
         log "partição de dados já tem conteúdo — não mexo (nada foi apagado)"
+        # O backup era só para a migração, e ela não vai acontecer: com a p3 já
+        # povoada, a cópia do /user do rootfs é lixo em tmpfs (RAM) a cada boot.
+        # Apagar não perde nada — o original continua no rootfs.
+        rm -rf "$GUARDADO" 2>/dev/null
     fi
 fi
 

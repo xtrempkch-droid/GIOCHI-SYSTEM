@@ -68,16 +68,27 @@ function linhaDoDados(log, nome) {
     return linhas.length ? linhas[linhas.length - 1] : "";
 }
 
-/** Escreve o magic do filesystem no arquivo que imita o device. */
-function gravarMagic(arquivo, tipo) {
+/** Escreve o magic do filesystem no arquivo que imita o device.
+ *
+ *  Além do magic vai o TAMANHO do volume, que o script lê do superbloco para
+ *  comparar com a partição. Sem ele, `tamanho_fs_setores` devolve vazio e o
+ *  teste não exercita a comparação que a issue #8 pede. */
+function gravarMagic(arquivo, tipo, volumeBytes = 704 * 1024 * 1024) {
     const buf = Buffer.alloc(2048);
     if (tipo === "ext4") {
         buf[1080] = 0x53;
         buf[1081] = 0xef;
+        buf.writeUInt32LE(Math.floor(volumeBytes / 4096), 1024 + 4);   // s_blocks_count_lo
+        buf.writeUInt32LE(2, 1024 + 0x18);                             // s_log_block_size = 2
     } else if (tipo === "exfat") {
         buf.write("EXFAT", 3, "latin1");
+        buf[108] = 9;                                                  // bytes/setor = 512
+        buf.writeUInt32LE(Math.floor(volumeBytes / 512), 72);          // VolumeLength (low)
+        buf.writeUInt32LE(0, 76);                                      // VolumeLength (high)
     } else if (tipo === "vfat") {
         buf.write("FAT32", 82, "latin1");
+        buf.writeUInt16LE(512, 11);                                    // bytes/setor
+        buf.writeUInt32LE(Math.floor(volumeBytes / 512), 32);          // total de setores
     }
     writeFileSync(arquivo, buf);
 }
@@ -94,6 +105,7 @@ function bancada(o = {}) {
         semP3 = false,
         recusarCharset = false,
         dadosSetores = 1441792,          // p3 de 704 MiB, como a imagem
+        volumeSetores = null,            // volume do FS (superbloco); null = igual
         dfKib = 718848,                  // 702 MiB: o que o `df` devolve
         dfUsadoKib = 6048,
         dfLivreKib = 712800,
@@ -122,20 +134,20 @@ function bancada(o = {}) {
     };
     povoar(d.user, conteudoRootfs);
 
-    const criarParticao = (nome, fs, conteudo, setores = 1441792) => {
+    const criarParticao = (nome, fs, conteudo, setores = 1441792, volumeSetores = setores) => {
         mkdirSync(path.join(d.sysClassBlk, nome), { recursive: true });
         writeFileSync(path.join(d.sysClassBlk, nome, "partition"), "1\n");
         // O sysfs sempre reporta setores de 512 — é o que o script lê para
         // comparar com o tamanho do filesystem (issue #8).
         writeFileSync(path.join(d.sysClassBlk, nome, "size"), String(setores) + "\n");
-        gravarMagic(path.join(d.dev, nome), fs);
+        gravarMagic(path.join(d.dev, nome), fs, volumeSetores * 512);
         const dir = path.join(raiz, "conteudo", nome);
         mkdirSync(dir, { recursive: true });
         povoar(dir, conteudo);
     };
     criarParticao("mmcblk1p1", "vfat", null);   // boot
     criarParticao("mmcblk1p2", "ext4", null);   // rootfs — SEMPRE ext4
-    if (!semP3) criarParticao("mmcblk1p3", tipo, conteudoDados, dadosSetores); // dados
+    if (!semP3) criarParticao("mmcblk1p3", tipo, conteudoDados, dadosSetores, volumeSetores ?? dadosSetores); // dados
     criarParticao("mmcblk0p1", "vfat", null);   // eMMC interna, não é a nossa
     if (segundoCartao) {
         criarParticao(
@@ -601,10 +613,12 @@ test("escreve /run/giochi/userdata com partição, filesystem e livre", () => {
         assert.match(estado, /^montado=1$/m, "não registrou que montou");
         assert.match(estado, /^particao_kib=720896$/m,
             "a partição tem 1441792 setores = 720896 KiB — número errado");
-        assert.match(estado, /^filesystem_kib=718848$/m, "o df devolveu 718848 KiB");
+        assert.match(estado, /^filesystem_kib=720896$/m,
+            "o volume vem do superbloco, não do df (o df reporta o utilizável, " +
+            "que é menor que o volume nos três formatos)");
         assert.match(estado, /^livre_kib=712800$/m, "o livre vem do df");
         assert.doesNotMatch(saida, /AVISO: o filesystem de/,
-            "avisou divergência com o filesystem a 1 MiB da partição");
+            "avisou divergência com o volume igual ao da partição");
     } finally {
         b.limpar();
     }
@@ -612,12 +626,12 @@ test("escreve /run/giochi/userdata com partição, filesystem e livre", () => {
 
 test("filesystem menor que a partição: o estado diz os DOIS e o log avisa", () => {
     // O estado medido na issue #8: 120761344 KiB de partição, 718848 de df.
-    const b = bancada({ tipo: "ext4", dadosSetores: 241522688 });
+    const b = bancada({ tipo: "ext4", dadosSetores: 241522688, volumeSetores: 1437696 }); // volume de 702 MiB
     try {
         const saida = b.rodar();
         const estado = readFileSync(path.join(b.run, "userdata"), "utf8");
         assert.match(estado, /^particao_kib=120761344$/m, "tamanho da partição errado");
-        assert.match(estado, /^filesystem_kib=718848$/m, "tamanho do filesystem errado");
+        assert.match(estado, /^filesystem_kib=718848$/m, "tamanho do volume errado");
         assert.match(saida, /AVISO: o filesystem de .* tem 702 MiB e a partição 117931 MiB/,
             "o aviso tem de nomear os dois tamanhos");
         assert.match(saida, /o espaço entre os dois NÃO é alcançável/);
@@ -651,6 +665,86 @@ test("/user já montado também tem estado escrito", () => {
         assert.match(estado, /^montado=1$/m);
         assert.match(estado, /^device=.*mmcblk1p3$/m);
         assert.match(estado, /^particao_kib=720896$/m);
+        assert.match(estado, /^filesystem_kib=720896$/m);
+    } finally {
+        b.limpar();
+    }
+});
+
+test("o estado compara VOLUME (superbloco) com a partição, nunca o total do df", () => {
+    // Medido no R35S em 01/12/2026, com o script recém-escrito: depois de
+    // reformatar um exFAT de 29091 MiB, o `df` dizia 29086 MiB e o script
+    // avisava divergência num filesystem recém-formatado.
+    //
+    // A causa: o `df` reporta o espaço UTILIZÁVEL, sempre menor que o volume —
+    // a FAT e as regiões de boot moram dentro dele (exFAT: ~5 MiB num cartão de
+    // 29 GiB), e o ext4 reserva 5% para o root por padrão (~1,4 GiB no mesmo
+    // tamanho). Comparar `df` com a partição é a pergunta errada.
+    //
+    // Este teste usa números REALISTAS de `df` (abaixo do volume) numa partição
+    // do tamanho do volume: sem a correção, ele acusaria divergência.
+    const b = bancada({
+        tipo: "exfat",
+        dadosSetores: 1441792,      // partição = 704 MiB
+        volumeSetores: 1441792,     // volume  = 704 MiB (superbloco)
+        dfKib: 1430000,             // o df sempre reporta MENOS que o volume
+        dfUsadoKib: 448,
+        dfLivreKib: 1429000,
+    });
+    try {
+        const saida = b.rodar();
+        const estado = readFileSync(path.join(b.run, "userdata"), "utf8");
+        assert.match(estado, /^filesystem_kib=720896$/m,
+            "filesystem_kib tem de ser o VOLUME (1441792 setores = 720896 KiB)");
+        assert.doesNotMatch(saida, /AVISO: o filesystem de/,
+            "acusou divergência porque comparou o total do df (" +
+            "1430000 KiB) com a partição. O df sempre é menor que o volume.");
+        // E o que o df responde bem continua vindo dele.
+        assert.match(estado, /^livre_kib=1429000$/m);
+        assert.match(estado, /^usado_kib=448$/m);
+    } finally {
+        b.limpar();
+    }
+});
+
+test("a comparação do estado é entre números da mesma fonte", () => {
+    // A invariante, no texto: `filesystem_kib` sai de `tamanho_fs_setores`
+    // (superbloco) e NÃO do `df`. Procurar `df` na linha que o define pega a
+    // regressão antes de ela virar um aviso falso no aparelho.
+    const fonte = readFileSync(SCRIPT, "utf8");
+    const linhas = fonte.split("\n");
+    const iEstado = linhas.findIndex((l) => l.includes("estado da partição de dados"));
+    assert.ok(iEstado > 0, "o bloco do estado sumiu");
+    const bloco = linhas.slice(iEstado, iEstado + 70).join("\n");
+
+    const linhaFs = bloco.split("\n").find((l) => /^_fs_kib=/.test(l.trim()));
+    assert.ok(linhaFs, "não achei a atribuição de _fs_kib no bloco do estado");
+    assert.doesNotMatch(linhaFs, /df/,
+        "_fs_kib saiu do `df`: " + linhaFs.trim() + ". O df reporta o utilizável, " +
+        "que é menor que o volume nos três formatos — a comparação passa a dar " +
+        "falso positivo em todo boot (medido no R35S em 01/12/2026)");
+    assert.match(bloco, /tamanho_fs_setores "\$DATA_DEV"/,
+        "_fs_kib tem de vir do superbloco (tamanho_fs_setores)");
+});
+
+test("backup da migração não fica em tmpfs quando não há o que migrar", () => {
+    // Medido no R35S em 01/12/2026, depois de dois boots: o
+    // /run/giochi/user-antes-da-montagem sobrevivia a cada boot. Ele é tmpfs
+    // (RAM) e só serve à migração do primeiro boot; com a p3 já povoada, a
+    // cópia do /user do rootfs é lixo — e num aparelho de 1 GB, lixo em RAM
+    // conta.
+    const b = bancada({
+        tipo: "ext4",
+        conteudoRootfs: { "LEIA-ME.txt": "LEIAME" },
+        conteudoDados: { "games/save-do-jogo.sav": "SAVE" },
+    });
+    try {
+        const saida = b.rodar();
+        assert.match(saida, /já tem conteúdo/);
+        assert.ok(!existsSync(path.join(b.run, "user-antes-da-montagem")),
+            "o backup ficou em /run (tmpfs) sem ter migrado nada");
+        // E o save continua lá.
+        assert.equal(readFileSync(path.join(b.user, "games/save-do-jogo.sav"), "utf8"), "SAVE");
     } finally {
         b.limpar();
     }
