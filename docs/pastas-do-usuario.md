@@ -24,14 +24,23 @@ senha padrão de desenvolvimento: `giochi-dev` (a de release vem de
 `GIOCHI_SYSTEM_ROOT_PASSWORD`, e não está nos artefatos).
 
 **Pelo cartão, tirando ele do aparelho:** a partição de dados é a **p3**
-(`GIOCHI_USER`), e é `ext4` — o Windows não a monta, e no Linux é:
+(`GIOCHI_USER`), e nasce em **exFAT** — o Windows a monta e atribui uma letra,
+sem driver. No Linux é:
 
 ```bash
 sudo mount /dev/sdX3 /mnt      # p3 = dados; p2 é o sistema, não mexa
 ```
 
+Quem gravou com `--user-fs ext4` (ou `vfat`) tem o formato escolhido no lugar;
+`docs/flashing.md` tem a tabela dos três. A p2 é o sistema e **nunca** é FAT.
+
 A p1 (`GIOCHI_BOOT`, 256 MiB, FAT) é montável em qualquer sistema — mas ela é do
 **boot** (`Image`, DTB, `extlinux.conf`): não ponha jogos lá, e não a encha.
+
+> **`/user/home` não é pasta do usuário.** É o `$HOME` do sandbox do PortMaster
+> (`--bind /user/home /root` no `giochi-ports`), criada pelo sistema no boot.
+> Não apague: sem ela o `bwrap` recusa a montagem e o cartão do PortMaster não
+> abre (issue #10).
 
 ## O que cada uma espera dentro
 

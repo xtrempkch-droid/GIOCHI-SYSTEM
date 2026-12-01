@@ -351,6 +351,22 @@ test("partição que JÁ tem conteúdo não é tocada — save de jogo não se s
     }
 });
 
+test("/user/home é criado na partição — é o $HOME do sandbox do PortMaster", () => {
+    // O `bwrap` recusa fonte de bind que não exista, com `Can't find source
+    // path`, e o cartão do PortMaster não abre (issue #10, medido no X55 em
+    // 01/12/2026). As outras quatro pastas já eram criadas; `home` não.
+    const b = bancada({ tipo: "ext4" });
+    try {
+        b.rodar();
+        assert.ok(existsSync(path.join(b.user, "home")),
+            "/user/home não foi criado — o giochi-ports recusaria a fonte do bind");
+        assert.ok(statSync(path.join(b.user, "home")).isDirectory(),
+            "/user/home existe e não é diretório");
+    } finally {
+        b.limpar();
+    }
+});
+
 test("segundo cartão só é aceito com o marcador giochi-user", () => {
     const sem = bancada({ tipo: "exfat", segundoCartao: true, segundoComMarcador: false });
     try {

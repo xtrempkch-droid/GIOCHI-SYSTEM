@@ -64,6 +64,24 @@ test("o post-build cria as quatro pastas do usuário", () => {
     }
 });
 
+test("o post-build cria /user/home — a fonte do bind do sandbox do PortMaster", () => {
+    // `home` NÃO é pasta do usuário: é o `$HOME` do sandbox
+    // (`--bind /user/home /root` no giochi-ports). Sem ela o `bwrap` recusa a
+    // montagem inteira e o cartão do PortMaster não abre (issue #10, X55 em
+    // 01/12/2026). A partição de dados ganha a pasta pelo `S20userdata`; esta
+    // linha cobre o `/user` do rootfs (imagem antiga, cartão sem a p3).
+    const alvo = rodarPostBuild();
+    try {
+        const st = statSync(path.join(alvo, "user", "home"));
+        assert.ok(st.isDirectory(), "/user/home não é diretório");
+        // E não entra no LEIA-ME: não é caminho que o usuário use à mão.
+        const leia = readFileSync(path.join(alvo, "user/LEIA-ME.txt"), "utf8");
+        assert.doesNotMatch(leia, /^\s*home\//m, "home não é pasta do usuário");
+    } finally {
+        rmSync(alvo, { recursive: true, force: true });
+    }
+});
+
 test("/roms é symlink para /user, e o LEIA-ME explica cada pasta", () => {
     const alvo = rodarPostBuild();
     try {

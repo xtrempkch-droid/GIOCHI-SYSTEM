@@ -64,6 +64,17 @@ PORTS_DIR=/user/ports
 PM_DIR="$PORTS_DIR/PortMaster"
 BWRAP="$(command -v bwrap 2>/dev/null || true)"
 
+# O `$HOME` do sandbox. Mora na partição de dados (`/user`) de propósito: é o
+# único lugar que sobrevive a regravar a imagem, e o PortMaster grava ali o
+# `pm_dialog.txt` e o que ele chama de configuração.
+#
+# Sem esta pasta o `bwrap` **recusa a montagem inteira** — `Can't find source
+# path /user/home: No such file or directory` — e sai antes de executar
+# qualquer coisa. Medido no X55 em 01/12/2026 (issue #10): o launcher já tinha
+# sido parado e o cartão do PortMaster simplesmente não abria. Quem monta um
+# bind garante que a fonte existe (§12.76).
+PORTS_HOME="${GIOCHI_PORTS_HOME:-/user/home}"
+
 aviso() { echo "giochi-ports: $*" >&2; }
 
 achar_pm() {
@@ -82,6 +93,19 @@ achar_python() {
     done
     return 1
 }
+
+# Cria a fonte do bind do `$HOME` do sandbox. Tem de ser chamada ANTES de
+# `liberar_drm`: o `bwrap` recusa fonte inexistente, e a falha não pode custar
+# a interface já derrubada (o sintoma seria "o cartão não abre", com a mensagem
+# do `bwrap` e nenhuma pista de quem deveria ter criado a pasta — issue #10).
+#
+# Devolve não-zero quando não deu para criar; quem chama cai para `--tmpfs
+# /root`, que mantém a GUI abrindo (só o `$HOME` deixa de persistir).
+# giochi-system:bind-sources:begin
+garantir_home() {
+    mkdir -p "$PORTS_HOME" 2>/dev/null
+}
+# giochi-system:bind-sources:end
 
 # Quem tem o /dev/dri/card0 aberto. Lê /proc e não usa `ps` — o `ps` desta
 # imagem só mostra a própria TTY (§12.46), e aqui a pergunta é sobre OUTRO
@@ -155,6 +179,14 @@ case "$modo" in
         echo "PortMaster:  ${pm:-ausente} (procurei em $PM_DIR, /roms/ports, /opt/tools, /PortMaster)"
         echo "python3:     ${py:-AUSENTE — ligue GIOCHI_WITH_PORTMASTER=1 no build}"
         echo "sandbox:     ${BWRAP:-AUSENTE — ligue GIOCHI_WITH_PORTMASTER=1 no build}"
+        # O `$HOME` do sandbox é pré-requisito como python3 e bwrap: sem ele a
+        # montagem é recusada e o cartão não abre. Reportar aqui evita descobrir
+        # isso só quando o usuário clica em "PortMaster".
+        if [ -d "$PORTS_HOME" ]; then
+            echo "home:        $PORTS_HOME (existe — \$HOME do sandbox)"
+        else
+            echo "home:        $PORTS_HOME AUSENTE — o bwrap recusaria a fonte do bind"
+        fi
         if [ -n "$pm" ]; then
             echo "versao:      $(cat "$pm/version" 2>/dev/null || echo '(arquivo version ausente)')"
         fi
@@ -332,6 +364,26 @@ if [ -n "$RODAR_PORT" ]; then
     LIBERAR_DRM=1
 fi
 
+# ── a fonte do bind do $HOME, ANTES de derrubar o launcher ──────────────────
+#
+# A ordem não é estética: o `bwrap` recusa fonte de bind inexistente e sai
+# antes de executar o port. Se isso acontecesse depois de `liberar_drm`, o
+# preço seria a interface derrubada por nada — medido no X55 em 01/12/2026
+# (issue #10), com `Can't find source path /user/home`.
+#
+# O fallback `--tmpfs /root` mantém a GUI abrindo quando o `mkdir` falha (disco
+# cheio, `/user` somente-leitura): `$HOME` existe e é gravável, só não persiste.
+# Degradar com aviso é melhor que recusar o cartão inteiro por causa da pasta
+# do diálogo.
+if garantir_home; then
+    HOME_BIND="--bind $PORTS_HOME /root"
+else
+    aviso "AVISO: nao consegui criar $PORTS_HOME — o \$HOME do sandbox vai ser"
+    aviso "       temporario. O PortMaster abre, mas o que ele gravar em \$HOME"
+    aviso "       NAO sobrevive ao fechar (verifique espaco em /user)."
+    HOME_BIND="--tmpfs /root"
+fi
+
 # O KMSDRM é exclusivo: com o launcher no ar o SDL nem inicializa o vídeo, e a
 # mensagem (`kmsdrm not available`) não diz quem está com o card. Medido duas
 # vezes — no kmscube (§12.72) e no próprio PortMaster (20/11/2026).
@@ -363,8 +415,11 @@ fi
 # --ro-bind / /            rootfs congelado; nada de instalar em /usr ou /etc
 # --dev-bind /dev /dev     DRM, input, uinput, tty0, snd
 # --bind /user /user       onde ele escreve: ports, jogos, runtimes
-# --bind /user/home /root  $HOME gravável (o control.txt escreve
-#                          /root/pm_dialog.txt; sem isto, "Read-only file system")
+# $HOME_BIND               $HOME gravável (o control.txt escreve
+#                          /root/pm_dialog.txt; sem isto, "Read-only file system").
+#                          É `--bind /user/home /root` quando a pasta existe, e
+#                          `--tmpfs /root` quando o `mkdir` falhou — o bwrap
+#                          recusa fonte de bind inexistente (issue #10).
 # --tmpfs /tmp             nada sobrevive ao processo
 # --proc /proc             muitos ports leem /proc
 # --unshare-all            pid/net/uts/ipc/user/mount próprios
@@ -374,7 +429,7 @@ fi
 #
 # Expandido SEM aspas de propósito: são literais fixos, sem espaço e sem glob.
 # Caminho que venha de variável (o `$pm`) entra entre aspas, separado.
-BW_BASE="--ro-bind / / --dev-bind /dev /dev --bind /user /user --bind /user/home /root --tmpfs /tmp --proc /proc --unshare-all --share-net --die-with-parent --new-session"
+BW_BASE="--ro-bind / / --dev-bind /dev /dev --bind /user /user $HOME_BIND --tmpfs /tmp --proc /proc --unshare-all --share-net --die-with-parent --new-session"
 
 # ── o gamecontrollerdb.txt, e um limite do kernel que ele estoura ──
 #

@@ -390,6 +390,42 @@ Consequência a saber: cada volta do laço reabre o display, e o marcador de DRM
 continua valendo em todas elas — o supervisor só devolve a interface quando o
 wrapper **inteiro** sai. É o desejado.
 
+## 7-D. A issue #10: o bind sem fonte derrubava a interface por nada (01/12/2026)
+
+A correção de `can't create /root/pm_dialog.txt` trocou um defeito por outro.
+`--bind /user/home /root` (a linha da tabela do §7) passou a depender de uma
+pasta que **ninguém criava**: nem o build, nem o `S20userdata`, nem o app.
+
+Medido no X55, com o PortMaster instalado em `/user/ports/PortMaster`:
+
+```console
+$ /user/apps/portmaster/bin/portmaster
+giochi-ports: liberando o DRM: parando o PID 2602 (o launcher) — o supervisor o trará de volta ao sair
+bwrap: Can't find source path /user/home: No such file or directory
+```
+
+O `bwrap` recusa fonte de bind inexistente e sai **antes** de executar o port.
+O preço não é o erro: é a interface já derrubada, o cartão que não abre e uma
+mensagem que não nomeia nem o PortMaster nem o wrapper. É a mesma classe do
+§12.1: build verde, imagem que boota, e um caminho de produto que só falha no
+aparelho.
+
+Três peças fecham o defeito, e as três têm teste:
+
+| Peça | O que faz |
+| --- | --- |
+| `giochi-ports` / `garantir_home` | `mkdir -p "$PORTS_HOME"` **antes** de `liberar_drm`; se falhar, cai para `--tmpfs /root` com aviso — a GUI abre, `$HOME` não persiste |
+| `S20userdata` | cria `home` junto das outras pastas de `/user` (partição de dados, inclusive num segundo cartão) |
+| `post-build.sh` | cria `/user/home` no rootfs, para o caso sem p3 ou imagem antiga |
+
+A ordem é o ponto: fonte de bind é pré-requisito, e pré-requisito se resolve
+antes de matar o launcher. `giochi-ports --status` passou a reportar a pasta
+como já reporta `python3` e `sandbox`.
+
+O contorno do lado do app (`mkdir -p /user/home` no cartão gerado pelo launcher)
+continua válido para imagem antiga — idempotente, e não substitui esta correção,
+que vale para qualquer frontend.
+
 ## 7-A. O que continua NÃO medido
 
 1. **Baixar um port pela GUI.** O aparelho de teste não tem DNS (o `udhcpd` não

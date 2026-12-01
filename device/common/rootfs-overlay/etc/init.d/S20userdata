@@ -804,11 +804,16 @@ if [ -d "$GUARDADO" ]; then
     fi
 fi
 
-# ── as quatro pastas do contrato, em qualquer cartão ──
+# ── as pastas do contrato, em qualquer cartão ──
 #
 # Idempotente: `mkdir -p` não faz nada se já existem. É o que garante que
 # `/user/games` exista também num segundo cartão recém-formatado.
-for pasta in games apps musica ports; do
+#
+# `home` não é pasta do usuário: é o `$HOME` do sandbox do PortMaster
+# (`--bind /user/home /root` no `giochi-ports`). O `bwrap` recusa fonte de
+# bind que não exista — `Can't find source path` — e a GUI não abre. Medido no
+# X55 em 01/12/2026 (issue #10), numa partição que tinha as outras quatro.
+for pasta in games apps musica ports home; do
     mkdir -p "$MNT/$pasta" 2>/dev/null || true
 done
 

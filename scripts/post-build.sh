@@ -348,6 +348,14 @@ echo "post-build: /user criado e /roms -> /user (caminho que o PortMaster espera
 for pasta in games apps musica ports; do
   mkdir -p "$TARGET_DIR/user/$pasta"
 done
+
+# `/user/home` não é pasta do usuário — é o `$HOME` do sandbox do PortMaster
+# (`--bind /user/home /root` no `giochi-ports`). O `bwrap` recusa fonte de bind
+# que não exista ("Can't find source path") e o cartão do PortMaster não abre:
+# medido no X55 em 01/12/2026, issue #10. A partição de dados ganha esta pasta
+# pelo `S20userdata`; esta linha cobre o `/user` do rootfs — imagem antiga, ou
+# cartão sem a p3, onde `/user` fica no próprio sistema.
+mkdir -p "$TARGET_DIR/user/home"
 cat > "$TARGET_DIR/user/LEIA-ME.txt" <<'LEIAME'
 Giochi — pastas do usuário
 ==========================

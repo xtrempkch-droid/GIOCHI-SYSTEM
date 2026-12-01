@@ -180,14 +180,89 @@ test("o marcador tem PID ao lado, e o init se cura quando o dono morre", async (
   assert.match(init, /kill -0 "\$DEV_PID"/, "o init tem de perguntar se o dono ainda vive");
 });
 
-test("$HOME é gravável dentro do sandbox", async () => {
+test("$HOME é gravável dentro do sandbox — e a fonte do bind é garantida", async () => {
   // Medido no R35S: `can't create /root/pm_dialog.txt: Read-only file system`.
   // O `control.txt` e o `PortMasterDialog.txt` escrevem em `$HOME`.
+  //
+  // E medido no X55 em 01/12/2026 (issue #10): o bind sozinho não basta — o
+  // `bwrap` recusa fonte que não exista, com `Can't find source path`, e o
+  // cartão do PortMaster não abre. Quem monta o bind garante a fonte.
   const t = await readFile(
     path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-ports"),
     "utf8",
   );
-  assert.match(t, /--bind \/user\/home \/root/);
+  assert.match(
+    t,
+    /^PORTS_HOME="\$\{GIOCHI_PORTS_HOME:-\/user\/home\}"$/m,
+    "o $HOME do sandbox tem de vir de PORTS_HOME, com /user/home como padrão",
+  );
+  assert.match(t, /--bind \$PORTS_HOME \/root/, "o bind tem de virar --bind $PORTS_HOME /root");
+  assert.match(t, /\$HOME_BIND/, "o BW_BASE tem de usar a variável, que carrega o fallback");
+  assert.match(t, /if garantir_home; then/, "a pasta tem de ser criada antes do bwrap");
+  assert.match(
+    t,
+    /HOME_BIND="--tmpfs \/root"/,
+    "sem o fallback, um mkdir que falha volta a derrubar o cartão inteiro",
+  );
+
+  // A ORDEM é o defeito da issue: o bwrap recusava a fonte DEPOIS de o
+  // launcher já ter sido morto. Criar a pasta antes de liberar o DRM é o que
+  // impede a falha de custar a interface.
+  const iPrepara = t.indexOf("if garantir_home; then");
+  const iLibera = t.indexOf('if [ "$LIBERAR_DRM" = "1" ]; then');
+  assert.ok(iPrepara > 0 && iLibera > 0, "os dois blocos têm de existir");
+  assert.ok(
+    iPrepara < iLibera,
+    "`garantir_home` roda DEPOIS de liberar o DRM — a falha derrubaria a interface por nada",
+  );
+});
+
+test("garantir_home cria a fonte do bind, e falha alto quando não consegue", async () => {
+  // Execução de verdade do bloco entre os marcadores, como o teste do estado
+  // de patches do build (§12.53): `bash -n` provaria sintaxe, não o efeito.
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, statSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+
+  const fonte = await readFile(
+    path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-ports"),
+    "utf8",
+  );
+  const linhas = fonte.split("\n");
+  const de = linhas.findIndex((l) => l.includes("giochi-system:bind-sources:begin"));
+  const ate = linhas.findIndex((l) => l.includes("giochi-system:bind-sources:end"));
+  assert.ok(de >= 0 && ate > de, "os marcadores giochi-system:bind-sources:{begin,end} sumiram");
+  const bloco = linhas.slice(de + 1, ate).join("\n");
+
+  const raiz = mkdtempSync(path.join(tmpdir(), "giochi-bind-"));
+  try {
+    const destino = path.join(raiz, "home");
+    const ok = spawnSync("sh", ["-c", `set -eu\n${bloco}\ngarantir_home`], {
+      encoding: "utf8",
+      env: { ...process.env, PORTS_HOME: destino },
+    });
+    assert.equal(ok.status, 0, `garantir_home falhou no caso feliz: ${ok.stderr}`);
+    assert.ok(statSync(destino).isDirectory(), "a fonte do bind não foi criada");
+
+    // Falha real: o alvo está dentro de um ARQUIVO, então mkdir não consegue.
+    const arquivo = path.join(raiz, "arquivo");
+    writeFileSync(arquivo, "x");
+    const ruim = spawnSync(
+      "sh",
+      [
+        "-c",
+        `set -u\n${bloco}\nif garantir_home; then echo CRIOU; else echo FALHOU; fi`,
+      ],
+      { encoding: "utf8", env: { ...process.env, PORTS_HOME: path.join(arquivo, "home") } },
+    );
+    assert.match(
+      ruim.stdout,
+      /FALHOU/,
+      "mkdir impossível devolveu sucesso — o fallback --tmpfs /root nunca entraria",
+    );
+  } finally {
+    rmSync(raiz, { recursive: true, force: true });
+  }
 });
 
 test("o gamecontrollerdb.txt do PortMaster é substituído pelo nosso", async () => {
@@ -237,6 +312,14 @@ test("o script roda com `set -u`: variável de um modo só existe em todos", asy
   // intermitente, e intermitente é pior que lento (§12.62-B).
   const r = spawnSync("sh", [caminho, "--status"], { encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, `--status falhou: ${r.stderr}`);
+  // A pasta do `$HOME` é pré-requisito como python3 e sandbox: o `--status`
+  // tem de dizer se ela existe, senão a falta só aparece quando o usuário
+  // clica em "PortMaster" e o bwrap recusa (issue #10).
+  assert.match(
+    r.stdout,
+    /^home:\s+\/user\/home/m,
+    `--status não reporta a fonte do bind do $HOME:\n${r.stdout}`,
+  );
 });
 
 test("todo símbolo do fragmento existe no Kconfig do Buildroot (quando em cache)", async () => {

@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **753/753 + 1 skip**, 77 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **756/756 + 1 skip**, 77 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 753 testes + 1 skip
+node tests/run-all.mjs                          # 756 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **753/753 + 1 skip**, em **77 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **756/756 + 1 skip**, em **77 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -603,7 +603,7 @@ ficaram fora da contagem.
 | `tests/sdl-input-probe.test.mjs` | 6 | o probe pergunta `SDL_IsGameController` e imprime o mapeamento (não só conta joysticks), não abre vídeo sem `--video` (não rouba o DRM master), cruza `bN`→código evdev, e prende a convenção `a = BTN_EAST` dos mapas contra a do SDL2 com o mapa **medido** no R35S (§12.74) |
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
-| `tests/portmaster-runtime.test.mjs` | 20 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, o `$HOME` gravável, a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, e a checagem de símbolo contra o Kconfig real (§33-§35) |
+| `tests/portmaster-runtime.test.mjs` | 22 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, e a checagem de símbolo contra o Kconfig real (§33-§35) |
 
 ## 10-A. O sistema base — acesso antes de interface
 
@@ -5327,6 +5327,60 @@ código está lá; o probe garante que ele **funciona**.
 **Lição de método:** "o device existe e tem os botões" não é "o app recebe os
 botões". Quando o contrato é uma promessa de **entrega**, o teste tem de
 exercitar a entrega, nem que seja com um device sintético.
+
+### 12.76 Bind cuja fonte ninguém cria: o `bwrap` recusa e a interface já caiu
+
+Medido no X55 em 01/12/2026 (issue #10), com o PortMaster instalado em
+`/user/ports/PortMaster` e o cartão gerado pelo launcher:
+
+```console
+$ /user/apps/portmaster/bin/portmaster
+giochi-ports: liberando o DRM: parando o PID 2602 (o launcher) — o supervisor o trará de volta ao sair
+bwrap: Can't find source path /user/home: No such file or directory
+```
+
+O `bwrap` **recusa** fonte de bind que não exista e sai antes de executar o
+port. O erro visível é curto e não nomeia nem o PortMaster nem o wrapper; o
+custo real é a interface já derrubada, o cartão que não abre, e o usuário sem
+saber o que aconteceu.
+
+#### A correção anterior trocou um defeito por outro
+
+`--bind /user/home /root` entrou para resolver `can't create
+/root/pm_dialog.txt: Read-only file system` (o sandbox congela `/` e o
+PortMaster escreve em `$HOME`). Funcionou — e passou a depender de um diretório
+que **ninguém criava**: não estava no rootfs, não estava no `S20userdata`, e nem
+o launcher nem o app de música criam `/user/home`.
+
+É a mesma classe do §12.15 e do §12.43: a peça existe no comando e não existe no
+sistema. E a assinatura é a do §12.1 — build verde, imagem que boota, produto que
+não abre.
+
+#### O que passou a valer
+
+| Peça | O que faz |
+| --- | --- |
+| `giochi-ports` / `garantir_home` | `mkdir -p "$PORTS_HOME"` (`/user/home`) **antes** de `liberar_drm`; se o `mkdir` falhar, cai para `--tmpfs /root` com aviso — a GUI abre, `$HOME` só não persiste |
+| `S20userdata` | cria `home` junto de `games`, `apps`, `musica` e `ports`, em qualquer cartão de dados |
+| `post-build.sh` | cria `/user/home` no rootfs — cobre imagem antiga, ou cartão sem a p3 |
+| `giochi-ports --status` | reporta a pasta como já reporta `python3` e `sandbox` |
+
+**A ordem é o defeito, não só a ausência.** Fonte de bind é pré-requisito, e
+pré-requisito se resolve antes de derrubar o launcher. O fallback `--tmpfs
+/root` é deliberado: degradar com aviso (perde a persistência do `$HOME`) é
+melhor que recusar o cartão inteiro por causa da pasta de um diálogo.
+
+#### O que os testes prendem
+
+- `tests/portmaster-runtime.test.mjs` — o `PORTS_HOME` com padrão `/user/home`,
+  o `BW_BASE` usando `$HOME_BIND`, o fallback `--tmpfs /root`, a **ordem**
+  (`garantir_home` antes de `liberar_drm`) e a execução real do bloco entre
+  `giochi-system:bind-sources:{begin,end}`: cria a pasta, e devolve não-zero
+  quando o `mkdir` é impossível (senão o fallback nunca entraria).
+- `tests/userdata-particao.test.mjs` — roda o `S20userdata` na bancada e exige
+  `/user/home` na partição montada.
+- `tests/pastas-do-usuario.test.mjs` — roda o `post-build.sh` de verdade e exige
+  `/user/home` no rootfs, **fora** do LEIA-ME (não é pasta do usuário).
 
 ## 13. Aparelhos
 
