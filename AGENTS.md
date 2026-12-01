@@ -9034,6 +9034,16 @@ travessão custava um reboot na mão e um pedido a quem estava com o aparelho. C
 ele, um teste que trava o kernel se recupera sozinho em ~80 s — verificado
 parando os "pets" de propósito.
 
+### O estado do aparelho no fim da sessão
+
+O X55 ficou com o **kernel construído à mão** a partir deste patch
+(`Image` md5 `f76a5f51…`, `sha256 f76a5f51…`) por cima do rootfs de `64b7d0d`, e
+o `/etc/giochi/build-info.txt` continua dizendo `commit=64b7d0d` — o carimbo é do
+rootfs, não do kernel. A imagem do CI com o patch corrige isso sozinha: basta
+gravar. O `Image.bom` (kernel prístino) foi apagado do `/boot` de propósito, para
+não sobrar um kernel velho com nome plausível ao lado do atual — a mesma
+armadilha do §12.24.
+
 ### O que NÃO foi provado
 
 - **que o SuperTuxKart passe a rodar.** O que se provou é o caminho de reset com
