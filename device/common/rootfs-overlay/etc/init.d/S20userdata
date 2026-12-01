@@ -271,6 +271,113 @@ gravar_tamanho_mbr() {
 }
 # giochi-system:mbr:end
 
+# ── tamanho do filesystem, lido do SUPERBLOCO ──
+#
+# É a comparação que faltava (issue #8): a partição pode estar no tamanho certo
+# — crescida pelo `flash-sd.sh --grow` ou por um boot anterior — e o filesystem
+# continuar com o tamanho da imagem. O `df` mostra o filesystem (702 MiB), o
+# `/proc/partitions` mostra a partição (115 GiB), e o espaço entre os dois não é
+# alcançável por arquivo nenhum.
+#
+# Ler o superbloco evita montar só para medir, e não depende de `blkid`
+# (o desta imagem não reporta tamanho). Os três formatos guardam o número num
+# lugar fixo e em setores:
+#
+#   ext4   s_blocks_count_lo (0x400+0x04) × bloco (1024 << s_log_block_size)
+#   exFAT  VolumeLength      (0x48, u64 — os 4 bytes baixos bastam até 2 TiB)
+#   FAT    total de setores  (0x20 u32 no FAT32; 0x13 u16 no FAT12/16)
+#          × bytes por setor (0x0B, u16)
+#
+# Devolve o tamanho em setores de 512, ou vazio (status 1) quando não sabe ler.
+# Quem chama NÃO decide nada destrutivo só pelo número: usa-o para reportar e
+# para escolher entre "já preenche" e "tentar crescer".
+# giochi-system:fs:begin
+tamanho_fs_setores() {
+    _dev="$1"; _tipo="$2"
+    case "$_tipo" in
+        ext4)
+            # Magic 0x53ef já foi conferido por `tipo_de_fs`; se a leitura vier
+            # vazia é device ilegível e não se inventa número.
+            _blocos="$(dd if="$_dev" bs=1 skip=1028 count=4 2>/dev/null | od -An -tu4 -N4 2>/dev/null | tr -d ' ')"
+            _logbs="$(dd if="$_dev" bs=1 skip=1048 count=4 2>/dev/null | od -An -tu4 -N4 2>/dev/null | tr -d ' ')"
+            case "$_blocos$_logbs" in ''|*[!0-9]*) return 1 ;; esac
+            [ "$_blocos" -gt 0 ] || return 1
+            [ "$_logbs" -le 6 ] || return 1
+            # bloco = 1024 << logbs bytes = (2 << logbs) setores de 512
+            echo $(( _blocos * (2 << _logbs) ))
+            ;;
+        exfat)
+            _vol="$(dd if="$_dev" bs=1 skip=72 count=4 2>/dev/null | od -An -tu4 -N4 2>/dev/null | tr -d ' ')"
+            _vol_hi="$(dd if="$_dev" bs=1 skip=76 count=4 2>/dev/null | od -An -tu4 -N4 2>/dev/null | tr -d ' ')"
+            _bss="$(dd if="$_dev" bs=1 skip=108 count=1 2>/dev/null | od -An -tu1 -N1 2>/dev/null | tr -d ' ')"
+            case "$_vol$_vol_hi$_bss" in ''|*[!0-9]*) return 1 ;; esac
+            [ "$_vol" -gt 0 ] || return 1
+            # Acima de 2 TiB o VolumeLength não cabe nos 32 bits baixos; num
+            # cartão deste projeto não acontece, e inventar número é pior.
+            [ "$_vol_hi" = "0" ] || return 1
+            [ "$_bss" -le 12 ] || return 1
+            # VolumeLength está em unidades de (1 << bss) bytes.
+            echo $(( _vol * (1 << _bss) / 512 ))
+            ;;
+        vfat)
+            _bps="$(dd if="$_dev" bs=1 skip=11 count=2 2>/dev/null | od -An -tu2 -N2 2>/dev/null | tr -d ' ')"
+            _t16="$(dd if="$_dev" bs=1 skip=19 count=2 2>/dev/null | od -An -tu2 -N2 2>/dev/null | tr -d ' ')"
+            _t32="$(dd if="$_dev" bs=1 skip=32 count=4 2>/dev/null | od -An -tu4 -N4 2>/dev/null | tr -d ' ')"
+            case "$_bps$_t16$_t32" in ''|*[!0-9]*) return 1 ;; esac
+            [ "$_bps" -gt 0 ] || return 1
+            _total="$_t32"
+            [ "$_total" = "0" ] && _total="$_t16"
+            [ "$_total" -gt 0 ] || return 1
+            echo $(( _total * _bps / 512 ))
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Setores de 512 que o KERNEL reporta para o device. É o número que manda em
+# `mkfs` e `resize2fs` — e pode ser MENOR que o da tabela (ver a issue #8).
+setores_do_kernel() {
+    _s="$(cat "/sys/class/block/$1/size" 2>/dev/null || true)"
+    case "$_s" in ''|*[!0-9]*) return 1 ;; esac
+    echo "$_s"
+}
+
+# Tamanho da partição em KiB, pelo sysfs. Vazio (status 1) quando não dá.
+particao_kib() {
+    _s="$(setores_do_kernel "$(basename "$1")" 2>/dev/null || true)"
+    [ -n "$_s" ] || return 1
+    echo $(( _s / 2 ))
+}
+
+# Devolve o número, ou vazio. `df` em FS exótico pode devolver "1G"/"-" em vez
+# de KiB; número inventado é pior que número ausente.
+so_numero() {
+    case "$1" in ''|*[!0-9]*) echo "" ;; *) echo "$1" ;; esac
+}
+
+# Pede ao kernel para reler a tabela, tentando as ferramentas que a imagem
+# pode ter. NÃO é garantido: com partição do disco em uso (o rootfs é) o
+# kernel pode recusar com EBUSY. Quem chama CONFERE o tamanho no sysfs depois
+# e decide — nunca assume que funcionou.
+reler_tabela() {
+    _disco="$1"; _nome="$2"; _antigo="$3"
+    _agora="$(setores_do_kernel "$_nome" 2>/dev/null || true)"
+    [ -n "$_agora" ] && [ "$_agora" != "$_antigo" ] && return 0
+    # Os dois nomes e o caminho absoluto: `partx` do util-linux mora em
+    # `/usr/sbin`, e o PATH do init nem sempre o inclui.
+    for _t in partx /usr/sbin/partx /sbin/partx; do
+        command -v "$_t" >/dev/null 2>&1 && { "$_t" -u "$_disco" >/dev/null 2>&1; break; }
+    done
+    for _t in partprobe /usr/sbin/partprobe /sbin/partprobe; do
+        command -v "$_t" >/dev/null 2>&1 && { "$_t" "$_disco" >/dev/null 2>&1; break; }
+    done
+    for _t in blockdev /usr/sbin/blockdev /sbin/blockdev; do
+        command -v "$_t" >/dev/null 2>&1 && { "$_t" --rereadpt "$_disco" >/dev/null 2>&1; break; }
+    done
+    return 0
+}
+# giochi-system:fs:end
+
 # É por isso que o crescimento de exFAT/FAT acontece **uma vez**: no primeiro
 # boot a p3 tem só o marcador e as quatro pastas (a imagem nasce assim). Depois
 # que o usuário põe dados, reformatar seria perda — então o script avisa e não
@@ -280,11 +387,12 @@ crescer_particao_dados() {
     _dev="$1"; _tipo="$2"
     _cartao="$(basename "$_dev" | sed 's/p\?[0-9]*$//')"
     _num="$(basename "$_dev" | sed 's/^.*[^0-9]\([0-9]*\)$/\1/')"
+    _nome="$(basename "$_dev")"
     _disco="/dev/$_cartao"
 
     # Tamanho do disco, em setores de 512 (o sysfs sempre reporta em 512).
     _disco_setores="$(cat "/sys/class/block/$_cartao/size" 2>/dev/null)" || return 0
-    [ -n "$_disco_setores" ] || return 0
+    case "$_disco_setores" in ''|*[!0-9]*) return 0 ;; esac
 
     # A entrada da p3 no MBR: LBA inicial e tamanho, little-endian.
     _entrada=$(( 0x1BE + 16 * (_num - 1) ))
@@ -295,75 +403,167 @@ crescer_particao_dados() {
     case "$_lba_ini$_lba_tam" in ''|*[!0-9]*) return 0 ;; esac
     [ "$_lba_ini" -gt 0 ] || return 0
 
+    # Só mexo em formato que sei crescer. Tipo desconhecido: não toco nem na
+    # tabela — crescer a partição sem crescer o filesystem é exatamente o
+    # estado que a issue #8 descreve (115 GiB de partição, 702 MiB de dado).
     # Margem de 1 MiB: o sfdisk do host alinha no MiB, e crescer até o último
     # setor exato costuma deixar espaço que o próximo `mkfs` reclama.
     _novo_tam=$(( _disco_setores - _lba_ini - 2048 ))
-    [ "$_novo_tam" -gt "$_lba_tam" ] || return 0
+    _precisa_tabela=0
+    [ "$_novo_tam" -gt "$_lba_tam" ] && _precisa_tabela=1
+    case "$_tipo" in
+        ext4|exfat|vfat) ;;
+        *)
+            [ "$_precisa_tabela" = 1 ] && log "  AVISO: não sei crescer $_tipo sem perder dados"
+            return 0
+            ;;
+    esac
 
-    _atual_mib=$(( _lba_tam / 2 / 1024 ))
-    _novo_mib=$(( _novo_tam / 2 / 1024 ))
-    log "disco de ${_disco_setores} setores (~$(( _disco_setores / 2 / 1024 / 1024 )) GiB):"
-    log "  p3 tem ${_atual_mib} MiB de ${_novo_mib} MiB possíveis"
+    # ── o que o KERNEL enxerga hoje, e o que os arquivos alcançam ────────────
+    #
+    # O tamanho da tabela NÃO é o que `mkfs`/`resize2fs` usam: eles operam
+    # sobre o device, e o kernel pode continuar vendo o tamanho antigo
+    # (partição em uso recusa re-ler a tabela com EBUSY). Foi assim que a X55
+    # ficou com 115 GiB de partição e 702 MiB de exFAT (issue #8): o script
+    # antigo gravava a tabela e chamava o `mkfs` na mesma passada, sem conferir.
+    _parte_setores="$(setores_do_kernel "$_nome" 2>/dev/null || true)"
+    case "$_parte_setores" in ''|*[!0-9]*) _parte_setores="$_lba_tam" ;; esac
+    _parte_kib=$(( _parte_setores / 2 ))
+
+    _fs_setores="$(tamanho_fs_setores "$_dev" "$_tipo" 2>/dev/null || true)"
+    _fs_kib=""
+    _fs_mib="?"
+    _precisa_fs=0
+    if [ -n "$_fs_setores" ]; then
+        _fs_kib=$(( _fs_setores / 2 ))
+        _fs_mib=$(( _fs_kib / 1024 ))
+        # Tolerância de 1 MiB: o ext4 pode deixar o último bloco fora, e o
+        # arredondamento de setores para KiB não é exato nos três formatos.
+        [ $(( _parte_kib - _fs_kib )) -gt 2048 ] && _precisa_fs=1
+    elif [ "$_precisa_tabela" = 1 ]; then
+        # Sem o número, mas há uma tabela para crescer: o filesystem quase
+        # certamente fica para trás, então entra no caminho de conserto.
+        _precisa_fs=1
+    fi
+
+    # Nada a fazer: é o caso de todo boot depois do primeiro. Não monta, não
+    # toca — nem para "conferir".
+    if [ "$_precisa_tabela" = 0 ] && [ "$_precisa_fs" = 0 ]; then
+        return 0
+    fi
+
+    # ── exFAT/FAT: com dados do usuário, NÃO toca em nada ────────────────────
+    #
+    # Nem na tabela: crescer a partição sem crescer o filesystem deixa o
+    # espaço inalcançável e o `df` mentindo — o estado da issue #8. Preservar
+    # o dado é a escolha certa, e a mensagem diz os DOIS tamanhos e a saída.
+    # A partição está desmontada aqui; montar num ponto temporário é a única
+    # forma de olhar o conteúdo.
+    _extra=""
+    if [ "$_tipo" != "ext4" ]; then
+        _tmpmnt=/run/giochi/p3-tmp
+        mkdir -p "$_tmpmnt" 2>/dev/null
+        if mount -t "$_tipo" -o "uid=0,gid=0,fmask=0000,dmask=0000" "$_dev" "$_tmpmnt" 2>/dev/null; then
+            _extra="$(ls -A "$_tmpmnt" 2>/dev/null | grep -vxE 'games|apps|musica|ports|giochi-user|LEIA-ME.txt' | head -1)"
+            umount "$_tmpmnt" 2>/dev/null
+        else
+            # Não conseguiu montar para inspecionar: não mexe. Na dúvida,
+            # preservar o dado é sempre a escolha certa.
+            _extra="(não consegui montar para conferir)"
+        fi
+        rmdir "$_tmpmnt" 2>/dev/null
+        if [ -n "$_extra" ]; then
+            if [ "$_extra" = "(não consegui montar para conferir)" ]; then
+                log "  $_extra — não vou mexer na partição"
+                return 0
+            fi
+            log "  AVISO: o filesystem $_tipo tem ${_fs_mib} MiB e a partição $(( _parte_kib / 1024 )) MiB"
+            log "         reformatar apagaria dados do usuário ('$_extra') — não vou apagar"
+            log "         para usar o cartão inteiro: copie o conteúdo, formate a p3"
+            log "         e devolva (ou regrave com --grow)"
+            return 0
+        fi
+    fi
+
+    # ── 1. a TABELA de partições ─────────────────────────────────────────────
+    if [ "$_precisa_tabela" = 1 ]; then
+        _tabela_antes="$_lba_tam"
+        _atual_mib=$(( _lba_tam / 2 / 1024 ))
+        _novo_mib=$(( _novo_tam / 2 / 1024 ))
+        log "disco de ${_disco_setores} setores (~$(( _disco_setores / 2 / 1024 / 1024 )) GiB):"
+        log "  p3 tem ${_atual_mib} MiB de ${_novo_mib} MiB possíveis"
+        gravar_tamanho_mbr "$_disco" $(( _entrada + 12 )) "$_novo_tam" || return 0
+        _lba_tam="$_novo_tam"
+        log "  tabela: p3 cresceu para ${_novo_mib} MiB"
+        reler_tabela "$_disco" "$_nome" "$_tabela_antes" >/dev/null 2>&1 || true
+        _parte_setores="$(setores_do_kernel "$_nome" 2>/dev/null || true)"
+        case "$_parte_setores" in ''|*[!0-9]*) _parte_setores="$_tabela_antes" ;; esac
+        _parte_kib=$(( _parte_setores / 2 ))
+    fi
+
+    # ── 2. o kernel releu? Se não, o filesystem fica para o próximo boot ─────
+    if [ "$_parte_setores" -lt "$_lba_tam" ]; then
+        log "  AVISO: o kernel ainda vê a partição com $(( _parte_setores / 2 / 1024 )) MiB"
+        log "         (a tabela já diz $(( _lba_tam / 2 / 1024 )) MiB) — partição em uso,"
+        log "         o kernel não releu. O filesystem é ajustado no próximo boot."
+        return 0
+    fi
+
+    # ── 3. filesystem × partição ─────────────────────────────────────────────
+    if [ -n "$_fs_setores" ] && [ $(( _parte_kib - _fs_kib )) -le 2048 ]; then
+        return 0
+    fi
+    if [ -n "$_fs_setores" ]; then
+        log "  filesystem × partição: ${_fs_mib} MiB de $(( _parte_kib / 1024 )) MiB"
+    else
+        log "  não consegui ler o tamanho do filesystem $_tipo — tentando mesmo assim"
+    fi
 
     case "$_tipo" in
         ext4)
-            # Caminho seguro: cresce a tabela e o filesystem, preservando dados.
-            gravar_tamanho_mbr "$_disco" $(( _entrada + 12 )) "$_novo_tam" || return 0
-            partprobe "$_disco" 2>/dev/null || true
-            sleep 1
-            if resize2fs "$_dev" >/dev/null 2>&1; then
-                log "  crescido para ${_novo_mib} MiB (resize2fs, dados preservados)"
+            # Caminho seguro: cresce preservando os dados. Pode rodar de novo
+            # sempre que o cartão mudar; quando o tamanho já bate, é no-op.
+            _ok=0
+            resize2fs "$_dev" >/dev/null 2>&1 && _ok=1
+            if [ "$_ok" = 0 ]; then
+                # `needs_recovery` (desligamento sujo com /user montado) faz o
+                # resize2fs recusar; o fsck resolve, e a partição está
+                # desmontada aqui, que é o requisito do e2fsck.
+                e2fsck -f -p "$_dev" >/dev/null 2>&1 || true
+                resize2fs "$_dev" >/dev/null 2>&1 && _ok=1
+            fi
+            if [ "$_ok" = 1 ]; then
+                _depois="$(tamanho_fs_setores "$_dev" ext4 2>/dev/null || true)"
+                if [ -n "$_depois" ]; then
+                    log "  crescido para $(( _depois / 2 / 1024 )) MiB (resize2fs, dados preservados)"
+                else
+                    log "  resize2fs rodou (dados preservados)"
+                fi
             else
-                log "  AVISO: resize2fs falhou — a p3 fica com ${_atual_mib} MiB"
+                log "  AVISO: resize2fs falhou — o filesystem fica com ${_fs_mib} MiB"
+                log "         (a partição tem $(( _parte_kib / 1024 )) MiB — o espaço não aparece no df)"
             fi
             ;;
         exfat|vfat)
-            # Não há resize: só reformatar. Seguro APENAS se estiver vazia — e
-            # estar vazia é o estado do primeiro boot (só o marcador e as
-            # quatro pastas). Se houver qualquer arquivo do usuário, não mexe.
-            # A partição está DESMONTADA aqui (é o requisito para crescer), então
-            # montar num ponto temporário é a única forma de olhar o conteúdo.
-            # No primeiro boot ela tem só as quatro pastas, o marcador e o
-            # LEIA-ME — a imagem nasce assim.
-            _tmpmnt=/run/giochi/p3-tmp
-            mkdir -p "$_tmpmnt" 2>/dev/null
-            _extra=""
-            if mount -t "$_tipo" -o "uid=0,gid=0,fmask=0000,dmask=0000" "$_dev" "$_tmpmnt" 2>/dev/null; then
-                _extra="$(ls -A "$_tmpmnt" 2>/dev/null | grep -vxE 'games|apps|musica|ports|giochi-user|LEIA-ME.txt' | head -1)"
-                umount "$_tmpmnt" 2>/dev/null
-            else
-                # Não conseguiu montar para inspecionar: não cresce. Na dúvida,
-                # preservar o dado é sempre a escolha certa.
-                _extra="(não consegui montar para conferir)"
-            fi
-            rmdir "$_tmpmnt" 2>/dev/null
-            if [ -n "$_extra" ]; then
-                log "  AVISO: a p3 é $_tipo e crescer exigiria reformatar"
-                log "         há dados do usuário ('$_extra') — não vou apagar"
-                log "         para usar o cartão inteiro: regrave com --grow, ou copie"
-                log "         o conteúdo, formate do zero e devolva"
-                return 0
-            fi
-            gravar_tamanho_mbr "$_disco" $(( _entrada + 12 )) "$_novo_tam" || return 0
-            partprobe "$_disco" 2>/dev/null || true
-            sleep 1
+            # Não há resize: só reformatar. Chegar aqui significa que a
+            # partição está vazia (o teste de conteúdo veio antes, e com dados
+            # a função já retornou sem tocar em nada).
             _mkfs=""
             case "$_tipo" in
                 exfat) _mkfs="mkfs.exfat -L $LABEL_PREFERIDO" ;;
                 vfat)  _mkfs="mkfs.vfat -F 32 -n $LABEL_PREFERIDO" ;;
             esac
             if command -v ${_mkfs%% *} >/dev/null 2>&1 && $_mkfs "$_dev" >/dev/null 2>&1; then
-                log "  crescido para ${_novo_mib} MiB (reformatado — estava vazio)"
+                log "  crescido para $(( _parte_kib / 1024 )) MiB (reformatado — estava vazio)"
             else
-                log "  AVISO: sem ${_mkfs%% *} na imagem — a p3 fica com ${_atual_mib} MiB"
+                log "  AVISO: sem ${_mkfs%% *} na imagem — o filesystem fica com ${_fs_mib} MiB"
+                log "         (a partição tem $(( _parte_kib / 1024 )) MiB — o espaço não aparece no df)"
             fi
-            ;;
-        *)
-            log "  AVISO: não sei crescer $_tipo sem perder dados"
             ;;
     esac
     # giochi-system:grow:end
 }
+
 
 # Acha e monta a partição de dados em $MNT. Imprime "<device> <tipo>" na saída.
 achar_e_montar_dados() {
@@ -456,8 +656,17 @@ ROOT_PARTICAO="$(particao_do_root 2>/dev/null || true)"
 #
 # Se já está montado (init anterior, ou o app montou), não mexe: desmontar o que
 # não se montou é o defeito do §12.28, e aqui derrubaria o usuário no meio.
+DATA_DEV=""; DATA_TIPO=""; DATA_COMO=""
 if mountpoint -q "$MNT" 2>/dev/null || grep -q " $MNT " /proc/mounts 2>/dev/null; then
     log "$MNT já está montado — não mexo"
+    # Mesmo sem mexer, o device serve para o arquivo de estado: quem montou
+    # antes (o app, um init anterior) não o escreveu, e o app precisa do
+    # tamanho. O source vem do `/proc/mounts`, e o tipo do superbloco.
+    DATA_DEV="$(awk -v m="$MNT" '$2 == m { print $1; exit }' /proc/mounts 2>/dev/null)"
+    if [ -n "$DATA_DEV" ]; then
+        DATA_TIPO="$(tipo_de_fs "$DATA_DEV" 2>/dev/null || true)"
+        DATA_COMO="já-montado"
+    fi
 else
     mkdir -p "$MNT"
     # Guarda o que está embaixo ANTES de montar por cima. Sem isso, a migração
@@ -493,6 +702,8 @@ else
     if [ -z "$RESULTADO" ]; then
         log "sem partição de dados — /user continua no rootfs"
         log "  (o layout espera a p3; num segundo cartão, crie a pasta '$MARCADOR' na raiz dele)"
+        mkdir -p /run/giochi 2>/dev/null
+        printf 'montado=0\n' > /run/giochi/userdata 2>/dev/null || true
         exit 0
     fi
     DATA_DEV="$(echo "$RESULTADO" | awk '{print $1}')"
@@ -510,6 +721,43 @@ else
             log "  $DATA_TIPO não guarda permissão — o mount aplica 0777 (fmask=0000)"
             ;;
     esac
+fi
+
+# ── estado da partição de dados, para quem não pode chamar `df` ────────
+#
+# A resposta a "quanto tem o /user?" depende de DOIS números: o da partição
+# (o que o cartão oferece) e o do filesystem (o que os arquivos alcançam).
+# Quando divergem, o `df` mostra o menor — e o dono do aparelho vê "702 MiB"
+# num cartão de 128 GB sem explicação (issue #8). O app lê este arquivo,
+# que é escrito a cada boot e sempre diz qual dos dois está menor.
+#
+# Campos vazios = não deu para medir; nunca um zero inventado.
+_parte_kib="$(particao_kib "$DATA_DEV" 2>/dev/null || true)"
+_parte_kib="$(so_numero "$_parte_kib")"
+_df_linha="$(df -k "$MNT" 2>/dev/null | awk 'NR==2 {print $2, $3, $4}')"
+_fs_kib="$(so_numero "$(echo "$_df_linha" | awk '{print $1}')")"
+_usado_kib="$(so_numero "$(echo "$_df_linha" | awk '{print $2}')")"
+_livre_kib="$(so_numero "$(echo "$_df_linha" | awk '{print $3}')")"
+mkdir -p /run/giochi 2>/dev/null
+{
+    echo "device=$DATA_DEV"
+    echo "tipo=$DATA_TIPO"
+    echo "montado=1"
+    echo "particao_kib=${_parte_kib:-}"
+    echo "filesystem_kib=${_fs_kib:-}"
+    echo "usado_kib=${_usado_kib:-}"
+    echo "livre_kib=${_livre_kib:-}"
+} > /run/giochi/userdata 2>/dev/null || true
+
+if [ -n "$_parte_kib" ] && [ -n "$_fs_kib" ]; then
+    if [ $(( _parte_kib - _fs_kib )) -gt 2048 ]; then
+        log "AVISO: o filesystem de $MNT tem $(( _fs_kib / 1024 )) MiB e a partição $(( _parte_kib / 1024 )) MiB"
+        log "       o espaço entre os dois NÃO é alcançável por arquivo nenhum."
+        case "$DATA_TIPO" in
+            ext4) log "       correção: desmonte $MNT e rode 'resize2fs $DATA_DEV'" ;;
+            *)    log "       correção: copie o conteúdo, rode 'mkfs.$DATA_TIPO $DATA_DEV' e devolva" ;;
+        esac
+    fi
 fi
 
 # ── migrar no primeiro boot ──

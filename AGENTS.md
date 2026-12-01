@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **710/710 + 1 skip**, 75 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, …) |
+| `node tests/run-all.mjs` | **744/744 + 1 skip**, 76 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 608 testes
+node tests/run-all.mjs                          # 744 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **710/710 + 1 skip**, em **75 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **744/744 + 1 skip**, em **76 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -8722,3 +8722,96 @@ erro não gera mensagem: gera cartão sem tabela, ou save apagado. Por isso o
 caminho é `dd` de 4 bytes numa posição calculada, não ferramenta de `fdisk`; e
 por isso o formato que preserva (ext4) tem caminho próprio, enquanto os que não
 têm resize só são tocados quando comprovadamente vazios.
+
+## 48. A partição de dados: partição certa, filesystem pequeno (issue #8, 01/12/2026)
+
+A issue mediu no X55 (`main-2459559`) o estado que o §47 não cobria:
+
+```text
+mmcblk1p3  120761344 KiB   (115,2 GiB)   ← a partição está certa
+df /user       718848 KiB   (702 MiB)    ← o filesystem não
+```
+
+O `grow` do `S20userdata` comparava **partição × disco**. Como a p3 já estava no
+tamanho máximo, a função saía em `[ "$_novo_tam" -gt "$_lba_tam" ] || return 0` —
+antes de olhar o filesystem. O caso "partição certa, filesystem pequeno" não era
+coberto por nenhum dos ramos.
+
+### A causa, e a peça que faltava no §47
+
+Crescer a TABELA não cresce o que o **kernel** enxerga. O `mkfs`/`resize2fs`
+operam sobre o device, e a partição estava em uso (o rootfs é uma das partições
+do mesmo disco): o kernel recusa re-ler a tabela com `EBUSY`. O script antigo
+gravava o MBR e chamava `mkfs.exfat` **na mesma passada**, sem conferir nada —
+o `mkfs` formatava os **704 MiB** que o kernel ainda via, e a imagem nascia com
+o filesystem menor que a partição. Pior: `partprobe` **não existe** nesta
+imagem (`parted` não está no Buildroot), e o `|| true` engolia o erro.
+
+É a mesma família do §12.30/§12.34: a ferramenta respondeu, e a resposta não foi
+lida com desconfiança. E a assinatura do defeito é a do §12.1: build verde,
+imagem bootando, `df` mostrando 702 MiB num cartão de 128 GB.
+
+### O que passou a existir
+
+| Peça | O que faz |
+| --- | --- |
+| `tamanho_fs_setores()` | lê o tamanho do filesystem no **superbloco** (ext4: `s_blocks_count_lo` × bloco; exFAT: `VolumeLength`; FAT: total de setores × bytes/setor). Sem montar, sem `blkid`, com `dd`/`od` do busybox |
+| `setores_do_kernel()` | tamanho que o **kernel** reporta para a partição (`/sys/class/block/<p>/size`) |
+| `reler_tabela()` | tenta `partx -u`, `partprobe`, `blockdev --rereadpt` — **nunca assume** que funcionou |
+| comparação FS × partição | depois do grow da tabela **e** em todo boot, mesmo quando a tabela já está no máximo |
+| `/run/giochi/userdata` | estado com `device`, `tipo`, `montado`, `particao_kib`, `filesystem_kib`, `usado_kib`, `livre_kib` — o app lê sem `df` |
+
+A ordem do conserto, e por que ela não pode ser outra:
+
+1. cresce a tabela (4 bytes no MBR, como antes);
+2. pede re-leitura ao kernel;
+3. **confere** o tamanho no sysfs. Se o kernel ainda vê o antigo, **não toca no
+   filesystem** e diz que o ajuste fica para o próximo boot. Formatar com o
+   tamanho velho é exatamente o defeito da issue;
+4. se o kernel vê o tamanho novo: `resize2fs` no ext4 (com `e2fsck -f -p` de
+   reserva pelo `needs_recovery`), ou reformatar exFAT/FAT se estiver vazio.
+
+No aparelho da issue o próximo boot resolve com **uma** passada: o kernel lê a
+tabela na inicialização, o filesystem continua com 702 MiB, a comparação acha a
+divergência e reformata (a p3 tem só as quatro pastas, o marcador e o LEIA-ME —
+que voltam pela migração do mesmo boot).
+
+### Medido nos testes, não deduzido
+
+Os offsets do superbloco foram conferidos criando os três filesystems com
+`mkfs` (100 MiB) e lendo de volta com o **`busybox od` 1.37** — o mesmo da
+imagem. `ext4`, `exFAT` e `FAT32` deram 204800 setores = 100 MiB exatos.
+
+`tests/crescer-particao.test.mjs` passou a modelar **dois arquivos** (disco e
+partição), porque com um só o superbloco cairia em cima do MBR e o teste mediria
+a colisão. Os casos novos:
+
+| Caso | O que prende |
+| --- | --- |
+| partição no máximo + exFAT de 704 MiB, vazia | **o estado exato da issue**: reformata e diz os dois tamanhos |
+| partição no máximo + exFAT pequeno **com dados** | avisa `704 MiB × 121535 MiB` e **não** apaga |
+| partição no máximo + ext4 pequeno | `resize2fs`, dados preservados |
+| kernel **não** releu a tabela | **não** formata com o tamanho velho; próximo boot, sim |
+| kernel releu | um boot só |
+| superbloco zerado | "não sei", nunca `0` — zero seria "filesystem de 0 byte" |
+
+`tests/userdata-particao.test.mjs` ganhou quatro casos para o arquivo de estado:
+os dois tamanhos iguais (sem aviso), divergentes (aviso com a correção), `sem
+partição → montado=0`, e `/user` **já montado** também escreve o estado.
+
+### O que NÃO foi provado
+
+- **Nada foi medido no aparelho nesta correção.** O X55 da issue está com outra
+  equipe; a prova final é o próximo boot com a imagem nova: `df -k /user` e
+  `/proc/partitions` têm de bater (a menos de 1 MiB).
+- **A re-leitura da tabela no aparelho** (`partx -u`) não foi exercitada no
+  hardware. Ela é *tentativa*: o caminho correto — conferir e adiar — funciona
+  mesmo quando ela falha (o R35S não tem `partx`, `partprobe` nem `blockdev`).
+- **O Explorer do Windows** atribuindo letra à p3 continua não medido (§46).
+
+### Regra que fica
+
+**"A partição está no tamanho certo" não é "os arquivos alcançam esse espaço".**
+São dois números, e quem responde a pergunta de espaço precisa dos dois. O
+estado vai em `/run/giochi/userdata` porque a resposta tem de morar onde a
+pergunta aparece — no aparelho, sem `df` e sem adivinhação.

@@ -66,8 +66,18 @@ Explorer. `--user-fs vfat` dá FAT32 (lido por tudo, teto de 4 GiB por arquivo) 
 
 A divisão que resolve o problema do arquivo de tamanho fixo: **o sistema é do
 tamanho da imagem, os dados são do tamanho do cartão**. A `p3` nasce com o que
-sobra da `.img` (704 MiB numa imagem de 2 GiB) e o `--grow` a leva ao resto do
-cartão — medido em 26/11/2026: 704 MiB → ~115 GiB num cartão de 116.
+sobra da `.img` (704 MiB numa imagem de 2 GiB) e chega ao resto do cartão por um
+de dois caminhos:
+
+- **`--grow` na gravação**, quando a p3 é ext4 (`resize2fs` preserva);
+- **o primeiro boot**, que cresce qualquer formato — `resize2fs` no ext4,
+  reformatação no exFAT/FAT se a partição estiver vazia (não há ferramenta de
+  resize para eles).
+
+Medido em 26/11/2026: 704 MiB → ~115 GiB num cartão de 116. E o boot confere
+**filesystem × partição** a cada inicialização — é o que conserta o caso em que
+a partição cresceu e o filesystem ficou para trás (issue #8). Detalhe em
+[`pastas-do-usuario.md`](pastas-do-usuario.md).
 
 | Antes (até 25/11/2026) | Agora |
 | --- | --- |
@@ -157,7 +167,7 @@ SHA256:
 1. dd da imagem                              (2 GiB, ~2 min)
 2. relê e compara SHA256 com a da imagem     ← prova que a gravação está íntegra
 3. sfdisk -N <última> ,+                     ← cresce a partição
-4. e2fsck -f -p && resize2fs                 ← cresce o sistema de arquivos
+4. e2fsck -f -p && resize2fs                 ← cresce o filesystem (só ext4)
 ```
 
 Depois do passo 3 o cartão **deixa de ser byte a byte igual à imagem** — e é
@@ -165,8 +175,11 @@ correto que deixe. Verificar depois seria comparar com algo que já não existe,
 o veredito seria sempre "cartão defeituoso".
 
 Só a **última** partição cresce (a que começa mais longe no disco), e só se for
-ext4. Crescer uma partição do meio exigiria mover as seguintes, que é a operação
-que apaga dados.
+ext4 — exFAT e FAT não têm ferramenta de resize, e reformatar no host apagaria
+dados que o usuário já tivesse lá. Nesse caso o `flash-sd.sh` **não cresce** e
+avisa; o primeiro boot faz o trabalho, com a guarda de "só se estiver vazio".
+Crescer uma partição do meio exigiria mover as seguintes, que é a operação que
+apaga dados.
 
 Falha em crescer **não** derruba a execução: o cartão já está gravado e
 verificado, o sistema boota, e o que falta é só o espaço extra. O script avisa e

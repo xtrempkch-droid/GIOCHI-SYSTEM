@@ -93,6 +93,10 @@ function bancada(o = {}) {
         segundoTipo = null,
         semP3 = false,
         recusarCharset = false,
+        dadosSetores = 1441792,          // p3 de 704 MiB, como a imagem
+        dfKib = 718848,                  // 702 MiB: o que o `df` devolve
+        dfUsadoKib = 6048,
+        dfLivreKib = 712800,
     } = o;
 
     const raiz = mkdtempSync(path.join(tmpdir(), "giochi-ud-"));
@@ -118,9 +122,12 @@ function bancada(o = {}) {
     };
     povoar(d.user, conteudoRootfs);
 
-    const criarParticao = (nome, fs, conteudo) => {
+    const criarParticao = (nome, fs, conteudo, setores = 1441792) => {
         mkdirSync(path.join(d.sysClassBlk, nome), { recursive: true });
         writeFileSync(path.join(d.sysClassBlk, nome, "partition"), "1\n");
+        // O sysfs sempre reporta setores de 512 — é o que o script lê para
+        // comparar com o tamanho do filesystem (issue #8).
+        writeFileSync(path.join(d.sysClassBlk, nome, "size"), String(setores) + "\n");
         gravarMagic(path.join(d.dev, nome), fs);
         const dir = path.join(raiz, "conteudo", nome);
         mkdirSync(dir, { recursive: true });
@@ -128,7 +135,7 @@ function bancada(o = {}) {
     };
     criarParticao("mmcblk1p1", "vfat", null);   // boot
     criarParticao("mmcblk1p2", "ext4", null);   // rootfs — SEMPRE ext4
-    if (!semP3) criarParticao("mmcblk1p3", tipo, conteudoDados); // dados
+    if (!semP3) criarParticao("mmcblk1p3", tipo, conteudoDados, dadosSetores); // dados
     criarParticao("mmcblk0p1", "vfat", null);   // eMMC interna, não é a nossa
     if (segundoCartao) {
         criarParticao(
@@ -173,12 +180,13 @@ exit 0
     );
     writeFileSync(path.join(d.bin, "umount"), `#!/bin/sh\necho "umount $*" >> "${registro}"\nexit 0\n`);
     writeFileSync(path.join(d.bin, "mountpoint"), `#!/bin/sh\n${jaMontado ? "exit 0" : "exit 1"}\n`);
-    writeFileSync(path.join(d.bin, "df"), `#!/bin/sh\necho "Filesystem Size Used Free"\necho "/dev/x 1G 1M 1G"\n`);
+    writeFileSync(path.join(d.bin, "df"),
+        `#!/bin/sh\necho "Filesystem 1K-blocks Used Available"\necho "/dev/x ${dfKib} ${dfUsadoKib} ${dfLivreKib}"\n`);
     for (const f of ["mount", "umount", "mountpoint", "df"]) chmodSync(path.join(d.bin, f), 0o755);
 
     writeFileSync(
         path.join(raiz, "mounts"),
-        jaMontado ? `tmpfs / tmpfs rw 0 0\n/dev/mmcblk1p3 ${d.user} ext4 rw 0 0\n` : "tmpfs / tmpfs rw 0 0\n",
+        jaMontado ? `tmpfs / tmpfs rw 0 0\n${d.dev}/mmcblk1p3 ${d.user} ext4 rw 0 0\n` : "tmpfs / tmpfs rw 0 0\n",
     );
     writeFileSync(path.join(raiz, "mountinfo"), "24 1 179:2 / / rw - ext4 /dev/root rw\n");
 
@@ -378,6 +386,11 @@ test("o make-sd-image gera p3 em exFAT, vfat e ext4", () => {
     assert.equal("GIOCHI_USER".length, 11, "o rótulo tem de caber nos 11 do FAT");
     // exFAT é o padrão: é o que resolve o caso do usuário no Windows.
     assert.match(sd, /^USER_FS=exfat$/m, "exFAT tem de ser o padrão");
+    // Issue #8, item 2: o filesystem da p3 nasce do tamanho da partição. Se
+    // alguém trocar por um número menor (ou por "data"), a imagem já sai com
+    // filesystem menor que a partição — o defeito que o S20userdata conserta.
+    assert.match(sd, /truncate -s "\$\{DATA_PART_MIB\}M" "\$DATA_IMAGE"/,
+        "o filesystem da p3 tem de nascer com DATA_PART_MIB (o tamanho da partição)");
 });
 
 test("o kernel tem exFAT e UTF-8 nos três aparelhos, e o gate cobra", async () => {
@@ -567,4 +580,78 @@ test("o fallback tem 3 degraus, e o último ainda monta o dado", () => {
     assert.equal(degraus, 3, `esperava 3 degraus, achei ${degraus}`);
     assert.match(fonte, /sem uid\/gid\/permissão/,
         "o degrau 3 tem de avisar que nada é executável");
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// O estado de /user para o app (issue #8, item 3)
+//
+// O app pergunta "quanto tem o /user?" e a resposta certa depende de DOIS
+// números: o da partição (o que o cartão oferece) e o do filesystem (o que os
+// arquivos alcançam). Com o `grow` antigo eles podiam divergir em 114 GiB, e o
+// `df` mostrava só o menor — "702 MiB" num cartão de 128 GB.
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("escreve /run/giochi/userdata com partição, filesystem e livre", () => {
+    const b = bancada({ tipo: "ext4", dadosSetores: 1441792 });
+    try {
+        const saida = b.rodar();
+        const estado = readFileSync(path.join(b.run, "userdata"), "utf8");
+        assert.match(estado, /^device=.*mmcblk1p3$/m, "não registrou o device");
+        assert.match(estado, /^tipo=ext4$/m, "não registrou o tipo");
+        assert.match(estado, /^montado=1$/m, "não registrou que montou");
+        assert.match(estado, /^particao_kib=720896$/m,
+            "a partição tem 1441792 setores = 720896 KiB — número errado");
+        assert.match(estado, /^filesystem_kib=718848$/m, "o df devolveu 718848 KiB");
+        assert.match(estado, /^livre_kib=712800$/m, "o livre vem do df");
+        assert.doesNotMatch(saida, /AVISO: o filesystem de/,
+            "avisou divergência com o filesystem a 1 MiB da partição");
+    } finally {
+        b.limpar();
+    }
+});
+
+test("filesystem menor que a partição: o estado diz os DOIS e o log avisa", () => {
+    // O estado medido na issue #8: 120761344 KiB de partição, 718848 de df.
+    const b = bancada({ tipo: "ext4", dadosSetores: 241522688 });
+    try {
+        const saida = b.rodar();
+        const estado = readFileSync(path.join(b.run, "userdata"), "utf8");
+        assert.match(estado, /^particao_kib=120761344$/m, "tamanho da partição errado");
+        assert.match(estado, /^filesystem_kib=718848$/m, "tamanho do filesystem errado");
+        assert.match(saida, /AVISO: o filesystem de .* tem 702 MiB e a partição 117931 MiB/,
+            "o aviso tem de nomear os dois tamanhos");
+        assert.match(saida, /o espaço entre os dois NÃO é alcançável/);
+        assert.match(saida, /correção: desmonte .*resize2fs/,
+            "o aviso tem de dizer como corrigir");
+    } finally {
+        b.limpar();
+    }
+});
+
+test("sem partição de dados, o estado diz montado=0 (não inventa tamanho)", () => {
+    const b = bancada({ semP3: true });
+    try {
+        b.rodar();
+        const estado = readFileSync(path.join(b.run, "userdata"), "utf8");
+        assert.match(estado, /^montado=0$/m, "/user está no rootfs — o estado tem de dizer isso");
+        assert.doesNotMatch(estado, /particao_kib=\d/, "inventou tamanho sem partição");
+    } finally {
+        b.limpar();
+    }
+});
+
+test("/user já montado também tem estado escrito", () => {
+    // Quem montou antes (o app, um init anterior) não escreveu o arquivo, e o
+    // app o lê para saber o tamanho. Não mexer no mount não é motivo para não
+    // medir.
+    const b = bancada({ tipo: "ext4", jaMontado: true, dadosSetores: 1441792 });
+    try {
+        b.rodar();
+        const estado = readFileSync(path.join(b.run, "userdata"), "utf8");
+        assert.match(estado, /^montado=1$/m);
+        assert.match(estado, /^device=.*mmcblk1p3$/m);
+        assert.match(estado, /^particao_kib=720896$/m);
+    } finally {
+        b.limpar();
+    }
 });

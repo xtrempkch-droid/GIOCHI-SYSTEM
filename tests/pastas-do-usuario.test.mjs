@@ -96,10 +96,22 @@ test("os caminhos batem com o que o GIOCHI-APP varre", async () => {
         // isso é a regra R10 — e é melhor que um PASS que não verificou nada.
         return;
     }
-    const fonte = readFileSync(
-        path.join(app, "app/launcher-star-dust/crates/ui-sdl/src/main.rs"),
-        "utf8",
-    );
+    // O layout do repo do app MUDOU (26/11 → 01/12/2026): o launcher saiu de
+    // `app/launcher-star-dust/` para `app/device/`. A lista de candidatos evita
+    // que o teste passe a falhar por mudança de pasta — que é do app, não
+    // nossa — e mantenha a verificação quando ele estiver em qualquer uma.
+    const candidatos = [
+        "app/device/launcher-star-dust/crates/ui-sdl/src/main.rs",
+        "app/device/launcher/crates/ui-sdl/src/main.rs",
+        "app/launcher-star-dust/crates/ui-sdl/src/main.rs",
+        "app/launcher/crates/ui-sdl/src/main.rs",
+    ].map((rel) => path.join(app, rel)).filter((f) => existsSync(f));
+    if (candidatos.length === 0) {
+        // O repo do app existe, mas não no layout que este teste conhece. Não
+        // se inventa caminho: declara que não pode provar (R10).
+        return;
+    }
+    const fonte = readFileSync(candidatos[0], "utf8");
     for (const p of ["user/games", "user/apps"]) {
         assert.ok(fonte.includes(p),
             `o launcher não varre /${p} — as nossas pastas ficaram desalinhadas`);

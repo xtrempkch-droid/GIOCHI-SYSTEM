@@ -173,8 +173,19 @@ que a partição está desmontada, e crescer exige isso.
 1. lê o tamanho real do disco em `/sys/class/block/<cartao>/size` (setores de 512);
 2. lê o LBA inicial e o tamanho da p3 na entrada 3 do MBR (`0x1DE`);
 3. calcula `novo = total_do_disco - lba_inicial - 2048` (1 MiB de margem);
-4. se `novo <= atual`, não faz nada — **é o caso de todo boot depois do primeiro**;
-5. grava os 4 bytes do tamanho e ajusta o filesystem.
+4. se `novo > atual`, grava os 4 bytes do tamanho novo;
+5. pede ao kernel para reler a tabela (`partx -u`, `partprobe`, `blockdev
+   --rereadpt` — o que a imagem tiver) e **confere no sysfs** se ele releu;
+6. **compara filesystem × partição** (sempre, não só quando cresceu) e ajusta:
+   `resize2fs` no ext4, ou reformatação no exFAT/FAT se estiver vazio.
+
+O passo 5 é o que faltava (issue #8). Crescer a TABELA não cresce o que o
+**kernel** enxerga: com a partição em uso (o rootfs é uma delas), o kernel
+recusa re-ler a tabela com `EBUSY`. O `mkfs`/`resize2fs` seguintes operam sobre o
+tamanho VELHO — foi assim que a X55 ficou com 115 GiB de partição e 702 MiB de
+filesystem. Agora, se o kernel não releu, o script **não toca no filesystem** e
+avisa; o ajuste acontece no próximo boot, quando o kernel lê a tabela nova na
+inicialização.
 
 ### Por que não usa `fdisk`/`sfdisk`
 
@@ -199,7 +210,7 @@ isso o script monta a partição, confere que só há as quatro pastas, o marcad
 `giochi-user` e o `LEIA-ME.txt`, e só então reformata.
 
 Se houver **qualquer** arquivo do usuário — um save, uma música — o script **não
-mexe** e avisa:
+mexe** e avisa os DOIS tamanhos (o do filesystem e o da partição):
 
 ```text
 S20userdata:   AVISO: a p3 é exfat e crescer exigiria reformatar
@@ -220,6 +231,26 @@ Na dúvida (não conseguiu montar para conferir), **não cresce**. Preservar o d
 | trocou para um cartão maior sem regravar | cresce no próximo boot |
 | p3 tem jogos e você quer o espaço | copie o conteúdo, formate do zero, devolva |
 | preferir preservar tudo | use `--user-fs ext4` ao gerar a imagem |
+| partição grande e `df` mostrando pouco | **o defeito da issue #8** — a comparação filesystem × partição conserta no boot |
+
+### O tamanho de `/user`, para quem não pode chamar `df`
+
+A cada boot o `S20userdata` escreve **`/run/giochi/userdata`**:
+
+```text
+device=/dev/mmcblk1p3
+tipo=exfat
+montado=1
+particao_kib=120761344      # o que o cartão oferece
+filesystem_kib=718848       # o que os arquivos alcançam (o que o df mostra)
+usado_kib=6048
+livre_kib=712800
+```
+
+Os dois primeiros números respondem perguntas diferentes, e é a diferença entre
+eles que explica o `df` pequeno num cartão grande. Campo vazio = não deu para
+medir; nunca um zero inventado. Sem partição de dados, o arquivo tem só
+`montado=0`.
 
 **O crescimento só acontece na p3 do cartão do sistema.** O segundo cartão não é
 tocado: ele já vem no tamanho que você formatou, e mexer na partição de um cartão

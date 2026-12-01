@@ -365,6 +365,14 @@ fi
 # device: o modo sem loop existe justamente para container confinado, e `mkfs`
 # em arquivo comum funciona nos dois. `conv=sparse` mantém a `.img` esparsa —
 # sem ele, 700 MiB de zeros viram 700 MiB de verdade no arquivo publicado.
+#
+# INVARIANTE (issue #8, item 2): o filesystem nasce com EXATAMENTE o tamanho da
+# partição (`DATA_PART_MIB`), porque é o mesmo número que o `sfdisk` usa para
+# deixar a p3 ir até o fim da imagem. A divergência de 115 GiB × 702 MiB que a
+# issue mediu não nasce aqui — nasce depois, quando a partição cresce no cartão
+# e o filesystem não; quem corrige isso é o `S20userdata` (filesystem × partição
+# a cada boot). Não "otimize" este `truncate` para um número menor: seria criar
+# o defeito já na imagem.
 DATA_IMAGE="$WORK/data.ext4"
 truncate -s "${DATA_PART_MIB}M" "$DATA_IMAGE"
 case "$USER_FS" in
