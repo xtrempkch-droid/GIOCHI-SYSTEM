@@ -209,3 +209,18 @@ test("o doc registra a licença, o caminho e a medição do build oficial", () =
     assert.match(t, /retroarch-build\.sh/, "e como gerar o runtime");
     assert.match(t, /--disable-x11/, "e o perfil de configure");
 });
+
+test("o giochi-selftest reporta o runtime (PASS/SKIP, nunca FAIL por ausência)", () => {
+  // O selftest roda no aparelho, onde o runtime pode ou não estar. Ausente é
+  // SKIP (é opcional, como o PortMaster); FAIL só se o dispatcher existir e o
+  // runtime instalado estiver quebrado. Sem esta linha, quem instala o runtime
+  // e um port não abre fica sem por onde começar a procurar.
+  const t = readFileSync(
+    path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-selftest"),
+    "utf8",
+  );
+  assert.match(t, /\/user\/retroarch\/bin\/retroarch/, "o selftest tem de olhar o runtime real");
+  assert.match(t, /RetroArch (instalado|não instalado)|RetroArch instalado/,
+    "o selftest tem de reportar o estado do RetroArch");
+  assert.ok(/skip "RetroArch/.test(t), "ausente tem de ser SKIP, não FAIL");
+});
