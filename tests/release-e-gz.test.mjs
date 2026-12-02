@@ -493,6 +493,57 @@ test("nenhum asset pode chegar a 2 GiB — a guarda é pelo tamanho, não pelo n
         "a guarda tem de varrer o que VAI subir, não o que entrou");
 });
 
+test("a release não acumula asset de publicação anterior", () => {
+    // Medido na página em 02/12/2026, depois de publicar duas vezes: 54 assets,
+    // sendo que os DOIS nomes do .sha256 estavam lá — o corrigido e o
+    // `giochi-system-powkiddy-x55-giochi-system-powkiddy-x55-sd.img.sha256` da
+    // publicação anterior. `--clobber` substitui o de MESMO nome e não toca no
+    // resto, então o que muda de nome fica para sempre.
+    //
+    // O pior caso é um aparelho que sai da matriz: a `sd.img.gz` dele continua
+    // na página, e nada no download diz que é de um build antigo. A tag se
+    // chama "Imagens mais recentes", e o teste exige que ela seja só isso.
+    const wf = soCodigo(WORKFLOW_PUBLICAR);
+    assert.match(wf, /gh release delete-asset/,
+        "sem apagar o que não é desta publicação, a release acumula asset velho");
+    assert.match(wf, /\[ -f "publicar\/\$nome" \] && continue/,
+        "o critério é o arquivo estar na pasta DESTA publicação");
+    // A ordem importa: apagar antes de subir deixaria a página vazia se o
+    // upload falhasse no meio.
+    const iUpload = wf.indexOf("gh release upload");
+    const iDelete = wf.indexOf("gh release delete-asset");
+    assert.ok(iUpload > 0 && iDelete > iUpload,
+        "a limpeza tem de vir DEPOIS dos uploads, senão uma falha de rede " +
+        "deixa a release sem os assets que já estavam bons");
+});
+
+test("o nome do DTB não leva o aparelho duas vezes", () => {
+    // `rk3566-powkiddy-x55.dtb` já diz de quem é; prefixar dava
+    // `giochi-system-powkiddy-x55-rk3566-powkiddy-x55.dtb`. Prefixo serve para
+    // desambiguar — quando o nome já desambigua, ele não tem o que fazer.
+    const tmp = mkdtempSync(join(tmpdir(), "assets-dtb-"));
+    try {
+        const dir = join(tmp, "baixado", "giochi-system-powkiddy-x55");
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "rk3566-powkiddy-x55.dtb"), Buffer.alloc(16, 9));
+        writeFileSync(join(dir, "Image"), Buffer.alloc(16, 8));
+
+        execFileSync("bash", [join(RAIZ, "scripts/preparar-assets-release.sh"),
+            join(tmp, "baixado"), join(tmp, "out")], { stdio: "pipe" });
+        const saida = readdirSync(join(tmp, "out"));
+        assert.ok(saida.includes("rk3566-powkiddy-x55.dtb"),
+            `o DTB já tem o aparelho no nome; saiu: ${saida.join(", ")}`);
+        assert.ok(!saida.some((f) => (f.match(/powkiddy-x55/g) || []).length > 1),
+            `nome com o aparelho duas vezes: ${saida.join(", ")}`);
+        // E o que NÃO tem o aparelho continua prefixado — senão os quatro
+        // `Image` colidiriam.
+        assert.ok(saida.includes("giochi-system-powkiddy-x55-Image"),
+            `Image não tem o aparelho e precisa do prefixo; saiu: ${saida.join(", ")}`);
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
 test("publicar não exige recompilar: existe workflow próprio para isso", () => {
     // O buraco que apareceu no run 44200418609: os quatro aparelhos verdes e o
     // job de release `skipped`, porque ele só roda em workflow_dispatch com

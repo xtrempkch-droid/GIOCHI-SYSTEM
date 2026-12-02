@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **802/802 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **804/804 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 802 testes + 1 skip
+node tests/run-all.mjs                          # 804 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **802/802 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **804/804 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -5934,8 +5934,32 @@ teste agora exige **os dois lados**: o `.sha256` sem duplicar e o `SHA256SUMS`
 (que não tem o aparelho) prefixado. Verificado por mutação: remover o `case` dá
 **22 pass / 1 fail**.
 
+E o prefixo ainda errava o alvo num terceiro caso, medido na mesma página: o
+DTB se chama `rk3566-powkiddy-x55.dtb` — **já tem o aparelho** — e saía
+`giochi-system-powkiddy-x55-rk3566-powkiddy-x55.dtb`. Prefixo serve para
+desambiguar; quando o nome já desambigua, ele não tem o que fazer. A regra
+passou a ser `*"$aparelho"*) destino="$base"`.
+
+#### `--clobber` não apaga: a release acumulava asset de publicação anterior
+
+Encontrado ao conferir a página depois de publicar duas vezes seguidas: **54
+assets**, com os **dois** nomes do `.sha256` — o corrigido e o
+`giochi-system-powkiddy-x55-giochi-system-powkiddy-x55-sd.img.sha256` de antes
+da correção. `gh release upload --clobber` substitui o asset de **mesmo nome** e
+não toca no resto, então o que muda de nome fica para sempre.
+
+O pior caso não é cosmético: um aparelho que sai da matriz deixa a `sd.img.gz`
+dele na página, e nada no download diz que é de um build antigo. A tag se chama
+*Imagens mais recentes* e não era só isso.
+
+Agora, **depois** dos dois uploads, a release é podada: o que está nela e não
+está em `publicar/` é removido. A ordem não é detalhe — limpar antes de subir
+deixaria a página vazia se o upload falhasse no meio, e o `set -e` garante que
+uma falha de upload aborta antes da poda.
+
 Regra que fica, e é a §12.30 outra vez: **prefixar é idempotente ou não é
-prefixo.** O teste antigo olhava a expressão que monta o nome
+prefixo**; e **publicar de novo não é substituir** — é substituir *e* remover o
+que deixou de existir. O teste antigo olhava a expressão que monta o nome
 (`checa "giochi-system-${aparelho}-${base}"`), não o **nome que sai** — passou
 verde com o defeito na página de download.
 
@@ -9777,7 +9801,7 @@ clique, e o caminho de publicação foi provado separado, com o run
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 802/802 + 1 skip
+node tests/run-all.mjs          # 804/804 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 

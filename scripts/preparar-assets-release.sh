@@ -123,6 +123,11 @@ for dir in "$ORIGEM"/*/; do
         # script erra. Prefixar uma vez é a regra; prefixar sempre é o defeito.
         case "$base" in
           giochi-system-*) destino="$base" ;;
+          # O nome do DTB já carrega o aparelho (`rk3566-powkiddy-x55.dtb`), e
+          # prefixar dava `giochi-system-powkiddy-x55-rk3566-powkiddy-x55.dtb`
+          # — o aparelho duas vezes na mesma string. Prefixo serve para
+          # DESAMBIGUAR; se o nome já diz de quem é, ele não tem o que fazer.
+          *"$aparelho"*)   destino="$base" ;;
           *)               destino="giochi-system-${aparelho}-${base}" ;;
         esac
         checa "$destino"
