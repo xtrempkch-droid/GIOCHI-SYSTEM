@@ -331,12 +331,21 @@ test("a desistência do giochi-init vira FAIL no selftest, com o motivo", async 
   // Antes: o init parava de reiniciar e dormia, e a tela ficava parada sem
   // nenhuma pista. O arquivo é o que transforma silêncio em diagnóstico.
   const texto = await read();
-  assert.match(texto, /\/run\/giochi\/launcher-parado/);
+  // Dois caminhos desde a issue #12: a partição de dados (sobrevive ao reboot)
+  // e o `/run` como reserva, para imagem antiga ou partição não montada.
+  assert.match(texto, /\/user\/\.giochi\/launcher-parado/,
+    "o marcador tem de ser procurado na partição de dados");
+  assert.match(texto, /\/run\/giochi\/launcher-parado/,
+    "e no /run, que é a reserva");
   assert.match(texto, /DESISTIU de reiniciar/);
   // O conteúdo é repassado, não só a existência: "desistiu" sem o motivo
   // obriga a abrir o arquivo por SSH, que é justamente o que falta quando a
   // tela está parada e o USB não subiu.
-  assert.match(texto, /tr '\\n' ' ' <"?\$PARADA_FILE"?/);
+  assert.match(texto, /tr '\\n' ' ' <"/);
+  // E o marcador anterior é MOSTRADO, não silenciado: ele é a evidência do
+  // boot que falhou, e não pode reprovar (a arrancada nova pode ter subido).
+  assert.match(texto, /\.anterior/);
+  assert.match(texto, /arrancada anterior/);
 });
 
 // ── as duas armadilhas de busybox que apareceram no mesmo bloco ──────────────

@@ -224,3 +224,85 @@ test("o giochi-selftest reporta o runtime (PASS/SKIP, nunca FAIL por ausência)"
     "o selftest tem de reportar o estado do RetroArch");
   assert.ok(/skip "RetroArch/.test(t), "ausente tem de ser SKIP, não FAIL");
 });
+
+// ── issue #14: os defaults do binário não abrem neste ambiente ───────────────
+//
+// Medido no aparelho em 02/12/2026: o vídeo KMS inicializa e o RetroArch sai em
+//   [INFO] [Input] Found input driver: "linuxraw".
+//   [ERROR] [Video] Cannot initialize input driver. Exiting...
+// porque o `linuxraw` exige terminal controlador e o `giochi-ports` roda com
+// `bwrap --new-session`. Com `input_driver = "sdl2"` o mesmo binário abre.
+//
+// E o driver de vídeo chama-se `kms`; `kmsdrm` responde
+// `Couldn't find any video driver named "kmsdrm"`. Dois nomes, duas armadilhas.
+
+test("o dispatcher passa o retroarch.cfg padrão por --appendconfig", () => {
+  const b = bancada();
+  try {
+    const alvo = path.join(b.raDir, "bin/retroarch");
+    const registro = path.join(b.raiz, "args.txt");
+    writeFileSync(alvo, `#!/bin/sh\nprintf '%s\\n' "$@" > ${registro}\nexit 0\n`);
+    chmodSync(alvo, 0o755);
+    const cfg = path.join(b.raDir, "bin/retroarch.cfg");
+    writeFileSync(cfg, 'input_driver = "sdl2"\n');
+
+    const r = spawnSync("sh", [SHIM, "-L", "/user/ports/2048/2048_libretro.so"], {
+      encoding: "utf8",
+      env: { ...process.env, GIOCHI_RETROARCH_DIR: b.raDir },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const args = readFileSync(registro, "utf8").trim().split("\n");
+    // O cfg vem ANTES dos argumentos do port: um port que passe o próprio
+    // `--appendconfig` depois vence estas linhas (é a precedência documentada).
+    assert.deepEqual(args, [
+      "--appendconfig", cfg,
+      "-L", "/user/ports/2048/2048_libretro.so",
+    ], "o runtime foi executado sem o cfg padrão");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("sem o cfg, o dispatcher não inventa a flag", () => {
+  const b = bancada();
+  try {
+    const alvo = path.join(b.raDir, "bin/retroarch");
+    const registro = path.join(b.raiz, "args.txt");
+    writeFileSync(alvo, `#!/bin/sh\nprintf '%s\\n' "$@" > ${registro}\nexit 0\n`);
+    chmodSync(alvo, 0o755);
+
+    spawnSync("sh", [SHIM, "--version"], {
+      encoding: "utf8",
+      env: { ...process.env, GIOCHI_RETROARCH_DIR: b.raDir },
+    });
+    const args = readFileSync(registro, "utf8").trim().split("\n");
+    assert.deepEqual(args, ["--version"],
+      "`--appendconfig` para arquivo inexistente faria o RetroArch reclamar");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("o pacote traz o cfg com os dois nomes certos", () => {
+  const t = readFileSync(BUILD, "utf8");
+  // O cfg é gerado pelo script, no lugar onde o dispatcher o procura.
+  assert.match(t, /retroarch\/bin\/retroarch\.cfg/,
+    "o cfg tem de ir para retroarch/bin/, onde o dispatcher o procura");
+  assert.match(t, /^input_driver = "sdl2"$/m,
+    "sem input_driver=sdl2 o binário sai em 'Cannot initialize input driver'");
+  assert.match(t, /^input_joypad_driver = "sdl2"$/m,
+    "o joypad driver também vem do sdl2, não do linuxraw");
+  assert.match(t, /^video_driver = "kms"$/m,
+    "o nome do driver de vídeo é `kms`; `kmsdrm` não existe e cai no primeiro da lista");
+  assert.doesNotMatch(t, /^video_driver = "kmsdrm"$/m,
+    "`kmsdrm` é o nome do backend do SDL2, não do RetroArch");
+});
+
+test("o doc avisa dos dois nomes (para quem escrever config de port)", () => {
+  const t = readFileSync(DOC, "utf8");
+  assert.match(t, /input_driver/, "o doc tem de citar a chave do input");
+  assert.match(t, /sdl2/, "e o valor que funciona");
+  assert.match(t, /video_driver/, "e a chave do vídeo");
+  assert.match(t, /`kms`/, "com o nome certo do driver");
+  assert.match(t, /linuxraw/, "e por que o default não serve no sandbox");
+});

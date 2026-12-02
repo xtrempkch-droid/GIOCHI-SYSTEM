@@ -209,6 +209,16 @@ case "$modo" in
         else
             echo "retroarch:   AUSENTE em $RA_DIR (ports libretro não rodam; ver docs/retroarch.md)"
         fi
+        # O estado offline é pré-requisito do que o PortMaster faz: sem rede ele
+        # ABRE, mas não instala nem atualiza — e o sintoma lido é "quebrado"
+        # (issue #13).
+        if command -v giochi-net >/dev/null 2>&1; then
+            if giochi-net --status >/dev/null 2>&1; then
+                echo "rede:        internet OK (o PortMaster atualiza e instala)"
+            else
+                echo "rede:        SEM internet — os ports nao atualizam (giochi-net --status)"
+            fi
+        fi
         if [ -n "$pm" ]; then
             echo "versao:      $(cat "$pm/version" 2>/dev/null || echo '(arquivo version ausente)')"
         fi
@@ -267,6 +277,29 @@ if [ ! -d /roms ]; then
     aviso "AVISO: /roms nao existe. O PortMaster deriva controlfolder de"
     aviso "       '/\$directory/ports/PortMaster' e vai falhar ao carregar"
     aviso "       funcs.txt. A imagem deveria trazer o symlink /roms -> /user."
+fi
+
+# ── sem internet, a GUI abre e o botao «instalar» nao faz nada ──────────────
+#
+# Medido em 02/12/2026 (issue #13): sem rota default nem DNS, o pugwash abre em
+# «offline mode», «atualizar» nao baixa a lista e «instalar» nao baixa port. A
+# mensagem dele fala de conexao, e o usuario conclui que o PortMaster esta
+# quebrado — o relato que chegou foi "portmaster nao atualiza e nao instala".
+#
+# O aviso e do SISTEMA, nao do app: e o `giochi-ports` que sabe que o caminho de
+# rede nao existe, e a saida (`giochi-net`) e deste repositorio. Nao bloqueia —
+# um port ja instalado roda offline sem problema.
+if [ -z "$RODAR_PORT" ]; then
+    if command -v giochi-net >/dev/null 2>&1 && ! giochi-net --status >/dev/null 2>&1; then
+        aviso ""
+        aviso "SEM INTERNET: o PortMaster vai abrir em modo offline."
+        aviso "  · «atualizar» nao baixa a lista de ports"
+        aviso "  · «instalar» nao baixa port nenhum"
+        aviso "  nao e defeito do PortMaster. As duas saidas:"
+        aviso "    giochi-net --wifi \"SSID\" 'senha'   (nao precisa de PC)"
+        aviso "    giochi-net --usb                    (o PC precisa fazer NAT)"
+        aviso ""
+    fi
 fi
 
 # ── a GUI é pysdl2, e o pysdl2 traz o próprio SDL2 ─────────────────────────

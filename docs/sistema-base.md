@@ -167,6 +167,50 @@ OpenSSH porque o `scp` do OpenSSH 9+ usa SFTP por padrão, e o dropbear não tem
 | `giochi-selftest` | o veredito resumido (PASS/WARN/FAIL/SKIP) |
 | `giochi-buttons` | botões e eixos, com nome lógico do `buttons.map` |
 | `giochi-usbnet --status` | **por que** o PC não vê o aparelho |
+| `giochi-net` | **por que** o PortMaster não instala: tem internet? |
+
+### 3-A. A saída para a internet, e por que ela não é automática
+
+O aparelho **não sai para a internet sozinho**, de propósito. O `udhcpd` do
+`usb0` não anuncia gateway nem DNS porque o console não encaminha pacote
+(`ip_forward=0`, sem NAT, sem resolver): anunciar uma rota morta derrubava a
+internet do PC inteira (medido em 13/11/2026, §12.66).
+
+O custo apareceu em 02/12/2026 (issue #13): sem rede, o PortMaster abre em
+**modo offline**, «atualizar» não baixa a lista e «instalar» não baixa port — e
+a mensagem dele fala de conexão, então quem lê conclui que **o PortMaster está
+quebrado**. Foi o relato recebido.
+
+`giochi-net` responde a pergunta certa e oferece os dois caminhos:
+
+```console
+$ giochi-net                    # estado + o que ele quebra
+internet:    NAO ALCANCA
+  O que isso quebra, e não é o PortMaster estar quebrado:
+    · ele abre em modo offline («No internet connection found»)
+    · «atualizar» não baixa a lista de ports
+    · «instalar» não baixa port nenhum
+
+$ giochi-net --wifi "SSID" 'senha'   # NÃO precisa de PC; persiste nos boots
+$ giochi-net --usb                   # rota + DNS pelo PC; o PC precisa de NAT
+$ giochi-net --limpar                # desfaz o --usb
+```
+
+| Caminho | O que faz | Depende de |
+| --- | --- | --- |
+| **Wi-Fi no aparelho** | `wpa_passphrase` → `/etc/wpa_supplicant.conf`, e o `S40wifi` conecta em todo boot | rádio onboard (X55) ou dongle (§12.31) |
+| **NAT no PC** | rota default e DNS para `10.55.0.1`, **provados** antes de ficar | `ip_forward` + NAT no PC (root) |
+
+**O `--usb` não deixa rota morta.** Ele aponta, testa com uma conexão de
+verdade e, se não funcionar, desfaz e imprime o comando que falta no PC — em
+Linux e em Windows. Rota default configurada não prova que o pacote sai
+(§12.30), e uma rota morta faz o `connect()` esperar timeout em vez de falhar
+na hora: o app parece lento em vez de offline.
+
+`giochi-ports` avisa no console antes de abrir a GUI sem rede, e
+`giochi-ports --status` mostra `rede: SEM internet — os ports nao atualizam`. O
+`giochi-selftest` dá `WARN` (não `FAIL`: jogo já instalado roda offline) com a
+consequência e as duas saídas.
 
 ### 4. Log no cartão, quando nem a tela funciona
 
@@ -264,6 +308,7 @@ device/common/rootfs-overlay/
 ├── etc/ssh/sshd_config             ← substitui o do pacote
 └── usr/bin/
     ├── giochi-usbnet               ← o gadget + DHCP
+    ├── giochi-net                  ← tem internet? e as duas saídas (§3-A)
     ├── giochi-selftest             ← diagnóstico
     ├── giochi-buttons              ← botões e eixos
     └── giochi-init                 ← camada de boot (ainda sem inittab)
@@ -302,7 +347,7 @@ Um `defconfig` de aparelho pode acrescentar, mas não pode remover:
 
 - `BR2_PACKAGE_OPENSSH` e o `sshd_config` do overlay;
 - o applet `udhcpd` e o `S30usbnet`;
-- `giochi-selftest`, `giochi-buttons`, `giochi-usbnet`.
+- `giochi-selftest`, `giochi-buttons`, `giochi-usbnet`, `giochi-net`.
 
 `tests/base-system.test.mjs` verifica isso — inclusive que **não** voltou um
 segundo servidor SSH.

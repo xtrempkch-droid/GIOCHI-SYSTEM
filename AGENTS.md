@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **764/764 + 1 skip**, 78 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **782/782 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 764 testes + 1 skip
+node tests/run-all.mjs                          # 782 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **764/764 + 1 skip**, em **78 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **782/782 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -604,7 +604,8 @@ ficaram fora da contagem.
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 22 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, e a checagem de símbolo contra o Kconfig real (§33-§35) |
-| `tests/retroarch-runtime.test.mjs` | 8 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
+| `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
+| `tests/giochi-net.test.mjs` | 9 | a saída para a internet (§12.79): `--status` com e sem rede (e a frase "não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 
 ## 10-A. O sistema base — acesso antes de interface
 
@@ -5464,6 +5465,123 @@ licença, destino e a medição do build oficial.
 
 O que **não** foi medido: rodar um port libretro no aparelho com o runtime
 instalado. Nenhum estava disponível — ver `docs/retroarch.md` §6.
+
+#### O aparelho abriu o runtime e ele SAIU: dois nomes de driver (issue #14)
+
+No dia seguinte ao runtime publicado, o aparelho mostrou o vídeo funcionando e o
+binário saindo logo depois:
+
+```text
+[INFO] [GLCore] Found GL context: "kms"
+[INFO] [Input] Found input driver: "linuxraw".
+[ERROR] [Video] Cannot initialize input driver. Exiting...
+```
+
+O `--disable-udev` do build (§ acima) tem uma consequência que só aparece
+rodando: em `configuration.c` a cadeia é `HAVE_UDEV` → **`__linux && !ANDROID` →
+`HAVE_SDL`**, então sem udev o padrão do **joypad** é `linuxraw`. E o
+`linuxraw` exige terminal controlador, que o `bwrap --new-session` remove.
+
+Duas armadilhas de NOME, e a segunda custa uma sessão:
+
+| Chave | Valor | O que acontece com o outro |
+| --- | --- | --- |
+| `input_driver` / `input_joypad_driver` | **`sdl2`** | `linuxraw` → "Cannot initialize input driver" e o binário sai |
+| `video_driver` | **`kms`** | `kmsdrm` **não existe** (`Couldn't find any video driver named "kmsdrm"`) e cai no primeiro da lista |
+
+O `r2` do tarball leva `retroarch/bin/retroarch.cfg` com as três chaves, e o
+dispatcher o passa por `--appendconfig` **antes** dos argumentos do port — um
+port que passe o próprio `--appendconfig` depois vence. O nome do tarball carrega
+a revisão de empacotamento (`-r2`) de propósito: trocar conteúdo sob um hash já
+publicado é a mesma classe do `buildroot.sha256`.
+
+**A lição de método:** o build "verde" provou o que ele podia — compila, liga,
+carrega. O que faltou só o aparelho diz: o default do binário é escolhido por
+`#ifdef` em tempo de compilação, e nenhum gate de build pergunta "este default
+serve no ambiente em que ele vai rodar?". É a família do §12.51 (o `=m` que não
+carrega) numa camada acima.
+
+### 12.78 A tela preta que não deixava rastro: log, marcador e a régua do DRM (issue #12)
+
+Medido em 02/12/2026 num handheld: a tela ficou preta, o launcher caía com
+`No available video device`, e **nada** em lugar legível — `/var/log/messages`
+tinha só o `starting pid ... giochi-init`. O `log()` do init escrevia em
+stdout, que é `/dev/console` = **`ttyS2` (serial)**. Num aparelho sem cabo
+serial, o usuário conclui "não ligou"; foi o relato recebido.
+
+Quatro defeitos, quatro correções, e a primeira é a que muda o sintoma:
+
+| # | Defeito | Correção |
+| --- | --- | --- |
+| 1 | a causa ia só para a serial | `log()` grava também em `/user/.giochi/init.log`, com carimbo de hora e rotação em 64 KiB |
+| 2 | `PARADA_FILE` em `/run` (tmpfs) morria no reboot | vai para `/user/.giochi/launcher-parado` (partição de dados), com `quando=`, `video=` e `sdl_video_driver=`; `/run` fica como reserva |
+| 3 | a arrancada nova **apagava** o marcador | ele é renomeado para `.anterior` — é a única evidência do boot que falhou; o selftest mostra e **não** reprova por ele |
+| 4 | nada conferia o DRM antes de lançar | `esperar_drm_livre()` lê `/proc/*/fd → card0` (a chave do §12.45), espera ~2 s e loga quem segura |
+
+E a desistência passou a **falar na tela**: `dizer_na_tela` chama o
+`assumir_console` (que já era o gatilho do `DEFERRED_TAKEOVER`) e imprime
+"a interface não subiu (5 tentativas); veja …". O estado do vídeo é registrado
+**antes e depois** de cada lançamento — é o que transforma a mensagem genérica
+do SDL em "card0 ausente" ou "card0 segurado pelo PID X".
+
+**A régua importa mais que o mecanismo.** O `stop_splash` esperava o processo
+`psplash` sumir, e "sumir" não é "soltar o DRM master": um descritor pode ter
+sido herdado por outro processo. A pergunta certa é de consequência
+(`/proc/*/fd → card0`), e é a mesma que o `aparelho.sh` do app usa antes de
+capturar o quadro — duas ferramentas concordando sobre a mesma pergunta, e não
+sobre a mesma intenção.
+
+O que **não** foi resolvido: a causa da intermitência. Ela é uma corrida entre
+o `kmsdrm` do launcher e alguém que ainda tem o device, e sem aparelho na mão o
+que se pode entregar é o diagnóstico — que é exatamente o que a issue pede. O
+próximo boot que falhar deixa `init.log` e o marcador com o estado do vídeo.
+
+`tests/giochi-init.test.mjs` (19 casos) passou a executar o script de verdade e
+exigir: a linha no arquivo **com hora**, os campos `quando`/`video`/
+`sdl_video_driver` no marcador, o `.anterior` preservado, e a **ordem** — a
+espera pelo DRM roda **antes** do `"$LAUNCHER"`, lida de `/proc` e nunca de `ps`.
+
+### 12.79 "O PortMaster não instala" era o aparelho sem internet (issue #13)
+
+Medido no aparelho: `ip route` só com a rota on-link do `usb0`, `resolv.conf`
+vazio, `ping 1.1.1.1` → `Network is unreachable`. O PortMaster então faz o que
+sabe: abre em `offline mode`, «atualizar» falha em `fetch version.json` e
+«instalar» não baixa nada. A mensagem dele fala de conexão, e o usuário conclui
+que **ele** está quebrado.
+
+A decisão de não anunciar gateway no lease está certa e continua (§12.66: um
+`option router` sem NAT derrubava a internet do PC inteiro). O que faltava era
+**o caminho de saída e o aviso**, e agora existe `giochi-net`:
+
+| Comando | O que faz |
+| --- | --- |
+| `giochi-net` / `--status` | o estado, e **o que ele quebra** — com a frase "não é o PortMaster estar quebrado" e as duas saídas |
+| `--wifi "SSID" 'senha'` | `wpa_passphrase` → `/etc/wpa_supplicant.conf` (persiste) e conecta; **não precisa de PC** |
+| `--usb` | rota default + DNS para `10.55.0.1`, **provados**; se não funcionar, desfaz e imprime o NAT do PC (Linux e Windows) |
+| `--limpar` | desfaz o `--usb` |
+
+Três decisões que o teste prende:
+
+1. **`--usb` nunca deixa rota morta.** Ele aponta, testa com uma conexão real, e
+   desfaz se falhar. Rota default configurada não prova que o pacote sai (§12.30)
+   e uma rota morta faz o `connect()` esperar timeout: o app parece lento em vez
+   de offline.
+2. **`--wifi` prova por consequência.** Gravar o arquivo não é ter rede; ele
+   espera até 15 s pela conexão e diz o que conferir (`iw dev`, `wpa_cli status`).
+3. **Nenhum mecanismo novo no lease.** O `udhcpd` continua sem `option router` —
+   quem escolhe o caminho é o aparelho, explicitamente, e não um PC que pode não
+   estar encaminhando.
+
+O aviso chegou também onde o sintoma aparece: `giochi-ports` avisa no console
+antes de abrir a GUI sem rede (sem bloquear: port já instalado roda offline),
+`--status` mostra `rede: SEM internet`, e o `giochi-selftest` dá **WARN** com a
+consequência — nunca `FAIL`, porque o aparelho funciona offline.
+
+`tests/giochi-net.test.mjs` (9 casos) roda o script com `ip`/`nc`/`ping`/
+`wpa_passphrase` falsos e cobre os dois sentidos: com rede e sem rede, `--usb`
+que funciona e `--usb` que não funciona (com o rollback conferido nas chamadas
+ao `ip` e no `resolv.conf` restaurado), link sem endereço, e as invariantes do
+`giochi-ports`/`selftest`.
 
 ## 13. Aparelhos
 

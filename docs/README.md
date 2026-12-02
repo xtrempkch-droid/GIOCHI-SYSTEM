@@ -44,6 +44,10 @@
   pacote traz `gptokeyb2` (**GPL-2.0**) e 7-Zip (**LGPL**): cabe como **app de
   loja** em `/user`, não na imagem. Números medidos (24,6 MB de pacote,
   614 MiB–1,87 GiB de runtimes) e as três peças de integração que faltam.
+- [Sistema base: acesso antes de interface](sistema-base.md) — inclui a §3-A:
+  o aparelho **não sai para a internet sozinho**, e `giochi-net` é o comando que
+  responde "tem rede?" e oferece os dois caminhos (Wi-Fi no aparelho, sem PC; ou
+  NAT no PC pelo cabo).
 - [RetroArch: o runtime dos ports libretro](retroarch.md) — **não vai na
   imagem** (GPL-3.0, §15); vem pela loja para `/user/retroarch`. A imagem traz um
   **dispatcher** em `/usr/bin/retroarch` (MIT), porque os ports chamam esse

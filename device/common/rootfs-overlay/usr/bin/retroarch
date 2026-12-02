@@ -40,8 +40,22 @@
 
 RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
 RA_BIN="$RA_DIR/bin/retroarch"
+# O `retroarch.cfg` que o tarball instala ao lado do binário. Ele existe porque
+# os defaults do binário NÃO abrem neste ambiente (issue #14, medido):
+#
+#   input_driver padrão = linuxraw, que exige terminal controlador — e o
+#   `giochi-ports` roda com `bwrap --new-session`, que o remove. O RetroArch
+#   inicializa o vídeo KMS e sai em "Cannot initialize input driver".
+#
+# `--appendconfig` sobrescreve só as chaves que o arquivo lista; o resto vem do
+# config do usuário. Vem ANTES de "$@", então um port que passe o próprio
+# `--appendconfig` depois vence estas linhas.
+RA_CFG="${GIOCHI_RETROARCH_CFG:-$RA_DIR/bin/retroarch.cfg}"
 
 if [ -x "$RA_BIN" ]; then
+    if [ -f "$RA_CFG" ]; then
+        exec "$RA_BIN" --appendconfig "$RA_CFG" "$@"
+    fi
     exec "$RA_BIN" "$@"
 fi
 

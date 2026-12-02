@@ -35,6 +35,17 @@ read_or() {
     head -n 1 "$1" 2>/dev/null
 }
 
+# O resumo da saída de rede para a linha de PASS: qual interface leva à
+# internet. Sem isso o PASS não diz nada além de "tem rede".
+_rede_resumo() {
+    _r="$(ip route 2>/dev/null | awk '$1 == "default" { print $5; exit }')"
+    if [ -n "$_r" ]; then
+        printf '%s (rota default)' "$_r"
+    else
+        printf 'rota default presente'
+    fi
+}
+
 now() { date '+%Y-%m-%d %H:%M:%S' 2>/dev/null; }
 
 say "Giochi self-test"
@@ -982,6 +993,22 @@ else
     skip "sem wlan0 — nenhum dongle plugado (ou sem rádio onboard)"
 fi
 
+# Internet. Não é FAIL: o aparelho funciona offline (jogo instalado roda), e um
+# FAIL num aparelho de bancada sem rede ensina a ignorar o bloco. Mas o WARN
+# NOMEIA a consequência, porque "o PortMaster não instala" chega como defeito
+# do app — medido em 02/12/2026, issue #13.
+if command -v giochi-net >/dev/null 2>&1; then
+    if giochi-net --status >/dev/null 2>&1; then
+        pass "internet: $(_rede_resumo)"
+    else
+        warn "sem internet — o PortMaster abre em modo offline e não instala port"
+        say "         não é defeito dele: giochi-net --wifi \"SSID\" 'senha'"
+        say "         ou giochi-net --usb (o PC precisa fazer NAT)"
+    fi
+else
+    skip "sem giochi-net nesta imagem — não dá para medir a saída de rede"
+fi
+
 # Os módulos de dongle existem na imagem? Sem eles, plugar não faz nada e
 # nenhuma mensagem explica.
 if [ -d /lib/modules ]; then
@@ -1107,9 +1134,34 @@ if [ -x "$LAUNCHER" ]; then
     # Isso é correto contra laço de crash e, sem aviso, o resultado em campo é
     # "aparelho ligado, tela parada, nenhum erro" — foi o que a equipe do app
     # relatou em 06/11/2026. O arquivo transforma o silêncio em diagnóstico.
-    PARADA_FILE="${GIOCHI_PARADA_FILE:-/run/giochi/launcher-parado}"
-    if [ -r "$PARADA_FILE" ]; then
-        fail "giochi-init DESISTIU de reiniciar o launcher: $(tr '\n' ' ' <"$PARADA_FILE")"
+    # O marcador mora na partição de dados desde 02/12/2026 (issue #12): em
+    # `/run` ele morria no reboot, e o boot seguinte não tinha o que ler. O
+    # `/run` continua sendo checado como reserva, para imagem antiga ou
+    # partição de dados não montada.
+    PARADA_FILE="${GIOCHI_PARADA_FILE:-/user/.giochi/launcher-parado}"
+    PARADA_RESERVA=/run/giochi/launcher-parado
+    PARADA_LIDA=""
+    for _p in "$PARADA_FILE" "$PARADA_RESERVA"; do
+        [ -r "$_p" ] || continue
+        PARADA_LIDA="$_p"
+        fail "giochi-init DESISTIU de reiniciar o launcher ($_p): $(tr '\n' ' ' <"$_p")"
+        break
+    done
+
+    # O marcador ANTERIOR é a evidência da arrancada que falhou: o init o
+    # preserva como `.anterior` em vez de apagar. Ele não reprova — a arrancada
+    # nova pode ter subido bem — mas sem esta linha a informação some.
+    for _p in "$PARADA_FILE" "$PARADA_RESERVA"; do
+        [ -r "$_p.anterior" ] || continue
+        say "         arrancada anterior: $(tr '\n' ' ' <"$_p.anterior")"
+        break
+    done
+
+    # E o log do init, que agora existe em arquivo: é a única forma de saber
+    # por que a tela ficou preta num aparelho sem cabo serial.
+    INIT_LOG="${GIOCHI_INIT_LOG:-/user/.giochi/init.log}"
+    if [ -r "$INIT_LOG" ]; then
+        say "         log do init: $INIT_LOG ($(wc -l <"$INIT_LOG" 2>/dev/null || echo 0) linhas)"
     fi
 
     # O launcher é o dono do DRM master. Se ele está vivo, o processo aparece em

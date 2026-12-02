@@ -141,11 +141,29 @@ RESTART_WINDOW="${GIOCHI_RESTART_WINDOW:-60}"
 # (139), panic (101) ou `exit 7` continua contando. O que muda é que o
 # encerramento deliberado **zera** a cota em vez de consumi-la.
 #
-# A desistência também deixou de ser invisível: além do console, ela grava
-# `/run/giochi/launcher-parado`, porque "tela parada" sem texto é
-# indistinguível de "não ligou". Quem entra por SSH pergunta ao arquivo em vez
-# de adivinhar. Ver §12.45 em AGENTS.md.
-PARADA_FILE="${GIOCHI_PARADA_FILE:-/run/giochi/launcher-parado}"
+# A desistência também deixou de ser invisível: além do console, ela grava um
+# marcador, porque "tela parada" sem texto é indistinguível de "não ligou".
+# Quem entra por SSH pergunta ao arquivo em vez de adivinhar (§12.45).
+#
+# **O marcador morava em `/run` (tmpfs) e morria no reboot** — medido em
+# 02/12/2026 (issue #12): a tela ficou preta, e o `giochi-selftest` do boot
+# seguinte não tinha nada para ler. Agora ele mora na partição de dados, que
+# sobrevive a regravar a imagem, com carimbo de hora e o estado do vídeo no
+# momento da queda. `/run` fica como reserva para quando `/user` não existe
+# (imagem sem a p3, ou partição não montada).
+PARADA_DIR="${GIOCHI_PARADA_DIR:-/user/.giochi}"
+PARADA_FILE="${GIOCHI_PARADA_FILE:-$PARADA_DIR/launcher-parado}"
+PARADA_RESERVA=/run/giochi/launcher-parado
+
+# ## O log que sobrevive ao reboot
+#
+# Todo o diagnóstico do `giochi-init` ia para `stderr` → `/dev/console` →
+# **`ttyS2` (serial)**. Num handheld sem cabo serial não há como ler nada, e o
+# usuário conclui "não ligou" — foi o relato da issue #12. O arquivo fica na
+# partição de dados, com rotação simples, para `aparelho.sh log` (do app) e para
+# o próximo boot.
+INIT_LOG="${GIOCHI_INIT_LOG:-$PARADA_DIR/init.log}"
+INIT_LOG_MAX=65536
 
 # ## Console livre para desenvolvimento
 #
@@ -188,8 +206,107 @@ saida_deliberada() {
 # Intervalo entre tentativas de encontrar o launcher, em segundos.
 LAUNCHER_WAIT="${GIOCHI_LAUNCHER_WAIT:-30}"
 
+# Quem tem o `/dev/dri/card0` aberto, lido de `/proc` e não de `ps` (§12.46:
+# o `ps` desta imagem só mostra a própria TTY).
+#
+# É a MESMA régua que o `aparelho.sh` do app usa antes de capturar o quadro, e
+# a que o §12.45 recomenda: "sumir" (o processo do splash sair) não é o mesmo
+# que "soltar o DRM master". Medido na issue #12: o `stop_splash` esperava o
+# processo sumir e o launcher caía com "No available video device".
+dono_do_drm() {
+    for _f in /proc/[0-9]*/fd/*; do
+        case "$(readlink "$_f" 2>/dev/null)" in
+            /dev/dri/card0) printf '%s' "${_f#/proc/}" | cut -d/ -f1; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# Espera o card0 ficar livre, até ~2 s. Devolve 1 (e o PID, em $DRM_DONO)
+# quando não ficou — quem chama registra e segue, porque bloquear o boot para
+# sempre por causa de um descritor vazado seria pior que lançar.
+DRM_DONO=""
+# Tentativas de 0,1 s. 20 = ~2 s, o suficiente para o `psplash` soltar o card
+# depois do SIGTERM. Configurável porque o teste roda numa máquina com DRM de
+# verdade (o desktop segura o card0) e ali esperar 2 s por tentativa estoura o
+# timeout do teste — o mesmo motivo de `GIOCHI_RESTART_WINDOW`.
+DRM_WAIT_TENTATIVAS="${GIOCHI_DRM_WAIT_TENTATIVAS:-20}"
+esperar_drm_livre() {
+    DRM_DONO=""
+    # Sem card não há o que esperar: o caso do alvo virtual (§ headless) e o da
+    # máquina de teste, onde o device pode nem existir.
+    [ -e /dev/dri/card0 ] || return 0
+    _i=0
+    while [ "$_i" -lt "$DRM_WAIT_TENTATIVAS" ]; do
+        DRM_DONO="$(dono_do_drm || true)"
+        [ -z "$DRM_DONO" ] && return 0
+        case "$DRM_DONO" in
+            "$$"|"$PPID") DRM_DONO="" ; return 0 ;;   # nosso próprio shell
+        esac
+        sleep 0.1 2>/dev/null || sleep 1
+        _i=$((_i + 1))
+    done
+    [ -z "$DRM_DONO" ]
+}
+
+# Estado do vídeo no instante da queda. É o que faltava para a mensagem
+# genérica do SDL ("No available video device") virar diagnóstico: o launcher
+# não sabe se o card existe, e o init sabe.
+estado_do_video() {
+    if [ -e /dev/dri/card0 ]; then
+        _dono="$(dono_do_drm || true)"
+        if [ -n "$_dono" ]; then
+            printf 'card0=presente; segurado_pelo_pid=%s' "$_dono"
+        else
+            printf 'card0=presente; livre'
+        fi
+    else
+        printf 'card0=AUSENTE'
+    fi
+}
+
 log() {
     printf 'giochi-init: %s\n' "$1" >&2
+    # E também em arquivo: a serial não está disponível para quem tem só o
+    # aparelho na mão (issue #12). Silencioso se não der para escrever — o
+    # console continua sendo o canal que sempre funciona.
+    _log_arquivo "$1"
+}
+
+# Escreve a linha em $INIT_LOG, criando o diretório e rotacionando.
+# `>>` em vez de `>` de propósito: o log tem de sobreviver à queda do processo.
+_log_arquivo() {
+    _dir="$(dirname "$INIT_LOG")"
+    if [ ! -d "$_dir" ]; then
+        mkdir -p "$_dir" 2>/dev/null || return 0
+    fi
+    # Rotação barata: um arquivo velho vira `.1` e um novo começa. Sem isto, um
+    # launcher em laço enche a partição de dados do usuário.
+    if [ -f "$INIT_LOG" ]; then
+        _tam="$(wc -c <"$INIT_LOG" 2>/dev/null || echo 0)"
+        case "$_tam" in ''|*[!0-9]*) _tam=0 ;; esac
+        if [ "$_tam" -ge "$INIT_LOG_MAX" ]; then
+            mv -f "$INIT_LOG" "$INIT_LOG.1" 2>/dev/null || true
+        fi
+    fi
+    printf '%s giochi-init: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S' 2>/dev/null || echo '?')" "$1" \
+        >>"$INIT_LOG" 2>/dev/null || true
+}
+
+# Diz uma frase na TELA do aparelho, não só na serial. É o que transforma
+# "tela preta" em "a interface não subiu" para quem está com o aparelho na mão.
+#
+# O `tty0` é o canal do fbcon; escrever nele também é o gatilho do
+# DEFERRED_TAKEOVER (ver `assumir_console`), então esta função faz as duas
+# coisas: assume o console e imprime.
+dizer_na_tela() {
+    [ -e "$HEADLESS_FILE" ] && return 0
+    assumir_console
+    for _t in /dev/tty0 /dev/console; do
+        [ -w "$_t" ] || continue
+        printf '\nGiochi System: %s\n' "$1" >"$_t" 2>/dev/null && return 0
+    done
+    return 1
 }
 
 # O diretório de configuração é a partição de dados do app, e **nada nesta
@@ -440,6 +557,34 @@ wait_for_launcher() {
     log "launcher encontrado: $LAUNCHER"
 }
 
+# Grava o marcador de desistência no primeiro lugar gravável. Devolve o caminho
+# usado em $PARADA_ATUAL. `/user` é o destino (sobrevive a reboot); `/run` é a
+# reserva para imagem sem partição de dados montada.
+PARADA_ATUAL=""
+gravar_parada() {
+    for _alvo in "$PARADA_FILE" "$PARADA_RESERVA"; do
+        _d="$(dirname "$_alvo")"
+        mkdir -p "$_d" 2>/dev/null || continue
+        if : >"$_alvo" 2>/dev/null; then
+            PARADA_ATUAL="$_alvo"
+            {
+                printf 'motivo=%s\n' "$1"
+                printf 'quando=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S' 2>/dev/null || echo '?')"
+                printf 'quedas=%s\n' "$restarts"
+                printf 'janela_s=%s\n' "$RESTART_WINDOW"
+                printf 'ultimo_status=%s\n' "$status"
+                printf 'launcher=%s\n' "$LAUNCHER"
+                printf 'uptime_s=%s\n' "$now"
+                printf 'video=%s\n' "$(estado_do_video)"
+                printf 'sdl_video_driver=%s\n' "$SDL_VIDEODRIVER"
+            } >>"$_alvo" 2>/dev/null || true
+            return 0
+        fi
+    done
+    PARADA_ATUAL=""
+    return 1
+}
+
 main() {
     prepare_config_dir
     restore_brightness
@@ -459,7 +604,16 @@ main() {
     # Um FAIL falso é pior que teste nenhum: ele ensina o operador a ignorar o
     # bloco inteiro (§12.34, §12.22). Se o launcher continuar quebrado, a
     # desistência é regravada normalmente depois das $RESTART_MAX quedas.
-    rm -f "$PARADA_FILE" 2>/dev/null || true
+    #
+    # O marcador anterior é PRESERVADO como `.anterior`, não apagado: ele é a
+    # única evidência da arrancada que falhou, e a issue #12 mostrou que
+    # apagá-lo no boot seguinte deixa o diagnóstico sem prova. O `selftest`
+    # ignorava o arquivo antigo para não dar FAIL falso — continua ignorando,
+    # mas agora reporta o anterior como informação.
+    for _m in "$PARADA_FILE" "$PARADA_RESERVA"; do
+        [ -f "$_m" ] || continue
+        mv -f "$_m" "$_m.anterior" 2>/dev/null || rm -f "$_m" 2>/dev/null || true
+    done
 
     while :; do
         # Alvo sem tela — declarado pelo aparelho, não adivinhado.
@@ -546,7 +700,18 @@ main() {
 
         # ANTES de executar: o launcher vai virar DRM master, e o psplash
         # segurando a tela impediria o primeiro quadro dele de aparecer.
+        #
+        # E a régua é `/proc/*/fd → card0`, não "o processo do splash sumiu":
+        # um psplash morto pode ter deixado o descritor com outro processo, e
+        # `SDL_Init` responde "No available video device" — mensagem que não
+        # diz nada sobre a causa (issue #12).
         stop_splash
+        if ! esperar_drm_livre; then
+            log "AVISO: $DRM_DONO ainda segura /dev/dri/card0 — o KMSDRM vai falhar"
+            log "       (é o estado que produz 'No available video device')"
+        fi
+        _estado_antes="$(estado_do_video)"
+
         "$LAUNCHER"
         status=$?
 
@@ -563,6 +728,10 @@ main() {
         restarts=$((restarts + 1))
 
         log "launcher saiu com $status (queda $restarts de $RESTART_MAX na janela de ${RESTART_WINDOW}s, uptime=${now}s)"
+        # O vídeo é o suspeito número um de "No available video device", e o
+        # estado muda entre o antes e o depois (alguém pegou o card no meio).
+        # Sem esta linha, a queda fica registrada e a causa não.
+        log "video antes: $_estado_antes | depois: $(estado_do_video) | SDL_VIDEODRIVER=$SDL_VIDEODRIVER"
 
         # O limite é checado DEPOIS de contar a queda atual: `RESTART_MAX=5`
         # significa cinco tentativas de rodar, não seis. A versão anterior
@@ -572,15 +741,15 @@ main() {
             log "o processo continua vivo para o kernel não ficar sem init"
             # Deixa rastro fora do console: tela parada sem texto é
             # indistinguível de "não ligou" num handheld.
-            mkdir -p "$(dirname "$PARADA_FILE")" 2>/dev/null || true
-            {
-                printf 'motivo=quedas_repetidas\n'
-                printf 'quedas=%s\n' "$restarts"
-                printf 'janela_s=%s\n' "$RESTART_WINDOW"
-                printf 'ultimo_status=%s\n' "$status"
-                printf 'launcher=%s\n' "$LAUNCHER"
-                printf 'uptime_s=%s\n' "$now"
-            } >"$PARADA_FILE" 2>/dev/null || true
+            if gravar_parada quedas_repetidas; then
+                log "marcador gravado em $PARADA_ATUAL"
+            else
+                log "AVISO: não consegui gravar o marcador (nem $PARADA_FILE nem $PARADA_RESERVA)"
+            fi
+            # E NA TELA, não só na serial: quem tem o aparelho na mão precisa
+            # saber que a interface não subiu, em vez de concluir "não ligou".
+            dizer_na_tela "a interface nao subiu (${RESTART_MAX} tentativas)." >/dev/null 2>&1
+            dizer_na_tela "veja ${PARADA_ATUAL:-$PARADA_FILE} ou ${INIT_LOG}" >/dev/null 2>&1
             # Não reinicia mais. Dorme para não consumir CPU, mas o processo
             # continua vivo para o kernel não entrar em pânico por falta de init.
             while :; do sleep 3600; done

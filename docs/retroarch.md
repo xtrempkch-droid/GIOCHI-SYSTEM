@@ -137,12 +137,17 @@ caminho explícito, ele encontra egl 24.0.9, gbm 24.0.9, libdrm 2.4.124, alsa
 
 ## 5. Instalar no aparelho
 
-O runtime publicado (URL estável, asset de release):
+O runtime publicado (URL estável, asset de release) — **use o `r2`**:
 
 ```text
-https://github.com/xtrempkch-droid/GIOCHI-SYSTEM/releases/download/runtime-retroarch-1.22.2/retroarch-1.22.2-aarch64.tar.gz
-sha256 0ca43c8e1bfda03da011f300280fcc9a3ba1887c7457019747202bac35bbcf96
+https://github.com/xtrempkch-droid/GIOCHI-SYSTEM/releases/download/runtime-retroarch-1.22.2/retroarch-1.22.2-aarch64-r2.tar.gz
+sha256 54708bd463f921ea5ff97469a46c3cbc42adf8942ae3b5534f24c5874fb2f2eb
 ```
+
+O `r1` (`retroarch-1.22.2-aarch64.tar.gz`, sha256 `0ca43c8e…`) continua na
+release como registro, mas **não abre**: ele não traz o `retroarch.cfg` e cai no
+`input_driver` padrão (`linuxraw`), que o sandbox não suporta — ver §5-A. É a
+issue #14.
 
 Conferido baixando o asset de volta e comparando o hash com o do build local —
 o publicado é byte a byte o compilado aqui.
@@ -157,8 +162,8 @@ ao lado do tarball que baixou.
 O tarball extrai em `retroarch/`, então o destino é `/user`:
 
 ```console
-$ scp retroarch-1.22.2-aarch64.tar.gz root@10.55.0.2:/tmp/
-$ ssh root@10.55.0.2 'tar xzf /tmp/retroarch-1.22.2-aarch64.tar.gz -C /user && \
+$ scp retroarch-1.22.2-aarch64-r2.tar.gz root@10.55.0.2:/tmp/
+$ ssh root@10.55.0.2 'tar xzf /tmp/retroarch-1.22.2-aarch64-r2.tar.gz -C /user && \
       /user/retroarch/bin/retroarch --version'
 RetroArch - Frontend for libretro
 Version: 1.22.2 ...
@@ -169,6 +174,39 @@ E o port libretro:
 ```console
 $ ssh root@10.55.0.2 'giochi-ports --rodar 2048'
 ```
+
+## 5-A. Os dois nomes que custam uma sessão (issue #14)
+
+Medido no aparelho em 02/12/2026, com o runtime do `r1` (sem o cfg): o **vídeo
+funciona** e o binário **sai** logo depois.
+
+```text
+[INFO] [EGL] Current context: 0xaaaac3f60b50.
+[INFO] [GLCore] Found GL context: "kms"
+[INFO] [Input] Found input driver: "linuxraw".
+[ERROR] [Video] Cannot initialize input driver. Exiting...
+```
+
+| Chave | Valor certo | Por que o default não serve |
+| --- | --- | --- |
+| `input_driver` | **`sdl2`** | sem UDEV o default é `linuxraw`, que exige terminal controlador; o `giochi-ports` roda com `bwrap --new-session`, que o remove |
+| `input_joypad_driver` | **`sdl2`** | mesmo motivo; o `sdl2` já está compilado e tem KMSDRM |
+| `video_driver` | **`kms`** | `kmsdrm` **não existe** no RetroArch (`Couldn't find any video driver named "kmsdrm"` — é o nome do backend do **SDL2**) e cai silenciosamente no primeiro da lista |
+
+O `r2` do tarball leva `retroarch/bin/retroarch.cfg` com as três linhas, e o
+dispatcher passa esse arquivo com `--appendconfig` **antes** dos argumentos do
+port: quem precisar de outra coisa passa o próprio `--appendconfig` depois e
+vence. O arquivo só sobrescreve essas chaves; o resto vem do config do usuário
+em `$HOME/.config/retroarch/retroarch.cfg`.
+
+```console
+$ ssh root@10.55.0.2 'retroarch --menu --verbose 2>&1 | grep -E "Input|Fatal"'
+[INFO] [Input] Found input driver: "sdl2".
+```
+
+Se um dia o `linuxraw` for necessário (não há motivo hoje), ele exige
+`/dev/tty0` explícito **e** o `bwrap` sem `--new-session` nos ports libretro —
+o caminho mais caro dos três.
 
 ## 6. O que NÃO foi medido
 

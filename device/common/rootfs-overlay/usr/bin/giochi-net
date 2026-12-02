@@ -1,0 +1,264 @@
+#!/bin/sh
+# ============================================================
+# giochi-net — o aparelho tem internet? e como dar uma porta de saída
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-net                    # o estado da rede e o que ele quebra
+#   giochi-net --status           # o mesmo, explícito
+#   giochi-net --usb              # rota + DNS pelo PC (10.55.0.1), com prova
+#   giochi-net --limpar           # desfaz o --usb
+#   giochi-net --wifi "MinhaRede" 'senha'   # grava e conecta (persiste)
+#   giochi-net --wifi "RedeAberta"          # rede aberta
+# giochi-system:help:end
+#
+# ## Por que isto existe
+#
+# O aparelho **não sai para a internet sozinho**, e isso é decisão de projeto:
+# o `udhcpd` do `usb0` não anuncia gateway nem DNS porque o console não
+# encaminha pacote (`ip_forward=0`, sem NAT, sem resolver) — anunciar uma rota
+# morta derrubava a internet do PC inteiro (medido em 13/11/2026, §12.66).
+#
+# O custo dessa decisão apareceu em 02/12/2026 (issue #13): sem rede, o
+# PortMaster abre em modo offline, «atualizar» não baixa a lista e «instalar»
+# não baixa port. A mensagem dele fala de conexão, e quem lê conclui que **o
+# PortMaster está quebrado** — foi o relato recebido.
+#
+# Este é o comando que responde a pergunta certa ("o aparelho alcança a
+# internet?") em vez de deixar o sintoma no app. Ele **não** anuncia gateway no
+# lease: continua sendo decisão do aparelho, agora explícita e com prova.
+#
+# ## Os dois caminhos, e qual precisa de root no PC
+#
+#   Wi-Fi no aparelho   `giochi-net --wifi SSID senha`   ← não precisa de PC
+#   NAT no PC pelo cabo `giochi-net --usb`               ← o PC precisa fazer NAT
+#
+# O `--usb` aponta a rota default e o DNS para `10.55.0.1` (o PC) e **confere**
+# se funciona; se não funcionar, desfaz e diz o comando que falta no PC. Nunca
+# deixa uma rota morta configurada — é a mesma regra do §12.66, aplicada ao
+# aparelho em vez do lease.
+
+set -u
+
+HOST_ADDR=10.55.0.1
+DEV_ADDR=10.55.0.2
+# Os quatro caminhos são sobreponíveis por ambiente porque o teste roda no
+# host: ali não há `usb0`, e escrever no `/etc/resolv.conf` da máquina de
+# desenvolvimento seria o §12.13 na forma de script.
+IFACE_USB="${GIOCHI_USB_IFACE:-usb0}"
+RESOLV="${GIOCHI_RESOLV:-/etc/resolv.conf}"
+RASCUNHO_RESOLV="${RESOLV}.giochi-antes"
+# O arquivo de rede também é sobreponível: o teste não pode escrever em /etc.
+WPA_CONF="${GIOCHI_WPA_CONF:-/etc/wpa_supplicant.conf}"
+
+aviso() { echo "giochi-net: $*" >&2; }
+
+# O primeiro wlan* que existir. Não fixa o nome: com dongle pode ser wlan1.
+achar_wlan() {
+    for _c in /sys/class/net/wlan*; do
+        [ -e "$_c" ] || continue
+        printf '%s' "${_c##*/}"
+        return 0
+    done
+    return 1
+}
+
+# "Alcança a internet?" — testado com o que a imagem tem: `nc -z` (busybox) e
+# `ping` de reserva. O teste é de CONSEQUÊNCIA, não de configuração: rota
+# default configurada não prova que o pacote sai (§12.30).
+tem_internet() {
+    if command -v nc >/dev/null 2>&1; then
+        nc -z -w 3 1.1.1.1 443 >/dev/null 2>&1 && return 0
+        nc -z -w 3 1.1.1.1 53 >/dev/null 2>&1 && return 0
+    fi
+    ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1
+}
+
+tem_dns() {
+    # Resolver que responde: consulta um nome e espera resposta. Sem `nslookup`
+    # na imagem, o teste é `ping` de nome — que só funciona com DNS de pé.
+    ping -c 1 -W 3 example.com >/dev/null 2>&1
+}
+
+rota_default() {
+    ip route 2>/dev/null | awk '$1 == "default" { print; exit }'
+}
+
+endereco_de() {
+    ip -4 addr show dev "$1" 2>/dev/null | awk '/inet / { print $2; exit }'
+}
+
+# ── estado ──────────────────────────────────────────────────────────────────
+mostrar_status() {
+    wlan="$(achar_wlan || true)"
+    usb_ip="$(endereco_de "$IFACE_USB" || true)"
+    wlan_ip=""
+    [ -n "$wlan" ] && wlan_ip="$(endereco_de "$wlan" || true)"
+
+    echo "usb0:        ${usb_ip:-sem endereco} (o cabo; PC em $HOST_ADDR)"
+    if [ -n "$wlan" ]; then
+        echo "wlan ($wlan): ${wlan_ip:-sem endereco}"
+    else
+        echo "wlan:        nenhuma interface (sem radio onboard, ou sem dongle)"
+    fi
+    rota="$(rota_default || true)"
+    echo "rota default: ${rota:-nenhuma}"
+    if [ -r "$RESOLV" ] && [ -s "$RESOLV" ]; then
+        echo "DNS:         $(grep -v '^[[:space:]]*#' "$RESOLV" | tr '\n' ' ')"
+    else
+        echo "DNS:         $RESOLV vazio"
+    fi
+
+    if tem_internet; then
+        echo "internet:    ALCANCA"
+        if tem_dns; then
+            echo "DNS resolve: sim"
+        else
+            echo "DNS resolve: NAO — nome nao resolve (porta por IP funciona)"
+        fi
+        return 0
+    fi
+
+    echo "internet:    NAO ALCANCA"
+    cat <<'FIM'
+
+  O que isso quebra, e não é o PortMaster estar quebrado:
+    · ele abre em modo offline («No internet connection found»)
+    · «atualizar» não baixa a lista de ports
+    · «instalar» não baixa port nenhum
+
+  As duas saídas:
+    · Wi-Fi no aparelho:   giochi-net --wifi "SSID" 'senha'
+    · NAT no PC pelo cabo: giochi-net --usb     (o PC precisa fazer NAT)
+FIM
+    return 1
+}
+
+# ── a porta de saída pelo PC ────────────────────────────────────────────────
+# Aponta rota e DNS para o PC, PROVA, e desfaz se não funcionar. Uma rota
+# default morta é pior que nenhuma: `connect()` espera timeout em vez de falhar
+# na hora, e o app parece lento em vez de offline.
+usar_usb() {
+    if [ -z "$(endereco_de "$IFACE_USB" || true)" ]; then
+        aviso "$IFACE_USB sem endereco — o cabo nao esta linkado?"
+        aviso "o sistema base sobe usb0 com $DEV_ADDR/24 (docs/sistema-base.md)"
+        return 1
+    fi
+
+    # Guarda o resolv.conf atual para poder voltar.
+    [ -f "$RESOLV" ] && cp -f "$RESOLV" "$RASCUNHO_RESOLV" 2>/dev/null || true
+
+    echo "apontando a rota default e o DNS para o PC ($HOST_ADDR)..."
+    ip route replace default via "$HOST_ADDR" dev "$IFACE_USB" 2>/dev/null || {
+        aviso "nao consegui criar a rota default via $HOST_ADDR"
+        return 1
+    }
+    printf 'nameserver %s\n' "$HOST_ADDR" >"$RESOLV" 2>/dev/null || {
+        aviso "nao consegui escrever $RESOLV"
+        limpar_usb
+        return 1
+    }
+
+    if tem_internet; then
+        echo "internet: ALCANCA pelo PC ($HOST_ADDR)"
+        tem_dns || aviso "AVISO: a porta funciona mas o nome nao resolve — o PC esta sem DNS para o console"
+        echo "para desfazer: giochi-net --limpar"
+        return 0
+    fi
+
+    # Não funcionou: desfaz, em vez de deixar rota morta.
+    limpar_usb >/dev/null 2>&1 || true
+    aviso "nao alcancou a internet pelo PC — rota e DNS desfeitos"
+    cat >&2 <<'FIM'
+
+  O aparelho ja aponta para o PC; falta o PC encaminhar. No PC (uma vez):
+
+    Linux:
+      sudo sysctl -w net.ipv4.ip_forward=1
+      sudo iptables -t nat -A POSTROUTING -o <saida-do-PC> -j MASQUERADE
+      # e liberar o encaminhamento de/para o usb0:
+      sudo iptables -A FORWARD -i <usb> -o <saida-do-PC> -j ACCEPT
+      sudo iptables -A FORWARD -i <saida-do-PC> -o <usb> -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+    Windows (PowerShell, como administrador):
+      Set-NetIPInterface -InterfaceAlias "<usb>" -Forwarding Enabled
+      New-NetNat -Name GiochiUsb -InternalIPInterfaceAddressPrefix 10.55.0.0/24
+
+  Sem isso, o caminho que NAO depende do PC e o Wi-Fi:
+      giochi-net --wifi "SSID" 'senha'
+FIM
+    return 1
+}
+
+limpar_usb() {
+    ip route del default via "$HOST_ADDR" dev "$IFACE_USB" 2>/dev/null || true
+    if [ -f "$RASCUNHO_RESOLV" ]; then
+        cp -f "$RASCUNHO_RESOLV" "$RESOLV" 2>/dev/null || true
+        rm -f "$RASCUNHO_RESOLV" 2>/dev/null || true
+    elif [ -f "$RESOLV" ] && grep -q "^nameserver $HOST_ADDR$" "$RESOLV" 2>/dev/null; then
+        : >"$RESOLV" 2>/dev/null || true
+    fi
+    echo "rota default e DNS removidos (voltou ao estado de antes)"
+}
+
+# ── Wi-Fi ───────────────────────────────────────────────────────────────────
+# Grava /etc/wpa_supplicant.conf (o que o S40wifi lê no boot) e conecta agora.
+# A senha não vai para o repositório nem para o log: `wpa_passphrase` a deriva
+# e o arquivo fica com a forma já-hasheada onde ela cabe.
+configurar_wifi() {
+    _ssid="${1:-}"
+    _senha="${2:-}"
+    if [ -z "$_ssid" ]; then
+        aviso "uso: giochi-net --wifi \"SSID\" 'senha'   (sem senha, para rede aberta)"
+        return 2
+    fi
+    if ! command -v wpa_passphrase >/dev/null 2>&1; then
+        aviso "wpa_passphrase ausente — esta imagem nao tem o userspace de Wi-Fi"
+        aviso "ligue BR2_PACKAGE_WPA_SUPPLICANT no defconfig do aparelho"
+        return 1
+    fi
+    if [ -n "$_senha" ]; then
+        wpa_passphrase "$_ssid" "$_senha" >"$WPA_CONF" 2>/dev/null || {
+            aviso "wpa_passphrase falhou"; return 1; }
+    else
+        cat >"$WPA_CONF" <<EOF
+network={
+	ssid="$_ssid"
+	key_mgmt=NONE
+}
+EOF
+    fi
+    chmod 600 "$WPA_CONF" 2>/dev/null || true
+    echo "rede '$_ssid' gravada em $WPA_CONF (persiste nos boots)"
+
+    if [ -x /etc/init.d/S40wifi ]; then
+        /etc/init.d/S40wifi restart >/dev/null 2>&1 || true
+    else
+        aviso "S40wifi ausente — a rede foi gravada, mas nada a conecta neste boot"
+    fi
+
+    # A prova é a consequência, não o arquivo escrito.
+    _i=0
+    while [ "$_i" -lt 15 ]; do
+        tem_internet && { echo "internet: ALCANCA pelo Wi-Fi"; return 0; }
+        _i=$((_i + 1))
+        sleep 1
+    done
+    aviso "gravou a rede, mas ainda nao alcanca a internet (senha? sinal? DHCP?)"
+    aviso "veja: iw dev; wpa_cli status"
+    return 1
+}
+
+case "${1:-}" in
+    ""|--status|-s) mostrar_status; exit $? ;;
+    --usb)          usar_usb ;;
+    --limpar)       limpar_usb ;;
+    --wifi)         shift; configurar_wifi "$@" ;;
+    --help|-h)
+        awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+             /^# giochi-system:help:end$/   { exit }
+             dentro                         { sub(/^# ?/, ""); print }' "$0"
+        exit 0
+        ;;
+    *) aviso "opcao desconhecida: $1 (use --help)"; exit 2 ;;
+esac

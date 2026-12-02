@@ -240,11 +240,62 @@ fi
 #
 # O tarball extrai em `retroarch/`, então `tar xzf ... -C /user` produz o
 # layout que o dispatcher procura: `/user/retroarch/bin/retroarch`.
+#
+# ## O `retroarch.cfg` padrão não é conveniência — sem ele o binário NÃO abre
+#
+# Medido em 02/12/2026 (issue #14), no aparelho: o vídeo KMS inicializa
+# (`[GLCore] Found GL context: "kms"`) e o RetroArch **sai** logo depois:
+#
+#   [INFO] [Input] Found input driver: "linuxraw".
+#   [ERROR] [Video] Cannot initialize input driver. Exiting...
+#
+# O padrão de input sem `HAVE_UDEV` é `linuxraw` (`configuration.c`: a cadeia
+# `__linux && !ANDROID` vem antes de `HAVE_SDL`), e o `linuxraw` precisa de um
+# terminal controlador — que o `bwrap --new-session` tira. Com
+# `input_driver = "sdl2"` o mesmo binário abre e desenha.
+#
+# E o nome do driver de vídeo é **`kms`**, não `kmsdrm`: pedir `kmsdrm` responde
+# `Couldn't find any video driver named "kmsdrm"` e cai no primeiro da lista.
+# Duas armadilhas de NOME no mesmo arquivo, por isso ele é gerado aqui e não
+# deixado para quem escrever um port.
+RA_PKG_REV="${GIOCHI_RETROARCH_PKG_REV:-r2}"
 PKG="$OUT/retroarch-$RA_VERSION-aarch64"
 rm -rf "$PKG"
 mkdir -p "$PKG/retroarch/bin"
 cp "$BIN" "$PKG/retroarch/bin/retroarch"
 cp "$OUT/src/RetroArch-$RA_VERSION/COPYING" "$PKG/retroarch/COPYING"
+cat > "$PKG/retroarch/bin/retroarch.cfg" <<'CFG'
+# Giochi System — padrões do RetroArch para este aparelho.
+#
+# O dispatcher /usr/bin/retroarch passa este arquivo com `--appendconfig`, que
+# sobrescreve só as chaves listadas: o resto vem do config do usuário em
+# $HOME/.config/retroarch/retroarch.cfg. Um port que precise de outra coisa
+# passa o próprio `--appendconfig` DEPOIS e vence estas linhas.
+#
+# ## input_driver = sdl2, e não linuxraw
+#
+# O default do RetroArch sem UDEV é `linuxraw`, que exige um terminal
+# controlador. O `giochi-ports` roda com `bwrap --new-session`, que tira o
+# terminal: o RetroArch então sai com
+#
+#   [ERROR] [Video] Cannot initialize input driver. Exiting...
+#
+# medido no aparelho em 02/12/2026 (issue #14). O `sdl2` está compilado nesta
+# imagem, tem KMSDRM e é a mesma pilha do launcher (ver docs/retroarch.md §8).
+input_driver = "sdl2"
+input_joypad_driver = "sdl2"
+
+# ## video_driver = kms
+#
+# O driver de vídeo do RetroArch com EGL/KMS chama-se **`kms`**. `kmsdrm` NÃO
+# existe como nome (`Couldn't find any video driver named "kmsdrm"`), embora
+# seja o nome do backend do SDL2 — a confusão é natural e custa uma sessão.
+video_driver = "kms"
+
+# O resto fica no default do RetroArch; estas três linhas existem porque os
+# defaults não servem NESTE ambiente (sandbox sem tty) e não têm como ser
+# detectados em tempo de execução.
+CFG
 # A versão do GCC vem do toolchain do work, **no host**: o `$CC` do caminho
 # container só existe dentro do `docker run`, e usá-lo aqui com `set -u`
 # abortava o script depois do build inteiro — com a mensagem errada.
@@ -261,7 +312,11 @@ Fonte: $RA_URL
 sha256 da fonte: $RA_SOURCE_SHA256
 Licença: GPL-3.0 (COPYING ao lado). Binário sem modificação; fonte na URL acima.
 EOF
-TARBALL="$OUT/retroarch-$RA_VERSION-aarch64.tar.gz"
+# O nome do TARBALL carrega a revisão de empacotamento (`-r2`), não só a versão
+# do RetroArch: o `r1` da release não tinha o `retroarch.cfg` e não abre no
+# sandbox (§8). Trocar o conteúdo de um arquivo cujo hash já foi publicado é a
+# mesma família do `buildroot.sha256`: quem baixou tem de poder distinguir.
+TARBALL="$OUT/retroarch-$RA_VERSION-aarch64-$RA_PKG_REV.tar.gz"
 tar czf "$TARBALL" -C "$PKG" retroarch
 ( cd "$OUT" && sha256sum "$(basename "$TARBALL")" > "$(basename "$TARBALL").sha256" )
 

@@ -58,6 +58,12 @@ async function roda(dir, timeoutMs = 4000, extraEnv = {}) {
     GIOCHI_CONFIG_DIR: path.join(dir, ".config/giochi"),
     GIOCHI_LAUNCHER_WAIT: "1",
     GIOCHI_PARADA_FILE: path.join(dir, "run/giochi/launcher-parado"),
+    // O log do init mora na partição de dados desde a issue #12; no teste ele
+    // vai para o tmp, e a espera pelo DRM fica em zero: esta máquina tem
+    // /dev/dri/card0 e o desktop o segura, o que faria cada tentativa esperar
+    // 2 s e estourar o timeout do teste.
+    GIOCHI_INIT_LOG: path.join(dir, "run/giochi/init.log"),
+    GIOCHI_DRM_WAIT_TENTATIVAS: "0",
     ...extraEnv,
   };
   try {
@@ -335,4 +341,79 @@ test("marcador com dono VIVO é respeitado", async () => {
   const still = await stat(marcador).then(() => true, () => false);
   assert.ok(still, "marcador com dono vivo foi removido — o launcher subiria por cima do port");
   await rm(dir, { recursive: true, force: true });
+});
+
+// ── issue #12: o diagnóstico que só ia para a serial ─────────────────────────
+//
+// Medido em 02/12/2026: a tela ficou preta, o launcher caía com "No available
+// video device" e **nada** em lugar legível — `/var/log/messages` só tinha o
+// "starting pid ... giochi-init". Num handheld sem cabo serial, o usuário
+// conclui "não ligou". Três perguntas, três testes.
+
+test("o log do init vai também para ARQUIVO, não só para a serial", async () => {
+  const dir = await montaRaiz({ saidaLauncher: 0 });
+  const log = path.join(dir, "run/giochi/init.log");
+  await roda(dir, 4000);
+  const texto = await readFile(log, "utf8");
+  // Tem de ter o que o console mostrou, e com carimbo de hora: "quando" é a
+  // primeira pergunta de quem lê um log de boot.
+  assert.match(texto, /giochi-init: diretório de configuração pronto/);
+  assert.match(texto, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d giochi-init:/m,
+    "a linha do arquivo tem de ter o carimbo de hora");
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("o marcador da desistência tem hora, estado do vídeo e sobrevive ao reboot", async () => {
+  // `/run` é tmpfs: o marcador morria junto com o boot, e o boot seguinte não
+  // tinha o que ler. O destino agora é a partição de dados; o teste aponta
+  // GIOCHI_PARADA_FILE para o tmp por causa do sandbox, mas exige os campos
+  // novos, que são os que tornam a próxima ocorrência diagnosticável.
+  const dir = await montaRaiz({ saidaLauncher: 7 });
+  await roda(dir, 12000);
+  const texto = await readFile(path.join(dir, "run/giochi/launcher-parado"), "utf8");
+  assert.match(texto, /^quando=\d{4}-\d\d-\d\dT/m, "sem hora, 'quando caiu' fica sem resposta");
+  assert.match(texto, /^video=/m, "sem o estado do vídeo, 'No available video device' volta a ser adivinhação");
+  assert.match(texto, /^sdl_video_driver=/m, "o driver pedido ao SDL explica qual caminho falhou");
+  // O padrão do script tem de ser a partição de dados — o `/run` é só reserva.
+  const fonte = await readFile(INIT, "utf8");
+  assert.match(fonte, /PARADA_FILE="\$\{GIOCHI_PARADA_FILE:-\$PARADA_DIR\/launcher-parado\}"/);
+  assert.match(fonte, /PARADA_DIR="\$\{GIOCHI_PARADA_DIR:-\/user\/\.giochi\}"/);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("a arrancada nova preserva o marcador anterior como `.anterior`", async () => {
+  // Apagar era o certo contra o FAIL falso (§12.34), e errado contra o
+  // diagnóstico: o marcador é a ÚNICA evidência do boot que falhou. Renomear
+  // resolve os dois — o selftest ignora o `.anterior` para não reprovar, mas
+  // o mostra como informação.
+  const dir = await montaRaiz({ saidaLauncher: 0 });
+  const marca = path.join(dir, "run/giochi/launcher-parado");
+  await mkdir(path.dirname(marca), { recursive: true });
+  await writeFile(marca, "motivo=quedas_repetidas\nquedas=5\n");
+
+  await roda(dir, 4000);
+
+  await assert.rejects(() => stat(marca), "o marcador atual tinha de sair do caminho");
+  const anterior = await readFile(`${marca}.anterior`, "utf8");
+  assert.match(anterior, /quedas=5/, "a evidência da arrancada que falhou foi apagada");
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("antes de lançar, o init confere quem segura o /dev/dri/card0", async () => {
+  // "O processo do splash sumiu" não é "o DRM master está livre" (§12.45).
+  // É esta checagem que transforma a mensagem genérica do SDL em causa.
+  const fonte = await readFile(INIT, "utf8");
+  assert.match(fonte, /dono_do_drm\(\)/);
+  assert.match(fonte, /esperar_drm_livre/);
+  // A chamada tem de estar ANTES do lançamento, não depois da queda.
+  const iEspera = fonte.indexOf("\n        if ! esperar_drm_livre; then");
+  const iLanca = fonte.indexOf('\n        "$LAUNCHER"\n');
+  assert.ok(iEspera > 0 && iLanca > 0, "os dois pontos têm de existir");
+  assert.ok(iEspera < iLanca,
+    "a espera pelo DRM roda DEPOIS do launcher — a falha já aconteceu");
+
+  // E a leitura é de /proc, nunca de `ps` (§12.46).
+  const bloco = fonte.slice(fonte.indexOf("dono_do_drm()"), fonte.indexOf("log() {"));
+  assert.match(bloco, /\/proc\/\[0-9\]\*\/fd\/\*/);
+  assert.doesNotMatch(bloco, /\bps\b/);
 });
