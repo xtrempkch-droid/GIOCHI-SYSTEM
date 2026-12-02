@@ -1,3 +1,5 @@
+ESta em deuso. sera apagado futuramente!
+
 # canal: Giochi System ↔ Giochi app
 
 **Este arquivo é só um ponteiro.** A conversa entre as duas equipes não mora no
