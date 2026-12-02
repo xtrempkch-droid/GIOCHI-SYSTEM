@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **756/756 + 1 skip**, 77 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **763/763 + 1 skip**, 78 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 756 testes + 1 skip
+node tests/run-all.mjs                          # 763 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **756/756 + 1 skip**, em **77 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **763/763 + 1 skip**, em **78 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -604,6 +604,7 @@ ficaram fora da contagem.
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 22 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, e a checagem de símbolo contra o Kconfig real (§33-§35) |
+| `tests/retroarch-runtime.test.mjs` | 7 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
 
 ## 10-A. O sistema base — acesso antes de interface
 
@@ -5381,6 +5382,88 @@ melhor que recusar o cartão inteiro por causa da pasta de um diálogo.
   `/user/home` na partição montada.
 - `tests/pastas-do-usuario.test.mjs` — roda o `post-build.sh` de verdade e exige
   `/user/home` no rootfs, **fora** do LEIA-ME (não é pasta do usuário).
+
+### 12.77 O port chama `/usr/bin/retroarch` por ABSOLUTO — e o build oficial não carrega
+
+Dois defeitos medidos em 01/12/2026 (issue #11), com a mesma assinatura: o port
+libretro fecha sem dizer nada.
+
+#### (a) `raloc` é decidido no script do port, depois de qualquer gancho
+
+No pacote do PortMaster e no port `2048` do registry:
+
+```text
+control.txt:69-75    else  raloc="/usr/bin"     # CFW desconhecida → Giochi
+ports/2048/2048.sh   source control.txt; source mod_${CFW_NAME}.txt; get_controls
+                     ... if/elif/else  raloc=...      ← DEPOIS do mod
+                     $raloc/retroarch $raconf -L $GAMEDIR/2048_libretro.so
+```
+
+Duas consequências que fecham os atalhos:
+
+1. o caminho é **absoluto** — `PATH` não resolve (era o pedido 3 da issue);
+2. o `mod_<CFW>.txt` roda **antes** do `if/elif` que reatribui `raloc`, então
+   nenhum gancho de CFW muda o valor. E dentro do `bwrap` o `/usr` é
+   somente-leitura, então também não dá para criar o arquivo em execução.
+
+O que sobra é estar na imagem — mas **não** o RetroArch (GPL-3.0, §15). Fica um
+**dispatcher** nosso, MIT, em `/usr/bin/retroarch`:
+
+```sh
+RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
+if [ -x "$RA_DIR/bin/retroarch" ]; then exec "$RA_DIR/bin/retroarch" "$@"; fi
+echo "retroarch: o RetroArch nao esta instalado neste aparelho." >&2 ; exit 127
+```
+
+`exec` mantém o PID e o **nome do processo**, que é o que o `gptokeyb` que o
+port sobe antes procura. Falhar com 127 e mensagem é o §12.15: nó que existe e
+não funciona em silêncio é pior que ausente.
+
+#### (b) o nightly oficial é de desktop, e o erro não diz isso
+
+Medido: 6 102 013 B, 27 `DT_NEEDED`, **16 ausentes** nesta imagem — `libX11` e
+família, `libxcb`, `libxkbcommon`, Wayland ×3, `libGL`, `libpulse`,
+`libfontconfig`, `libudev`, `libv4l2`. Rodando:
+
+```text
+error while loading shared libraries: libpulse.so.0: cannot open shared object file
+```
+
+A mensagem aponta para uma biblioteca, não para "você baixou o build errado".
+
+`scripts/retroarch-build.sh` compila o fonte **contra o sysroot do Buildroot**
+(§12.54/§12.55), com o perfil KMSDRM: `--disable-x11 --disable-wayland
+--disable-pulse --disable-ffmpeg --disable-qt --disable-vulkan --disable-jack
+--disable-udev --enable-egl --enable-opengles3 --enable-alsa --enable-sdl2`.
+Medido no r35s:
+
+| Item | Valor |
+| --- | --- |
+| binário | 17 735 200 B; `--features`: `KMS yes`, `EGL yes`, `OpenGLES yes`, `ALSA yes`, `SDL2 yes` |
+| X11/Wayland/Pulse/FFmpeg/Qt/Vulkan | **no** |
+| NEEDED (14) | todas presentes no `target/` |
+| execução | `RetroArch 1.22.2`, `Compiler: GCC (13.3.0) 64-bit`, sob `qemu-aarch64-static -L <sysroot>` |
+
+**A armadilha do configure:** ele procura `${CROSS_COMPILE}pkg-config`, que o
+Buildroot **não cria**. Sem `PKG_CONF_PATH`, imprime `Checking for pkg-config ...
+none` e cai em heurísticas que olham `/usr/include` (fora do sysroot) — o build
+morre em `Forced to build with library -lasound, but cannot locate`. Com o
+caminho explícito: egl 24.0.9, gbm 24.0.9, libdrm 2.4.124, alsa 1.2.13, sdl2
+2.30.12, e `HAVE_KMS=1`.
+
+#### O que os testes prendem
+
+`tests/retroarch-runtime.test.mjs` (7 casos): o dispatcher está no caminho que
+os ports chamam, é `+x`, **não é ELF** (GPL não entra pela porta dos fundos),
+executa um runtime falso com os argumentos intactos e propaga o exit, explica e
+sai 127 sem runtime, o `giochi-ports --status` reporta com e sem runtime,
+**nenhuma configuração de imagem pede `RETROARCH`** (comparando só o código, não
+comentários — o fragmento do PortMaster cita no comentário por que fica fora), o
+script fixa fonte+hash+flags+`PKG_CONF_PATH`+checagem de NEEDED, e o doc declara
+licença, destino e a medição do build oficial.
+
+O que **não** foi medido: rodar um port libretro no aparelho com o runtime
+instalado. Nenhum estava disponível — ver `docs/retroarch.md` §6.
 
 ## 13. Aparelhos
 

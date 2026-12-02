@@ -1,0 +1,54 @@
+#!/bin/sh
+# ============================================================
+# retroarch — dispatcher para o runtime que o usuário instala
+# ============================================================
+#
+# ## Por que este arquivo existe, e por que ele NÃO é o RetroArch
+#
+# O RetroArch é GPL-3.0, e a regra do projeto (AGENTS §15) recusa GPL na imagem
+# assinada. Ele não vai na imagem — vem pela loja como runtime de terceiros,
+# instalado em `/user` (que é a partição de dados, e sobrevive a regravar).
+#
+# Só que os ports libretro chamam o binário por **caminho absoluto**. Medido no
+# pacote do PortMaster (2026.11.17) e no port `2048`:
+#
+#   control.txt:69-75   else  raloc="/usr/bin"        # CFW desconhecida → Giochi
+#   ports/2048/2048.sh  $raloc/retroarch $raconf -L $GAMEDIR/2048_libretro.so
+#
+# Ou seja: o script procura `/usr/bin/retroarch`, e o `raloc` dele é decidido
+# ANTES de qualquer gancho que a CFW possa sobrescrever (o `if/elif` do próprio
+# port roda depois do `mod_<CFW>.txt`). Não há variável de ambiente que mude
+# isso. Sem um arquivo nesse caminho, o port não acha nada.
+#
+# Este script é o que fica nesse caminho. Ele **não embute** o RetroArch: são
+# 20 linhas nossas (MIT) que executam o que o usuário instalou, ou explicam o
+# que falta. É a diferença entre "o port fecha sem dizer nada" e "o port diz o
+# que instalar" — a mesma escolha do §12.15 (falha explícita em vez de um nó
+# que existe e não funciona em silêncio).
+#
+# ## Onde o runtime mora
+#
+#   /user/retroarch/bin/retroarch      binário
+#   /user/retroarch/cores/             opcional (o port passa `-L` absoluto)
+#
+# `GIOCHI_RETROARCH_DIR` sobrepõe o diretório (útil para testar).
+#
+# Funciona nos dois caminhos do `giochi-ports`: no sandbox, `/user` já é
+# montado (`--bind /user /user`); sem sandbox, o caminho é o do aparelho.
+# Em ambos o `exec` mantém o mesmo PID, então o `gptokeyb` que o port sobe
+# antes continua casando pelo nome do processo.
+
+RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
+RA_BIN="$RA_DIR/bin/retroarch"
+
+if [ -x "$RA_BIN" ]; then
+    exec "$RA_BIN" "$@"
+fi
+
+echo "retroarch: o RetroArch nao esta instalado neste aparelho." >&2
+echo "  Os ports libretro (2048, e a familia que chama 'retroarch -L')" >&2
+echo "  precisam dele em $RA_BIN." >&2
+echo "" >&2
+echo "  Instale pela loja (runtime de terceiros), ou copie o tarball" >&2
+echo "  para $RA_DIR/ — ver docs/retroarch.md no repositorio." >&2
+exit 127

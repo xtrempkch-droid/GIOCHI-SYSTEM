@@ -44,6 +44,12 @@
   pacote traz `gptokeyb2` (**GPL-2.0**) e 7-Zip (**LGPL**): cabe como **app de
   loja** em `/user`, não na imagem. Números medidos (24,6 MB de pacote,
   614 MiB–1,87 GiB de runtimes) e as três peças de integração que faltam.
+- [RetroArch: o runtime dos ports libretro](retroarch.md) — **não vai na
+  imagem** (GPL-3.0, §15); vem pela loja para `/user/retroarch`. A imagem traz um
+  **dispatcher** em `/usr/bin/retroarch` (MIT), porque os ports chamam esse
+  caminho por absoluto. O build oficial aarch64 é de desktop (16 libs ausentes);
+  `scripts/retroarch-build.sh` compila contra o sysroot do Buildroot, com
+  `KMS: yes` e sem X11/Wayland/Pulse.
 - [Driver de GPU: a decisão](gpu-drivers.md) — o que acontece se o panfrost
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e

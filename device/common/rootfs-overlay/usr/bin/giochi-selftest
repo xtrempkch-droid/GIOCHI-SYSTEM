@@ -772,6 +772,26 @@ else
     skip "sem runtime de ports — imagem sem GIOCHI_WITH_PORTMASTER"
 fi
 
+# ── RetroArch (runtime de terceiros dos ports libretro) ──
+#
+# Não é da imagem: é GPL-3.0 e a regra do §15 recusa GPL na imagem assinada.
+# Ele vem pela loja para /user/retroarch, e o que a imagem traz é o dispatcher
+# /usr/bin/retroarch — é o caminho que os ports libretro chamam por ABSOLUTO
+# (`control.txt` resolve raloc="/usr/bin" para CFW desconhecida; medido).
+#
+# Ausente é SKIP, não WARN: é opcional, como o PortMaster. FAIL só se o
+# dispatcher existir e o runtime estiver instalado e quebrado — aí a promessa
+# "os ports libretro rodam" não vale.
+if [ -x /usr/bin/retroarch ]; then
+    if [ -x /user/retroarch/bin/retroarch ]; then
+        pass "RetroArch instalado em /user/retroarch (ports libretro rodam)"
+    else
+        skip "RetroArch não instalado — ports libretro não rodam; veja docs/retroarch.md"
+    fi
+else
+    skip "sem dispatcher /usr/bin/retroarch — imagem anterior ao runtime libretro"
+fi
+
 # ── áudio ────────────────────────────────────────────────────
 head2 "áudio"
 

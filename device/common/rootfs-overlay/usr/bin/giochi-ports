@@ -94,6 +94,18 @@ achar_python() {
     return 1
 }
 
+# Onde o runtime do RetroArch mora. O dispatcher `/usr/bin/retroarch` (overlay
+# comum) executa isto quando existe, e explica o que falta quando não existe —
+# os ports libretro chamam `/usr/bin/retroarch` por caminho absoluto (o
+# `control.txt` do PortMaster resolve `raloc="/usr/bin"` para CFW desconhecida).
+# O binário é GPL-3.0 e NÃO vai na imagem (§15); vem pela loja para /user.
+RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
+
+achar_retroarch() {
+    [ -x "$RA_DIR/bin/retroarch" ] && { echo "$RA_DIR/bin/retroarch"; return 0; }
+    return 1
+}
+
 # Cria a fonte do bind do `$HOME` do sandbox. Tem de ser chamada ANTES de
 # `liberar_drm`: o `bwrap` recusa fonte inexistente, e a falha não pode custar
 # a interface já derrubada (o sintoma seria "o cartão não abre", com a mensagem
@@ -186,6 +198,16 @@ case "$modo" in
             echo "home:        $PORTS_HOME (existe — \$HOME do sandbox)"
         else
             echo "home:        $PORTS_HOME AUSENTE — o bwrap recusaria a fonte do bind"
+        fi
+        # RetroArch não é da imagem (GPL-3.0, §15): é runtime de terceiros em
+        # /user. Reportar aqui evita descobrir no meio de um port libretro que
+        # ele não está instalado — o dispatcher /usr/bin/retroarch explica, mas
+        # o `--status` é onde alguém procura antes de abrir o jogo.
+        ra="$(achar_retroarch || true)"
+        if [ -n "$ra" ]; then
+            echo "retroarch:   $ra (runtime instalado — ports libretro rodam)"
+        else
+            echo "retroarch:   AUSENTE em $RA_DIR (ports libretro não rodam; ver docs/retroarch.md)"
         fi
         if [ -n "$pm" ]; then
             echo "versao:      $(cat "$pm/version" 2>/dev/null || echo '(arquivo version ausente)')"

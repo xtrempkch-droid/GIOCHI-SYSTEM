@@ -82,3 +82,4 @@ import "./crescer-particao.test.mjs";
 import "./userdata-particao.test.mjs";
 import "./bootpart-fixa.test.mjs";
 import "./portmaster-runtime.test.mjs";
+import "./retroarch-runtime.test.mjs";

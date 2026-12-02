@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# ============================================================
+# retroarch-build.sh — compila o RetroArch para /user (runtime de terceiros)
+# ============================================================
+#
+# giochi-system:help:begin
+# Uso:
+#   bash scripts/retroarch-build.sh r35s              # compila e empacota
+#   bash scripts/retroarch-build.sh powkiddy-x55
+#   bash scripts/retroarch-build.sh r35s --local      # roda sem container
+# giochi-system:help:end
+#
+# ## Por que este script existe, e por que o RetroArch NÃO vai na imagem
+#
+# O RetroArch é **GPL-3.0**, e a regra do projeto (AGENTS §15) recusa GPL na
+# imagem assinada — a mesma que barrou o `gptokeyb2` do PortMaster (§32) e o
+# PPSSPP (§41). Ele vem pela loja como **runtime de terceiros**, instalado em
+# `/user` (partição de dados, que sobrevive a regravar a imagem).
+#
+# Só que o build oficial aarch64 do libretro.org é **de desktop**: medido em
+# 01/12/2026 (issue #11), ele tem 27 `DT_NEEDED` e 16 ausentes nesta imagem
+# (`libX11`, `libxcb`, `libxkbcommon`, Wayland ×3, `libGL`, `libpulse`,
+# `libfontconfig`, `libudev`, `libv4l2`). Rodá-lo dá:
+#
+#   /user/retroarch-teste: error while loading shared libraries: libpulse.so.0
+#
+# O que resolve é compilar contra o **mesmo sysroot** que gerou a imagem, com
+# as dependências de desktop desligadas. É o mesmo argumento do
+# `engine-build.sh` (§12.54/§12.55): biblioteca de host não entra no binário do
+# aparelho, e o `pkg-config` tem de ser o do Buildroot.
+#
+# ## O perfil de configure, e por que cada flag está aí
+#
+#   --disable-x11 --disable-wayland   a imagem não tem servidor gráfico
+#   --disable-pulse                   idem; o áudio é ALSA direto
+#   --disable-ffmpeg --disable-qt     dependências de desktop sem uso
+#   --disable-vulkan                  o Panfrost entrega GLES 3.1, sem Vulkan
+#   --disable-udev                    a imagem NÃO tem libudev (devtmpfs, §45);
+#                                     o driver de joypad cai em `linuxraw`, que
+#                                     lê /dev/input/event* (o controle virtual
+#                                     do §29 é um nó evdev comum)
+#   --enable-egl --enable-opengles3   o caminho de vídeo do Panfrost (§12.51)
+#   --enable-alsa                     o card rk817 (§12.68)
+#   --enable-sdl2                     o SDL2 do sistema serve; sem ele, o input
+#                                     e o áudio ficam só no linuxraw/OSS
+#
+# O `configure` do RetroArch procura `${CROSS_COMPILE}pkg-config`, que o
+# Buildroot **não cria** — sem `PKG_CONF_PATH`, ele imprime
+# `Checking for pkg-config ... none` e cai em heurísticas que procuram headers
+# em `/usr/include` (não no sysroot). Medido: com o caminho explícito, ele
+# encontra egl 24.0.9, gbm 24.0.9, libdrm 2.4.124, alsa 1.2.13 e sdl2 2.30.12.
+#
+# ## O que este script NÃO faz
+#
+#   - não publica nada: gera `out/retroarch/retroarch-<versão>-aarch64.tar.gz`
+#     e o `.sha256`. Publicar é `gh release upload` (ver docs/retroarch.md).
+#   - não instala no aparelho: o destino é `/user/retroarch`, e quem instala é a
+#     loja (ou um `scp` + `tar xzf`, documentado no doc acima).
+
+set -euo pipefail
+
+DEVICE="${1:-}"
+shift || true
+LOCAL=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --local) LOCAL=1; shift ;;
+        *) echo "argumento desconhecido: $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ -z "$DEVICE" ]; then
+    awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+         /^# giochi-system:help:end$/   { exit }
+         dentro                         { sub(/^# ?/, ""); print }' "$0"
+    exit 1
+fi
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK_ROOT="${GIOCHI_SYSTEM_WORK_DIR:-$HOME/.cache/giochi-system/work}"
+WORK="$WORK_ROOT/$DEVICE"
+OUT="$REPO_ROOT/out/retroarch"
+IMAGE="${GIOCHI_BUILDER_IMAGE:-giochi-builder:2}"
+
+# Versão e hash do FONTE, fixados. O hash é o que impede um tarball trocado no
+# meio (a lição do `buildroot.sha256`, §9).
+#
+# `--help` mostra a versão; o URL é o do GitHub Releases (tag), não um espelho.
+RA_VERSION="${GIOCHI_RETROARCH_VERSION:-1.22.2}"
+RA_URL="https://github.com/libretro/RetroArch/archive/refs/tags/v${RA_VERSION}.tar.gz"
+RA_SOURCE_SHA256="245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232"
+
+SYSROOT="$WORK/build/host/aarch64-buildroot-linux-gnu/sysroot"
+TARGET="$WORK/build/target"
+
+[ -d "$SYSROOT" ] || {
+    echo "ERRO: sysroot de '$DEVICE' não existe em $SYSROOT" >&2
+    echo "      O sysroot vem do build da imagem. Rode primeiro:" >&2
+    echo "      ALLOW_DRAFT=1 bash scripts/build-device.sh $DEVICE" >&2
+    exit 1
+}
+
+# O `target/` é o que responde "a imagem tem as bibliotecas?". Sem ele, o script
+# compilaria e não provaria nada — e provar é o ponto.
+[ -d "$TARGET" ] || {
+    echo "ERRO: target/ de '$DEVICE' não existe em $TARGET" >&2
+    echo "      É dele que sai a lista de bibliotecas da imagem." >&2
+    exit 1
+}
+
+mkdir -p "$OUT"
+SRC_TAR="$OUT/v${RA_VERSION}.tar.gz"
+
+if [ ! -f "$SRC_TAR" ]; then
+    echo "baixando $RA_URL"
+    curl -fsSL --retry 3 -o "$SRC_TAR.part" "$RA_URL" || {
+        echo "ERRO: falhou o download de $RA_URL" >&2; exit 1; }
+    mv "$SRC_TAR.part" "$SRC_TAR"
+fi
+
+SHA="$(sha256sum "$SRC_TAR" | awk '{print $1}')"
+if [ "$SHA" != "$RA_SOURCE_SHA256" ]; then
+    echo "ERRO: sha256 do fonte não confere para $RA_VERSION" >&2
+    echo "  esperado: $RA_SOURCE_SHA256" >&2
+    echo "  obtido:   $SHA" >&2
+    echo "  Se a versão foi trocada de propósito, atualize RA_SOURCE_SHA256." >&2
+    exit 1
+fi
+echo "fonte:     $SRC_TAR (sha256 OK)"
+
+# A compilação precisa do `pkg-config` do Buildroot e do sysroot. Os dois vivem
+# dentro do `host/` do work, que foi construído **no container** — daí o
+# caminho `/cache/...` gravado no wrapper e no fakeroot (§12.40/§12.47).
+# Rodar aqui fora com `--local` só funciona se o work foi construído no host.
+if [ "$LOCAL" -eq 0 ]; then
+    command -v docker >/dev/null || {
+        echo "ERRO: docker não encontrado. Sem ele, use --local (work do host)." >&2
+        exit 1
+    }
+    # O cache é montado em /cache porque é o caminho que o work já espera; o
+    # repositório entra em /repo (só leitura não serve: escrevemos em out/).
+    # `/tmp` do docker snap é privado (§12.10) — nada de fonte ali.
+    echo "container: $IMAGE (cache em /cache, work de $DEVICE)"
+    docker run --rm --user "$(id -u):$(id -g)" \
+        -v "$WORK_ROOT:/cache" \
+        -v "$REPO_ROOT:/repo" \
+        "$IMAGE" bash -lc "
+set -euo pipefail
+export PATH=/cache/work/$DEVICE/build/host/bin:\$PATH
+export CC=aarch64-buildroot-linux-gnu-gcc
+export CXX=aarch64-buildroot-linux-gnu-g++
+export SYSROOT=/cache/work/$DEVICE/build/host/aarch64-buildroot-linux-gnu/sysroot
+export PKG_CONFIG_SYSROOT_DIR=\$SYSROOT
+export PKG_CONFIG_LIBDIR=\$SYSROOT/usr/lib/pkgconfig:\$SYSROOT/usr/share/pkgconfig
+export PKG_CONF_PATH=/cache/work/$DEVICE/build/host/bin/pkg-config
+mkdir -p /repo/out/retroarch/src
+cd /repo/out/retroarch/src
+[ -d RetroArch-$RA_VERSION ] || tar xzf /repo/out/retroarch/v$RA_VERSION.tar.gz
+cd RetroArch-$RA_VERSION
+./configure --host=aarch64-buildroot-linux-gnu --prefix=/usr \\
+  --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg --disable-qt \\
+  --disable-vulkan --disable-jack --disable-udev \\
+  --enable-egl --enable-opengles --enable-opengles3 --enable-alsa --enable-sdl2 \\
+  > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+make -j\"\$(nproc)\" > build.log 2>&1 || { tail -40 build.log; exit 1; }
+cp retroarch /repo/out/retroarch/retroarch
+"
+else
+    echo "modo --local: usando o toolchain de $WORK (work construído no host)"
+    export PATH="$WORK/build/host/bin:$PATH"
+    export CC=aarch64-buildroot-linux-gnu-gcc CXX=aarch64-buildroot-linux-gnu-g++
+    export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+    export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/share/pkgconfig"
+    export PKG_CONF_PATH="$WORK/build/host/bin/pkg-config"
+    mkdir -p "$OUT/src"
+    cd "$OUT/src"
+    [ -d "RetroArch-$RA_VERSION" ] || tar xzf "$SRC_TAR"
+    cd "RetroArch-$RA_VERSION"
+    ./configure --host=aarch64-buildroot-linux-gnu --prefix=/usr \
+      --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg --disable-qt \
+      --disable-vulkan --disable-jack --disable-udev \
+      --enable-egl --enable-opengles --enable-opengles3 --enable-alsa --enable-sdl2 \
+      > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+    make -j"$(nproc)" > build.log 2>&1 || { tail -40 build.log; exit 1; }
+    cp retroarch "$OUT/retroarch"
+    cd "$REPO_ROOT"
+fi
+
+BIN="$OUT/retroarch"
+[ -x "$BIN" ] || { echo "ERRO: binário não gerado em $BIN" >&2; exit 1; }
+
+# ── ABI: a lista de NEEDED tem de ser subconjunto do que a imagem tem ──────
+#
+# Um binário "ELF aarch64 válido" que pede `libpulse` passa por `file` e morre
+# no aparelho com uma mensagem que não diz quem compilou. Esta é a mesma
+# checagem do `engine-build.sh`, e é ela que pega o build oficial do libretro.
+echo
+echo "=== ABI do binário ==="
+READELF="$WORK/build/host/bin/aarch64-buildroot-linux-gnu-readelf"
+[ -x "$READELF" ] || READELF="$(command -v readelf)"
+NEEDED="$("$READELF" -d "$BIN" | grep NEEDED | sed 's/.*\[//;s/\]//')"
+echo "$NEEDED" | sed 's/^/  /'
+
+FALTANDO=""
+for lib in $NEEDED; do
+    case "$lib" in
+        ld-linux-*) continue ;;   # o loader é o da imagem, não um .so
+    esac
+    [ -e "$TARGET/usr/lib/$lib" ] || [ -e "$TARGET/lib/$lib" ] || FALTANDO="$FALTANDO $lib"
+done
+if [ -n "$FALTANDO" ]; then
+    echo >&2
+    echo "ERRO: o binário pede biblioteca(s) que a imagem NÃO tem:$FALTANDO" >&2
+    echo "      Isso é o defeito do build de desktop (issue #11): X11, Pulse," >&2
+    echo "      Wayland, libudev. Verifique se o pkg-config usado foi o do" >&2
+    echo "      sysroot (PKG_CONFIG_LIBDIR) e se as flags --disable-* entraram." >&2
+    exit 1
+fi
+echo "todas as NEEDED existem no target/ de $DEVICE"
+
+# Backends de desktop são sinal de que o pkg-config errado respondeu (§12.54).
+SUSPEITAS="$(echo "$NEEDED" | grep -E "lib(X11|xcb|xkbcommon|wayland|pulse|fontconfig|udev|v4l)" || true)"
+if [ -n "$SUSPEITAS" ]; then
+    echo >&2
+    echo "ERRO: o binário pede backend de desktop, que a imagem não tem:" >&2
+    echo "$SUSPEITAS" | sed 's/^/  /' >&2
+    exit 1
+fi
+
+# ── empacotar para /user ───────────────────────────────────────────────────
+#
+# O tarball extrai em `retroarch/`, então `tar xzf ... -C /user` produz o
+# layout que o dispatcher procura: `/user/retroarch/bin/retroarch`.
+PKG="$OUT/retroarch-$RA_VERSION-aarch64"
+rm -rf "$PKG"
+mkdir -p "$PKG/retroarch/bin"
+cp "$BIN" "$PKG/retroarch/bin/retroarch"
+cp "$OUT/src/RetroArch-$RA_VERSION/COPYING" "$PKG/retroarch/COPYING"
+cat > "$PKG/retroarch/VERSION" <<EOF
+RetroArch $RA_VERSION (aarch64, Buildroot, GCC $( "$CC" -dumpversion 2>/dev/null || echo '?' ))
+Compilado contra o sysroot do Giochi System ($DEVICE).
+configure: --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg
+           --disable-qt --disable-vulkan --disable-jack --disable-udev
+           --enable-egl --enable-opengles --enable-opengles3 --enable-alsa
+           --enable-sdl2
+Fonte: $RA_URL
+sha256 da fonte: $RA_SOURCE_SHA256
+Licença: GPL-3.0 (COPYING ao lado). Binário sem modificação; fonte na URL acima.
+EOF
+TARBALL="$OUT/retroarch-$RA_VERSION-aarch64.tar.gz"
+tar czf "$TARBALL" -C "$PKG" retroarch
+( cd "$OUT" && sha256sum "$(basename "$TARBALL")" > "$(basename "$TARBALL").sha256" )
+
+cat <<EOF
+
+OK: $TARBALL
+    $(cat "$TARBALL.sha256")
+
+Instalar no aparelho (o destino é o que o dispatcher /usr/bin/retroarch procura):
+
+  scp $TARBALL root@10.55.0.2:/tmp/
+  ssh root@10.55.0.2 'tar xzf /tmp/$(basename "$TARBALL") -C /user && \\
+      /user/retroarch/bin/retroarch --version'
+
+Conferir com um port libretro:
+
+  giochi-ports --rodar 2048
+EOF

@@ -254,7 +254,14 @@ supervisor desiste — regravando o marcador de parada. Não suba o `giochi-init
 `retroarch -L 2048_libretro.so.<arch>`. O `port.json` dele diz
 `"runtime": null` — quem declara a dependência é o **script**, não o metadado.
 Então "instalar o PortMaster" não entrega todos os ports: a família libretro
-precisa de um RetroArch na imagem (GPL-3.0, §4) ou de um runtime próprio.
+precisa de um RetroArch.
+
+Ele **não vai na imagem** (GPL-3.0, §4): vem pela loja para `/user/retroarch`.
+O que a imagem passa a trazer é o **dispatcher** `/usr/bin/retroarch`, porque o
+`control.txt` resolve `raloc="/usr/bin"` para CFW desconhecida e o script do
+port chama esse caminho por **absoluto** — `PATH` não resolveria. O build do
+runtime é o `scripts/retroarch-build.sh`; o desenho, as flags e o que não foi
+medido estão em [`retroarch.md`](retroarch.md).
 
 ## 4. O bloqueio que decide: licença
 
@@ -432,8 +439,11 @@ que vale para qualquer frontend.
    anuncia gateway, por desenho — §12.66), então rodou tudo em modo offline. Para
    habilitar: `ip_forward=1` no aparelho **e** NAT no PC (`iptables -t nat -A
    POSTROUTING -o <saída> -j MASQUERADE`), que exige root no host.
-2. **RetroArch**, de que a família libretro depende (§3.7). GPL-3.0, fora da
-   imagem — teria de vir pela loja.
+2. **Rodar um port libretro com o runtime instalado, no aparelho.** O
+   `scripts/retroarch-build.sh` compila e o binário roda sob `qemu-user` com o
+   sysroot, mas nenhum aparelho estava disponível. O que falta é
+   `giochi-ports --rodar 2048` num R35S com o tarball em `/user/retroarch` —
+   ver [`retroarch.md`](retroarch.md) §6.
 3. **Desempenho de `box64`/wine** num aparelho de 1 GB: o cenário mais pesado do
    catálogo. O `FORM` é nativo.
 4. **A partição de dados** (`/user`) não existe: hoje `/user` é um diretório no

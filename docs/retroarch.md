@@ -1,0 +1,170 @@
+# RetroArch — o runtime dos ports libretro (01/12/2026)
+
+> **Veredito curto:** o RetroArch **não vai na imagem** — é **GPL-3.0**, e a
+> regra do §15 do `AGENTS.md` recusa GPL na imagem assinada, como já recusou o
+> `gptokeyb2` (§32) e o PPSSPP (§41). Ele vem pela loja como **runtime de
+> terceiros**, em `/user` — que é a partição de dados e sobrevive a regravar.
+>
+> O que a imagem **precisa** ter é o que está abaixo: um dispatcher de 20
+> linhas em `/usr/bin/retroarch` (nosso, MIT), que executa o runtime instalado
+> ou explica o que falta. Sem ele, todo port libretro falha sem dizer por quê.
+
+---
+
+## 1. O que foi medido (issue #11, 01/12/2026)
+
+| Verificação | Resultado |
+| --- | --- |
+| `command -v retroarch` na imagem | nada |
+| `/usr/lib/libretro` | não existe |
+| `runtimes/` do PortMaster | só `love_11.5` — o RetroArch **não** vem nele |
+| nightly oficial aarch64 (2026-11-28, 6 102 013 B) | **27 `DT_NEEDED`, 16 ausentes** nesta imagem |
+| rodando o nightly | `error while loading shared libraries: libpulse.so.0` |
+
+As 16 ausentes são de **desktop**: `libX11` e família, `libxcb`,
+`libxkbcommon`, Wayland (3), `libGL`, `libpulse`, `libfontconfig`, `libudev`,
+`libv4l2`. A imagem não as tem de propósito (§12.54/§12.66) — e trazê-las para
+satisfazer um binário de terceiro seria pagar dezenas de MiB e um servidor
+Pulse que ninguém usa.
+
+## 2. Por que o port não acha um RetroArch em `/user`
+
+Medido no pacote do PortMaster (`PortMaster.zip`, 24 642 993 B) e no port
+`2048` do registry:
+
+```text
+control.txt:69-75    else  raloc="/usr/bin"     # CFW desconhecida → Giochi
+ports/2048/2048.sh   $raloc/retroarch $raconf -L $GAMEDIR/2048_libretro.so
+```
+
+Duas consequências:
+
+1. o caminho é **absoluto** (`/usr/bin/retroarch`), então `PATH` não resolve;
+2. o `if/elif` que decide `raloc` roda **depois** do `mod_<CFW>.txt` no próprio
+   script do port — nenhum gancho de CFW muda isso.
+
+E dentro do `bwrap` o `/usr` é somente-leitura, então também não dá para criar
+o arquivo em tempo de execução. O que sobra é **estar na imagem**: um
+dispatcher (não o RetroArch) nesse caminho.
+
+## 3. O dispatcher: `device/common/rootfs-overlay/usr/bin/retroarch`
+
+```sh
+RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
+RA_BIN="$RA_DIR/bin/retroarch"
+if [ -x "$RA_BIN" ]; then exec "$RA_BIN" "$@"; fi
+echo "retroarch: o RetroArch nao esta instalado neste aparelho." >&2
+...
+exit 127
+```
+
+Por que está desenhado assim:
+
+| Decisão | Motivo |
+| --- | --- |
+| `exec`, não `sh -c` | o `gptokeyb` que o port sobe antes casa pelo **nome do processo**; `exec` mantém o PID e o nome vira `retroarch` |
+| falha com 127 e mensagem | §12.15: nó que existe e não funciona em silêncio é pior que ausente |
+| `GIOCHI_RETROARCH_DIR` | testar sem o runtime real, e permitir outro layout |
+| nada de GPL no arquivo | é código nosso, 2,4 KB, MIT |
+
+`giochi-ports --status` reporta o runtime:
+
+```console
+$ giochi-ports --status
+...
+home:        /user/home (existe — $HOME do sandbox)
+retroarch:   AUSENTE em /user/retroarch (ports libretro não rodam; ver docs/retroarch.md)
+```
+
+## 4. Gerar o runtime: `scripts/retroarch-build.sh`
+
+O build oficial não serve (§1). O script compila o fonte **contra o sysroot do
+Buildroot**, que é a mesma libc, o mesmo SDL2 e a mesma Mesa da imagem — o
+mesmo argumento do `engine-build.sh`.
+
+```console
+$ bash scripts/retroarch-build.sh r35s
+...
+=== ABI do binário ===
+  liblzma.so.5  libasound.so.2  libfreetype.so.6  libgbm.so.1  libdrm.so.2
+  libGLESv2.so.2  libEGL.so.1  libSDL2-2.0.so.0  libstdc++.so.6
+  libm.so.6  libmvec.so.1  libgcc_s.so.1  libc.so.6  ld-linux-aarch64.so.1
+todas as NEEDED existem no target/ de r35s
+```
+
+**Medido na árvore do r35s em 01/12/2026** (Buildroot 2025.02, GCC 13.3.0):
+
+| Item | Valor |
+| --- | --- |
+| fonte | `v1.22.2.tar.gz`, sha256 `245ef18c…bb232` (fixado no script) |
+| binário | 17 735 200 B, aarch64 |
+| `--features` | `KMS: yes`, `EGL: yes`, `OpenGLES: yes`, `ALSA: yes`, `SDL2: yes` |
+| X11 / Wayland / Pulse / FFmpeg / Qt / Vulkan | **no** (todos desligados) |
+| execução | `RetroArch 1.22.2`, `Compiler: GCC (13.3.0) 64-bit` — rodado sob `qemu-aarch64-static` com o sysroot como `-L` |
+| tarball | `retroarch-1.22.2-aarch64.tar.gz`, 6 467 120 B, sha256 `0ca43c8e…cf96` |
+
+O perfil de configure, e o motivo de cada flag:
+
+| Flag | Por quê |
+| --- | --- |
+| `--disable-x11 --disable-wayland` | a imagem não tem servidor gráfico |
+| `--disable-pulse` | o áudio é ALSA direto (`rk817`, §12.68) |
+| `--disable-ffmpeg --disable-qt` | dependências de desktop sem uso |
+| `--disable-vulkan` | o Panfrost entrega GLES 3.1, sem Vulkan (§12.51) |
+| `--disable-udev` | a imagem **não tem libudev** (devtmpfs, §45) — o joypad cai em `linuxraw`, que lê `/dev/input/event*`; o controle virtual do §29 é um nó evdev comum |
+| `--enable-egl --enable-opengles3` | o caminho de vídeo do Panfrost |
+| `--enable-alsa` | o card `rk817` |
+| `--enable-sdl2` | o SDL2 do sistema serve (KMSDRM + inotify), e evita o `bundled` |
+
+**A armadilha que custou um configure:** o RetroArch procura
+`${CROSS_COMPILE}pkg-config`, e o Buildroot **não cria** esse wrapper. Sem
+`PKG_CONF_PATH`, o configure imprime `Checking for pkg-config ... none` e cai em
+heurísticas que procuram headers em `/usr/include`, não no sysroot. Com o
+caminho explícito, ele encontra egl 24.0.9, gbm 24.0.9, libdrm 2.4.124, alsa
+1.2.13 e sdl2 2.30.12 — e `HAVE_KMS=1`.
+
+## 5. Instalar no aparelho
+
+O tarball extrai em `retroarch/`, então o destino é `/user`:
+
+```console
+$ scp retroarch-1.22.2-aarch64.tar.gz root@10.55.0.2:/tmp/
+$ ssh root@10.55.0.2 'tar xzf /tmp/retroarch-1.22.2-aarch64.tar.gz -C /user && \
+      /user/retroarch/bin/retroarch --version'
+RetroArch - Frontend for libretro
+Version: 1.22.2 ...
+```
+
+E o port libretro:
+
+```console
+$ ssh root@10.55.0.2 'giochi-ports --rodar 2048'
+```
+
+## 6. O que NÃO foi medido
+
+1. **Rodar um port libretro com o runtime instalado, no aparelho.** O binário
+   carrega e executa (qemu-user + sysroot), as NEEDED existem no `target/`, mas
+   **nenhum aparelho estava disponível** nesta sessão. O que falta é
+   `giochi-ports --rodar 2048` num R35S com o tarball em `/user/retroarch`.
+2. **Input.** O driver de joypad cai em `linuxraw` (sem libudev). Ele lê os
+   nós evdev existentes — inclusive o controle virtual do §29 — mas **não**
+   detecta hotplug. Se o jogo tiver que reagir a controle plugado depois, é
+   outra configuração (`input_joypad_driver = "sdl2"`), não medida.
+3. **Menu/assets.** O tarball não leva `assets/` (o port passa `-L` absoluto e
+   não abre menu). Se algum port abrir a interface do RetroArch, vai faltar
+   arte de menu — e o sintoma é uma tela cinza, não um erro.
+4. **Publicação na loja.** O tarball e o `.sha256` são gerados localmente; a URL
+   estável é decisão do `Giochi app` (o `forge.json` já aceita
+   `runtime: retroarch`).
+
+## 7. Por que não um pacote no Buildroot
+
+Um `BR2_PACKAGE_RETROARCH` no `buildroot-external/` funcionaria, mas é a
+ferramenta errada para este caso: o pacote existe para **entrar na imagem**, e
+entrar é justamente o que a licença proíbe. Ele também ficaria no `.config` de
+todo build, tentador para alguém "resolver" o port ligando o símbolo — o que um
+teste prendendo `RETROARCH` fora de `config/` e `device/**` impede.
+
+O caminho que produz o artefato **sem** colocar GPL na imagem é o
+`scripts/retroarch-build.sh`, e é ele que existe.
