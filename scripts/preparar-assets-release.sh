@@ -112,8 +112,21 @@ for dir in "$ORIGEM"/*/; do
         n=$((n + 1))
         ;;
       *)
-        checa "giochi-system-${aparelho}-${base}"
-        cp -f "$f" "$DESTINO/giochi-system-${aparelho}-${base}"
+        # O prefixo é condicional, e por um motivo medido na primeira release
+        # que publicou: `giochi-system-<aparelho>-sd.img.sha256` JÁ tem o
+        # aparelho no nome, e prefixar de novo produzia
+        #
+        #   giochi-system-powkiddy-x55-giochi-system-powkiddy-x55-sd.img.sha256
+        #
+        # Feio na página de download e, pior, dá a impressão de que o nome do
+        # aparelho é parte do nome do arquivo — quem for montar a URL por
+        # script erra. Prefixar uma vez é a regra; prefixar sempre é o defeito.
+        case "$base" in
+          giochi-system-*) destino="$base" ;;
+          *)               destino="giochi-system-${aparelho}-${base}" ;;
+        esac
+        checa "$destino"
+        cp -f "$f" "$DESTINO/$destino"
         n=$((n + 1))
         ;;
     esac

@@ -153,7 +153,7 @@ test("nome de asset é único: o `--clobber` sobrescreve sem avisar", () => {
     // `cp` que não diz nada. Medido.
     assert.doesNotMatch(bloco, /\$\(por /,
         "chamar a checagem em `$(...)` faria o `exit 1` morrer no subshell");
-    assert.match(bloco, /checa "giochi-system-\$\{aparelho\}-\$\{base\}"/,
+    assert.match(bloco, /checa "\$destino"/,
         "a checagem tem de ser chamada no shell principal, com o nome já montado");
 
     // E o upload sai da pasta normalizada, não de `baixado/` — senão o
@@ -379,6 +379,37 @@ test("o preparador comprime a .img e mantém a .img.gz que já veio pronta", () 
             `a .img tem de sair comprimida; saiu: ${saida.join(", ")}`);
         assert.ok(!saida.some((f) => f.endsWith("-sd.img")),
             "a imagem de cartão crua NÃO pode subir: ela tem 2 GiB e o GitHub recusa");
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+test("nome que já tem o aparelho NÃO é prefixado duas vezes", () => {
+    // Medido na primeira release que publicou (02/12/2026), no asset real:
+    //
+    //   giochi-system-powkiddy-x55-giochi-system-powkiddy-x55-sd.img.sha256
+    //
+    // O `.sha256` do `make-sd-image.sh` já nasce com o aparelho no nome. O
+    // prefixo cego duplicava, e o efeito não é só feiúra: quem montar a URL do
+    // asset por script (ou procurar o arquivo pelo nome) erra, porque o nome
+    // tem o aparelho duas vezes em posições diferentes.
+    const tmp = mkdtempSync(join(tmpdir(), "assets-dup-"));
+    try {
+        const dir = join(tmp, "baixado", "giochi-system-powkiddy-x55");
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "giochi-system-powkiddy-x55-sd.img.sha256"), "abc\n");
+        writeFileSync(join(dir, "SHA256SUMS"), "abc\n");
+
+        execFileSync("bash", [join(RAIZ, "scripts/preparar-assets-release.sh"),
+            join(tmp, "baixado"), join(tmp, "out")], { stdio: "pipe" });
+        const saida = readdirSync(join(tmp, "out"));
+        assert.ok(saida.includes("giochi-system-powkiddy-x55-sd.img.sha256"),
+            `o .sha256 já tem o aparelho; saiu: ${saida.join(", ")}`);
+        assert.ok(!saida.some((f) => (f.match(/powkiddy-x55/g) || []).length > 1),
+            `não pode haver nome com o aparelho duas vezes: ${saida.join(", ")}`);
+        // E o que NÃO tem o aparelho continua sendo prefixado.
+        assert.ok(saida.includes("giochi-system-powkiddy-x55-SHA256SUMS"),
+            `SHA256SUMS não tem o aparelho e precisa do prefixo; saiu: ${saida.join(", ")}`);
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }

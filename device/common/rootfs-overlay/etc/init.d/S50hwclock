@@ -99,6 +99,13 @@ restaurar_do_arquivo() {
         return 1
     }
     # Só anda para frente: arquivo mais velho que o RTC não é correção.
+    #
+    # O `\<` do `[` é extensão (o shellcheck avisa SC3012), e está aqui de
+    # propósito: as duas strings são `YYYY-MM-DD HH:MM:SS` com largura fixa e
+    # zero à esquerda, então a ordem lexicográfica É a ordem cronológica.
+    # Medido nas duas shells que importam — busybox ash 1.37 (o alvo) e dash
+    # (a do teste de host): as duas aceitam `\<`. Trocar por comparação
+    # numérica exigiria `tr -cd 0-9` (subshell por boot) sem ganho.
     _agora="$(date -u '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"
     if [ -n "$_agora" ] && [ "$_salvo" \< "$_agora" ]; then
         log "arquivo ($_salvo) não é mais novo que o relógio atual — não mexo"

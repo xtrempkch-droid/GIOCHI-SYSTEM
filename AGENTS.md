@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **800/800 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **801/801 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 800 testes + 1 skip
+node tests/run-all.mjs                          # 801 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **800/800 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **801/801 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -5666,8 +5666,12 @@ memória, não relógio.
 | 3 | o RTC | hardware | `rtc` |
 
 A ordem é por **custo de espera**, não por qualidade: o arquivo é instantâneo, o
-NTP custa até 3 s de boot (`-q` sai depois de acertar), o RTC já foi lido pelo
-kernel antes do userspace.
+NTP custa até **8 s** de boot (`timeout 8` em volta do `ntpd -q`, que sai assim
+que acerta), o RTC já foi lido pelo kernel antes do userspace.
+
+O NTP só roda quando `ip route` mostra `default` — sem rota ele nem tenta, e o
+log diz isso. É o que impede 8 s de espera em todo boot de aparelho offline, que
+é o caso da maioria (§12.79).
 
 O arquivo existe porque o caso comum é o aparelho **sem internet** (é o §12.79):
 quem acertou a hora uma vez — pela UI do app, por `giochi-net --wifi`, ou por
@@ -5883,10 +5887,35 @@ guarda passou a ser sobre a **consequência**: depois de montar a pasta, todo
 arquivo é medido, e qualquer um com `>= 2147483648` bytes aborta nomeando o
 arquivo. É a §12.30 aplicada ao empacotamento.
 
-`tests/release-e-gz.test.mjs` passou de 20 para **22 casos**, com um que monta
+`tests/release-e-gz.test.mjs` passou de 20 para **23 casos**, com um que monta
 dois aparelhos **com o `idbloader.img` de verdade** e exige os dois prefixados.
-Verificado por mutação: trocar `*-sd.img)` de volta por `*.img)` dá **21 pass /
+Verificado por mutação: trocar `*-sd.img)` de volta por `*.img)` dá **22 pass /
 1 fail**.
+
+#### E o prefixo cego duplicava o nome do aparelho
+
+A primeira release que publicou (02/12/2026) entregou os assets — e um deles com
+o nome errado:
+
+```text
+giochi-system-powkiddy-x55-giochi-system-powkiddy-x55-sd.img.sha256
+```
+
+O `.sha256` do `make-sd-image.sh` **já nasce** com o aparelho no nome, e o ramo
+`*` prefixava de novo. Não quebra nada em runtime, e é exatamente por isso que
+passaria: quem monta a URL do asset por script (ou procura o arquivo pelo nome,
+que é o que a documentação de gravação manda fazer) erra — o nome tem o aparelho
+duas vezes, em posições diferentes.
+
+O prefixo passou a ser condicional (`giochi-system-*) destino="$base"`), e o
+teste agora exige **os dois lados**: o `.sha256` sem duplicar e o `SHA256SUMS`
+(que não tem o aparelho) prefixado. Verificado por mutação: remover o `case` dá
+**22 pass / 1 fail**.
+
+Regra que fica, e é a §12.30 outra vez: **prefixar é idempotente ou não é
+prefixo.** O teste antigo olhava a expressão que monta o nome
+(`checa "giochi-system-${aparelho}-${base}"`), não o **nome que sai** — passou
+verde com o defeito na página de download.
 
 #### O que isso ensina sobre onde olhar
 
