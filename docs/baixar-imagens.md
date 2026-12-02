@@ -32,13 +32,23 @@ Actions, que some em 14 dias e pede conta.
 | Arquivo | Serve para |
 | --- | --- |
 | `giochi-system-<aparelho>-sd.img.gz` | **é este** — a imagem completa do cartão |
-| `SHA256SUMS` | conferir que o download não corrompeu |
+| `giochi-system-<aparelho>-sd.img.sha256` | o hash da imagem **descomprimida** |
+| `giochi-system-<aparelho>-SHA256SUMS` | hashes dos arquivos do build (`Image`, `rootfs.ext4`, `idbloader.img`, DTB, `build-info.txt`) |
+
+Todo asset leva o aparelho no nome — `SHA256SUMS`, `Image` e `build-info.txt`
+existem nos quatro, e um nome sem o aparelho mostraria o arquivo de um como se
+fosse de todos.
+
+**O hash do `.gz` não está em lugar nenhum, e isso é de propósito:** o gzip não é
+reprodutível (carrega mtime), então o hash publicado é o do **conteúdo**. Ele é o
+mesmo que o `flash-sd.sh` calcula e confere na gravação.
 
 ### Como gravar
 
 ```bash
-# 1. confira o hash (o script também confere, mas ver antes é hábito)
-sha256sum giochi-system-r35s-sd.img.gz
+# 1. confira o hash do CONTEÚDO (não do .gz)
+gzip -dc giochi-system-r35s-sd.img.gz | sha256sum
+cat giochi-system-r35s-sd.img.sha256      # tem de bater
 
 # 2. descubra o cartão — e confira o TAMANHO
 bash scripts/flash-sd.sh --list

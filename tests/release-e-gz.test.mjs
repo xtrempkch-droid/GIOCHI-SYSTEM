@@ -303,6 +303,30 @@ test("o caminho de download está indexado — doc que ninguém acha não serve"
         "e precisa dar o link da página de download, não só o do guia");
 });
 
+test("o guia de download nomeia os assets que a release realmente publica", () => {
+    // Medido em 02/12/2026, na primeira release publicada: o guia mandava
+    // `sha256sum giochi-system-r35s-sd.img.gz` e citava um asset chamado
+    // `SHA256SUMS`. Nenhum dos dois existe na página:
+    //
+    //   - o hash publicado é o do CONTEÚDO descomprimido (o gzip carrega mtime
+    //     e não é reprodutível), no asset `...-sd.img.sha256`;
+    //   - o somatório dos arquivos do build é `giochi-system-<aparelho>-SHA256SUMS`
+    //     — sem o aparelho no nome ele colidiria (os quatro aparelhos têm um).
+    //
+    // Guia que manda rodar comando contra arquivo inexistente é pior que guia
+    // nenhum: a pessoa conclui que o download veio quebrado.
+    const doc = readFileSync(join(RAIZ, "docs/baixar-imagens.md"), "utf8");
+    assert.match(doc, /giochi-system-<aparelho>-sd\.img\.sha256/,
+        "o guia tem de citar o asset do hash da imagem, com o prefixo do aparelho");
+    assert.match(doc, /giochi-system-<aparelho>-SHA256SUMS/,
+        "e o somatório, também prefixado — `SHA256SUMS` puro não existe na página");
+    assert.match(doc, /gzip -dc [^\n]*\| sha256sum/,
+        "conferir o hash do .gz tem de ser pelo conteúdo descomprimido; " +
+        "`sha256sum arquivo.gz` nunca casa com o publicado");
+    assert.doesNotMatch(doc, /^sha256sum giochi-system-.*\.img\.gz$/m,
+        "o guia não pode mandar hashear o .gz: o hash publicado é do conteúdo");
+});
+
 test("o README não descreve mais o workflow terminando no artefato", () => {
     // O artefato do Actions exige login e expira em 14 dias. Descrever o
     // workflow como se ele terminasse ali é a informação que faz alguém abrir o
