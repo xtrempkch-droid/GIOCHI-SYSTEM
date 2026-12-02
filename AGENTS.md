@@ -9786,6 +9786,20 @@ O `Publicar release` sair `skipped` num push é o desenho (§12.83): publicar é
 clique, e o caminho de publicação foi provado separado, com o run
 `46950047311`.
 
+Depois vieram mais três correções de empacotamento (§12.83), e o build de
+`7491f77` (run `46985475686`) está **verde nos quatro** também. A página de
+download foi republicada a partir dele (run `46996373674`) e conferida:
+
+```text
+assets:  51   (era 54 antes da poda — os três a mais eram resto de publicação)
+nomes com o aparelho repetido:  0
+build-info.txt da página:  commit=7491f77f1236…  built_at 2026-12-02T23:00:35Z
+sha256 do idbloader.img do asset == linha idbloader.img do SHA256SUMS
+```
+
+Ou seja: a tag `imagens` é, agora, **só** o último build — que é o que o título
+dela sempre prometeu.
+
 ### O que NÃO foi provado nesta sessão
 
 - **Nada foi medido no aparelho.** Os três estão com outras equipes (§18). O que
