@@ -532,3 +532,135 @@ test("todo --fragment BR2 do prepare-config também é verificado pelo assert-co
       "\n  fica verde com a imagem faltando o recurso (§12.59/1, §12.60/2).",
   );
 });
+
+// ── issue #17: squashfs não monta dentro de user namespace ──────────────────
+//
+// Medido no aparelho em 02/12/2026: Mythos e SuperTuxKart falham com
+// `mount: permission denied (are you root?)` no `$ESUDO mount .../frt_3.2.3.
+// squashfs /root/godot`. A causa é do kernel, não de capability:
+//
+//   fs/squashfs/super.c        → NÃO define FS_USERNS_MOUNT
+//   fs/overlayfs/super.c:1481  → define (`FS_USERNS_MOUNT`)
+//
+// E o mesmo `--unshare-user` é o que trava o `remount,rw` do rootfs
+// (`MNT_LOCK_READONLY` em `can_change_locked_flags()`, fs/namespace.c). Não há
+// como ter os dois: a escolha é escalar só quando o port declara que monta.
+
+test("o squashfs NÃO tem FS_USERNS_MOUNT no kernel desta árvore", async () => {
+  // A premissa da decisão, presa contra o fonte — não contra a memória. Sem a
+  // árvore em cache o teste DIZ que não pode provar (R10), em vez de inventar.
+  const { existsSync, readdirSync, readFileSync } = await import("node:fs");
+  const { homedir } = await import("node:os");
+  const raizes = [];
+  for (const base of [path.join(homedir(), ".cache/giochi-system/work"), "/cache/work"]) {
+    if (!existsSync(base)) continue;
+    for (const dev of readdirSync(base)) {
+      // O kernel mora em `<work>/<dev>/build/build/linux-*` (o `build/` de cima
+      // é o O= do Buildroot). Os dois níveis são tentados para não depender
+      // desse detalhe de layout.
+      for (const meio of ["build/build", "build"]) {
+        const pasta = path.join(base, dev, meio);
+        if (!existsSync(pasta)) continue;
+        for (const nome of readdirSync(pasta)) {
+          const dir = path.join(pasta, nome);
+          if (nome.startsWith("linux-") && existsSync(path.join(dir, "fs/squashfs/super.c"))) {
+            raizes.push(dir);
+          }
+        }
+      }
+    }
+  }
+  if (raizes.length === 0) {
+    console.log("  (skip: árvore do kernel não está em cache nesta máquina)");
+    return;
+  }
+  const k = raizes[0];
+  const sq = readFileSync(path.join(k, "fs/squashfs/super.c"), "utf8");
+  const ov = readFileSync(path.join(k, "fs/overlayfs/super.c"), "utf8");
+  assert.doesNotMatch(sq, /FS_USERNS_MOUNT/,
+    "o squashfs passou a ser montável em user namespace? A decisão da #17 muda");
+  assert.match(ov, /FS_USERNS_MOUNT/,
+    "o overlayfs é o contraexemplo: tem a flag, e por isso monta em user namespace");
+});
+
+test("o default continua --unshare-all; só o port que monta é escalado", async () => {
+  const t = await readFile(
+    path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-ports"),
+    "utf8",
+  );
+  // O default, textualmente: e a GUI (sem `--rodar`) NUNCA sai dele.
+  assert.match(t, /BW_UNSHARE="--unshare-all --share-net"/);
+  assert.match(t, /BW_UNSHARE="--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup"/);
+  assert.match(t, /if port_precisa_mount; then/);
+  // A detecção lê o script do port — é a única declaração que existe.
+  assert.match(t, /grep -qE 'squashfs|\(\^\|\[\^a-z\]\)mount '/);
+  // E o custo da troca está escrito no código, não só no doc.
+  assert.match(t, /MNT_LOCK_READONLY/);
+  assert.match(t, /FS_USERNS_MOUNT/);
+});
+
+test("port que monta squashfs roda sem user ns; port comum não", async () => {
+  // Execução de verdade: monta uma "instalação do PortMaster" mínima e roda o
+  // wrapper com `--rodar`, capturando os argumentos do bwrap (com um bwrap
+  // falso no PATH). É a única forma de provar a ESCOLHA, e não o texto.
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } = fs;
+  const raiz = mkdtempSync(path.join(os.tmpdir(), "ports-mount-"));
+  try {
+    const bin = path.join(raiz, "bin");
+    mkdirSync(bin, { recursive: true });
+    const args = path.join(raiz, "bwrap-args.txt");
+    // bwrap falso: grava os argumentos e sai 0.
+    writeFileSync(path.join(bin, "bwrap"), `#!/bin/sh\nprintf '%s\\n' "$@" > ${args}\nexit 0\n`);
+    chmodSync(path.join(bin, "bwrap"), 0o755);
+    writeFileSync(path.join(bin, "python3"), "#!/bin/sh\nexit 0\n");
+    // `quem_tem_o_drm` lê /proc/*/fd — no host, o desktop pode segurar o card0,
+    // e o wrapper mandaria SIGTERM nele. O `readlink` falso faz o teste ver um
+    // sistema sem DRM, que é o caso seguro.
+    writeFileSync(path.join(bin, "readlink"), "#!/bin/sh\nexit 1\n");
+    chmodSync(path.join(bin, "readlink"), 0o755);
+    chmodSync(path.join(bin, "python3"), 0o755);
+
+    const ports = path.join(raiz, "ports");
+    mkdirSync(path.join(ports, "PortMaster"), { recursive: true });
+    writeFileSync(path.join(ports, "PortMaster/pugwash"), "#\n");
+
+    const rodaPort = (nome, corpo) => {
+      const dir = path.join(ports, nome);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `${nome}.sh`), corpo);
+      writeFileSync(args, "");
+      const r = spawnSync(
+        "sh",
+        [path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-ports"), "--rodar", nome],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            GIOCHI_PORTS_HOME: path.join(raiz, "home"),
+            GIOCHI_PORTS_DIR: ports,
+            // Não mexer no DRM real: o teste roda no host.
+            GIOCHI_DEV_FREE_FILE: path.join(raiz, "dev-free"),
+          },
+        },
+      );
+      return { saida: `${r.stdout ?? ""}${r.stderr ?? ""}`, args: fs.readFileSync(args, "utf8") };
+    };
+
+    const montador = rodaPort("Mythos", '#!/bin/sh\n$ESUDO mount "$controlfolder/libs/frt.squashfs" /root/godot\n');
+    assert.match(montador.args, /--unshare-pid/, `bwrap sem unshare-pid: ${montador.args}`);
+    assert.doesNotMatch(montador.args, /--unshare-all/,
+      "o port que monta continuou com --unshare-all: o squashfs não monta");
+    assert.match(montador.saida, /SEM user namespace/);
+
+    // Controle negativo: o port que NÃO monta mantém o isolamento completo.
+    const comum = rodaPort("2048", '#!/bin/sh\n/usr/bin/retroarch -L 2048_libretro.so\n');
+    assert.match(comum.args, /--unshare-all/, `perdeu o --unshare-all: ${comum.args}`);
+    assert.doesNotMatch(comum.args, /--unshare-pid/);
+  } finally {
+    rmSync(raiz, { recursive: true, force: true });
+  }
+});

@@ -1095,8 +1095,20 @@ if [ -e /dev/rtc0 ] || [ -d /sys/class/rtc/rtc0 ]; then
             if [ "$ANO" -lt "$PISO" ]; then
                 warn "relógio em $ANO, antes de $PISO — RTC $RTC_NOME existe mas o sistema nasceu com data errada"
                 say "        não é falta de RTC: ninguém acertou o relógio ainda (S50hwclock grava no desligamento)"
+                # A consequência, que é o que a issue #16 mostrou: com a hora
+                # errada TODO download HTTPS falha com "certificate is not yet
+                # valid", e a mensagem manda procurar CA.
+                say "        com esta data, download HTTPS falha com CERTIFICATE_VERIFY_FAILED"
+                say "        (o certificado 'ainda não é válido') — não é problema de CA"
             else
                 pass "relógio: $(date '+%Y-%m-%d %H:%M') · RTC $RTC_NOME"
+            fi
+            # E o estado que o S50hwclock escreveu: diz de ONDE veio a hora.
+            # `fonte=rtc` com o ano abaixo do piso é o caso que precisa de
+            # conserto; `fonte=ntp` ou `arquivo` já foi acertado nesta sessão.
+            ESTADO_RELOGIO=/run/giochi/relogio
+            if [ -r "$ESTADO_RELOGIO" ]; then
+                say "        fonte da hora: $(sed -n 's/^fonte=//p' "$ESTADO_RELOGIO" 2>/dev/null) · confiável: $(sed -n 's/^confiavel=//p' "$ESTADO_RELOGIO" 2>/dev/null)"
             fi
             ;;
     esac

@@ -1,45 +1,176 @@
 #!/bin/sh
 # ============================================================
-# S50hwclock — grava a hora do sistema no RTC no desligamento
+# S50hwclock — acerta o relógio e o guarda entre boots
 # ============================================================
 # O kernel já lê o RTC no boot (`CONFIG_RTC_HCTOSYS=y`, medido nos três
-# aparelhos RK3566/RK3326 desta árvore), então acertar o relógio do sistema
-# acerta a hora da sessão inteira. O que faltava era o caminho de VOLTA: ninguém
-# gravava a hora acertada no RTC, então o próximo boot voltava para a data que
-# estava lá.
+# aparelhos RK3566/RK3326 desta árvore). O que faltava era um caminho de VOLTA
+# e uma segunda fonte: ninguém gravava a hora acertada, e o RTC desta placa
+# pode estar em 2017 desde a fábrica.
 #
-# Foi o que a equipe do `Giochi app` mediu no R35S: relógio em 2017 e nenhuma
-# forma de guardar hora ("nenhuma licença com prazo funcionaria no R35S,
-# nunca"). O RTC **existe** (`rk808-rtc`, `/dev/rtc0`) e persiste — o problema
-# era que ninguém o acertava. Do lado deles o piso de tempo veio do catálogo
-# assinado; do nosso lado falta o RTC receber esse valor.
+# ## Por que isto virou issue (#16)
 #
-# ## Por que no `stop` e não no `start`
+# Medido no aparelho em 02/12/2026, com a rede funcionando:
 #
-# No boot o relógio do sistema acabou de vir DO RTC: gravar de volta é
-# `hwclock -w` de um valor idêntico — no-op que só gasta escrita em NVRAM.
-# O momento em que o sistema sabe mais que o RTC é o desligamento, depois de
-# qualquer acerto (UI, catálogo assinado, `ntpd` se um dia entrar).
+#   $ date
+#   Sat Aug  5 09:47:41 UTC 2017
+#   $ python3 -c 'urllib.request.urlopen("https://github.com/...")'
+#   URLError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed:
+#     certificate is not yet valid
 #
-# O `inittab` desta árvore tem `::shutdown:/etc/init.d/rcK`, e o `rcK` chama
-# cada `S??*` com `stop` — é o gancho.
+# Com `date -u -s "2026-12-02 18:05:00"`, o MESMO download funciona. Ou seja: o
+# relógio velho põe o `notBefore` do certificado no futuro, TODO HTTPS falha, e
+# a mensagem acusa certificado — o instinto manda procurar CA, e o culpado é a
+# hora. Consequência: o PortMaster não baixa lista, port nem runtime.
+#
+# ## Três fontes, em ordem de custo
+#
+#   1. **O arquivo da sessão anterior** (`/user/.giochi/relogio`), gravado no
+#      desligamento. Não depende de rede nem de privilégio, e sobrevive a
+#      regravar a imagem porque mora na partição de dados.
+#   2. **NTP**, quando há rede (`ntpd -q -p pool.ntp.org`). É UDP, não depende
+#      de TLS: funciona justamente quando o relógio está errado.
+#   3. **O RTC**, que o próprio kernel já leu.
+#
+# ## Por que no `stop` e não no `start` (a gravação)
+#
+# No desligamento é quando o sistema sabe mais que o RTC — depois de qualquer
+# acerto (UI, catálogo assinado, NTP). Gravar no boot seria `hwclock -w` de um
+# valor idêntico ao lido.
 #
 # ## A guarda que importa
 #
-# Só grava se o ano for plausível. Um relógio ERRADO gravado no RTC é pior que
-# um relógio errado que se perde: sem a guarda, um boot com bateria de RTC
+# Só grava se o ano for plausível. Um relógio ERRADO gravado é pior que um
+# relógio errado que se perde: sem a guarda, um boot com bateria de RTC
 # descarregada (1970) faz o aparelho **nascer** em 1970 para sempre, e nem o
-# piso do catálogo assinado consegue corrigir para trás.
+# piso do catálogo assinado corrige para trás.
 #
-# O piso é o ano de construção da imagem (`built_at_utc` do `build-info.txt`),
-# que é uma data que o próprio build garante. Antes disso, o relógio é
-# necessariamente errado.
+# O piso é o ano de construção da imagem (`built_at_utc` do `build-info.txt`).
+
+CAIXA="${GIOCHI_RELOGIO_DIR:-/user/.giochi}"
+# Sem a partição de dados montada, o estado vai para tmpfs: não sobrevive ao
+# reboot, mas o boot não perde o acerto por causa disso.
+[ -d "$(dirname "$CAIXA")" ] || CAIXA=/run/giochi
+
+RELOGIO_ARQ="$CAIXA/relogio"
+ESTADO_ARQ="${GIOCHI_RELOGIO_ESTADO:-/run/giochi/relogio}"
+NTP_SERVIDOR="${GIOCHI_NTP_SERVIDOR:-pool.ntp.org}"
+NTP_TENTATIVAS="${GIOCHI_NTP_TENTATIVAS:-8}"
 
 PISO_ANO="${GIOCHI_RELOGIO_PISO_ANO:-$(sed -n 's/^built_at_utc=\([0-9]\{4\}\)-.*/\1/p' /etc/giochi/build-info.txt 2>/dev/null | head -1)}"
 [ -n "$PISO_ANO" ] || PISO_ANO=2024
 
+# Como o relógio ficou, para o app não prometer o que não pode cumprir.
+FONTE="rtc"
+
 log() {
     printf 'S50hwclock: %s\n' "$1" >&2
+}
+
+ano_atual() {
+    # Só dígitos, ou vazio: `date` sem pilha e valor inválido entrando em
+    # aritmética é a família do §12.62-B.
+    _a="$(date +%Y 2>/dev/null)"
+    case "$_a" in ''|*[!0-9]*) printf '' ;; *) printf '%s' "$_a" ;; esac
+}
+
+relogio_plausivel() {
+    _a="$(ano_atual)"
+    [ -n "$_a" ] && [ "$_a" -ge "$PISO_ANO" ]
+}
+
+# ── 1. o arquivo da sessão anterior ────────────────────────────────────────
+#
+# O formato é uma linha só, `AAAA-MM-DD HH:MM:SS` em UTC, porque é o que o
+# `date -s` do busybox aceita direto (o texto de ajuda do applet lista
+# `YYYY-MM-DD hh:mm[:ss]`; medido numa shell do busybox 1.36, que aceita e
+# aplica). Guardar epoch exigiria conversão, e `date -d @N` não existe aqui.
+restaurar_do_arquivo() {
+    [ -r "$RELOGIO_ARQ" ] || return 1
+    _salvo="$(head -n 1 "$RELOGIO_ARQ" 2>/dev/null | tr -d '\r')"
+    case "$_salvo" in
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" "[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;;
+        *) log "arquivo de relógio ilegível ('$_salvo'), ignorado"; return 1 ;;
+    esac
+    # O piso vale para o arquivo também: um arquivo de outra máquina com data
+    # no passado longínquo não pode fazer o aparelho nascer em 1970.
+    _novo_ano="${_salvo%%-*}"
+    [ "$_novo_ano" -ge "$PISO_ANO" ] || {
+        log "arquivo de relógio em $_novo_ano, antes do piso $PISO_ANO — ignorado"
+        return 1
+    }
+    # Só anda para frente: arquivo mais velho que o RTC não é correção.
+    _agora="$(date -u '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"
+    if [ -n "$_agora" ] && [ "$_salvo" \< "$_agora" ]; then
+        log "arquivo ($_salvo) não é mais novo que o relógio atual — não mexo"
+        return 1
+    fi
+    if date -u -s "$_salvo" >/dev/null 2>&1; then
+        log "relógio restaurado do arquivo: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        FONTE="arquivo"
+        return 0
+    fi
+    log "date -s recusou '$_salvo' (este busybox não aceita o formato?)"
+    return 1
+}
+
+# ── 2. NTP, quando há rede ─────────────────────────────────────────────────
+#
+# `ntpd -q` é sincronização única e sai: não é daemon. `timeout` porque sem ele
+# uma rede que engole UDP prende o boot; e o sinal de "há rede" é a rota
+# default, que é barata e não depende de DNS.
+sincronizar_ntp() {
+    command -v ntpd >/dev/null 2>&1 || {
+        log "sem ntpd na imagem (CONFIG_NTPD no common.busybox.fragment)"
+        return 1
+    }
+    command -v timeout >/dev/null 2>&1 || {
+        log "sem timeout: não arrisco ntpd sem prazo no boot"
+        return 1
+    }
+    ip route 2>/dev/null | grep -q '^default' || {
+        log "sem rota default — NTP não roda (o arquivo e o RTC continuam valendo)"
+        return 1
+    }
+    if timeout "$NTP_TENTATIVAS" ntpd -q -p "$NTP_SERVIDOR" >/dev/null 2>&1; then
+        relogio_plausivel || { log "ntpd disse ok e o ano continua implausível"; return 1; }
+        log "relógio acertado por NTP ($NTP_SERVIDOR): $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        FONTE="ntp"
+        return 0
+    fi
+    log "NTP não respondeu em ${NTP_TENTATIVAS}s — sigo com o que havia"
+    return 1
+}
+
+# ── o estado, para quem pergunta "posso confiar na hora?" ──────────────────
+#
+# É o pedido 2 da issue: o app precisa poder dizer "o relógio pode estar errado"
+# em vez de "o certificado falhou". Uma linha por campo, como o
+# `/run/giochi/userdata` do §48.
+escrever_estado() {
+    mkdir -p "$(dirname "$ESTADO_ARQ")" 2>/dev/null || return 0
+    _confiavel=nao
+    relogio_plausivel && _confiavel=sim
+    {
+        printf 'confiavel=%s\n' "$_confiavel"
+        printf 'fonte=%s\n' "$FONTE"
+        printf 'ano=%s\n' "$(ano_atual)"
+        printf 'piso=%s\n' "$PISO_ANO"
+        printf 'quando=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '?')"
+    } >"$ESTADO_ARQ" 2>/dev/null || true
+}
+
+# ── gravação no desligamento ───────────────────────────────────────────────
+gravar_em_arquivo() {
+    relogio_plausivel || {
+        log "relógio implausível ($(ano_atual)) — NÃO gravo no arquivo"
+        return 0
+    }
+    mkdir -p "$CAIXA" 2>/dev/null || { log "não consegui criar $CAIXA"; return 0; }
+    if date -u '+%Y-%m-%d %H:%M:%S' >"$RELOGIO_ARQ" 2>/dev/null; then
+        log "relógio guardado em $RELOGIO_ARQ ($(cat "$RELOGIO_ARQ" 2>/dev/null))"
+    else
+        log "não consegui gravar $RELOGIO_ARQ"
+    fi
 }
 
 grava_no_rtc() {
@@ -49,12 +180,8 @@ grava_no_rtc() {
 
     command -v hwclock >/dev/null 2>&1 || { log "sem hwclock na imagem"; return 0; }
 
-    ANO_ATUAL="$(date +%Y 2>/dev/null)"
-    case "$ANO_ATUAL" in
-        ''|*[!0-9]*) log "data do sistema ilegível ($ANO_ATUAL), não gravo"; return 0 ;;
-    esac
-    if [ "$ANO_ATUAL" -lt "$PISO_ANO" ]; then
-        log "relógio em $ANO_ATUAL, antes do piso $PISO_ANO — NÃO grava (gravaria erro no RTC)"
+    if ! relogio_plausivel; then
+        log "relógio em $(ano_atual), antes do piso $PISO_ANO — NÃO grava (gravaria erro no RTC)"
         return 0
     fi
 
@@ -68,12 +195,23 @@ grava_no_rtc() {
 
 case "$1" in
     start)
-        # Só relata, para o log de boot dizer se o RTC foi lido.
         if [ -r /sys/class/rtc/rtc0/name ]; then
             log "RTC: $(cat /sys/class/rtc/rtc0/name 2>/dev/null)"
         fi
+        log "relógio no boot: $(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)"
+        # A ordem é por custo e independência: arquivo (sem rede, sem
+        # privilégio) → NTP (precisa de rede) → o RTC que o kernel já leu.
+        #
+        # A restauração é chamada SEMPRE, e ela mesma decide: só aplica se a
+        # data for plausível (piso) E mais nova que a do sistema. Condicionar
+        # aqui a `! relogio_plausivel` esconderia o caso do arquivo que está à
+        # frente do relógio — e o teste que prende isso deixaria de testar.
+        restaurar_do_arquivo || true
+        relogio_plausivel || sincronizar_ntp || true
+        escrever_estado
         ;;
     stop)
+        gravar_em_arquivo
         grava_no_rtc
         ;;
     restart|reload)

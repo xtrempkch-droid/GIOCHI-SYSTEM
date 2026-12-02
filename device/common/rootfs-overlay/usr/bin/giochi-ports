@@ -8,6 +8,7 @@
 #   giochi-ports --liberar-drm   # para o launcher, abre a GUI, e o devolve
 #   giochi-ports --rodar 2048    # roda um port instalado (libera o DRM antes)
 #   giochi-ports --sem-sandbox   # roda direto, SEM isolamento (por sua conta)
+#   giochi-ports --rodar X --com-mount   # força o modo que permite mount (squashfs)
 #   giochi-ports --status        # onde ele está, e se o sandbox está disponível
 #   giochi-ports -- <args>       # argumentos vão para o pugwash
 # giochi-system:help:end
@@ -60,7 +61,9 @@
 
 set -u
 
-PORTS_DIR=/user/ports
+# `PORTS_DIR` é sobreponível para o teste rodar numa raiz falsa — e para quem
+# guardar ports em outro cartão. O caminho de produção é `/user/ports`.
+PORTS_DIR="${GIOCHI_PORTS_DIR:-/user/ports}"
 PM_DIR="$PORTS_DIR/PortMaster"
 BWRAP="$(command -v bwrap 2>/dev/null || true)"
 
@@ -169,6 +172,15 @@ devolver_drm() {
 modo="${1:-}"
 LIBERAR_DRM=0
 RODAR_PORT=""
+# Força o modo que permite `mount` mesmo quando o script do port não cita
+# squashfs. Ver `port_precisa_mount` mais abaixo.
+FORCAR_MOUNT=0
+# `--com-mount` pode vir em QUALQUER posição, inclusive depois de `--rodar X`
+# (que consome dois argumentos no `case`). Uma varredura antes é mais simples —
+# e mais segura — que reescrever o parser.
+for _a in "$@"; do
+    [ "$_a" = "--com-mount" ] && FORCAR_MOUNT=1
+done
 # `set -u` está ligado: variável usada só no modo `--rodar` precisa existir
 # sempre, senão a GUI morre com "PORT_SH: parameter not set" — medido no R35S
 # em 20/11/2026, logo depois de o modo ser acrescentado.
@@ -251,6 +263,12 @@ case "$modo" in
         shift 2 2>/dev/null || shift
         ;;
     --sem-sandbox)
+        shift
+        ;;
+    --com-mount)
+        # Consumido aqui e também aceito depois de `--rodar X` (o `shift`
+        # daquele ramo não sabe o que vem depois).
+        FORCAR_MOUNT=1
         shift
         ;;
 esac
@@ -484,7 +502,47 @@ fi
 #
 # Expandido SEM aspas de propósito: são literais fixos, sem espaço e sem glob.
 # Caminho que venha de variável (o `$pm`) entra entre aspas, separado.
-BW_BASE="--ro-bind / / --dev-bind /dev /dev --bind /user /user $HOME_BIND --tmpfs /tmp --proc /proc --unshare-all --share-net --die-with-parent --new-session"
+# ## O user namespace trava o rootfs, e também trava o `mount` do port
+#
+# `--unshare-all` inclui `--unshare-user`. Dois efeitos medidos (issue #17 e
+# fonte do kernel 6.12):
+#
+#   1. **squashfs não tem `FS_USERNS_MOUNT`** (`fs/squashfs/super.c` não
+#      define; o `overlayfs` define, `fs/overlayfs/super.c:1481`). Dentro de um
+#      user namespace, `mount -t squashfs` responde **permission denied** e
+#      nenhuma capability resolve — é decisão de projeto do kernel.
+#      Consequência real: todo port que monta `libs/*.squashfs` (Mythos,
+#      SuperTuxKart, a família Godot) não abre.
+#   2. **é o user namespace que trava o `remount,rw`**: `MNT_LOCK_READONLY`
+#      (`fs/namespace.c`, `can_change_locked_flags()`) recusa limpar o
+#      read-only. Sem ele o processo é root real e pode remontar a raiz do
+#      aparelho como gravável.
+#
+# Ou seja: não há como ter os dois. A escolha que fica é **escalar só quando o
+# port declara que precisa**, e dizer isso no log — o padrão continua o mais
+# seguro, e a GUI (que não monta nada) nunca sai dele.
+port_precisa_mount() {
+    [ "$FORCAR_MOUNT" = "1" ] && return 0
+    [ -n "$PORT_SH" ] && [ -f "$PORT_SH" ] || return 1
+    # O script do port é a declaração: `mount`/`squashfs` ali significa que ele
+    # vai pedir CAP_SYS_ADMIN. Ler o código do port é a única fonte que existe
+    # — o `port.json` do registry não declara isso (medido no `2048`).
+    grep -qE 'squashfs|(^|[^a-z])mount ' "$PORT_SH" 2>/dev/null
+}
+
+BW_UNSHARE="--unshare-all --share-net"
+if port_precisa_mount; then
+    # Mantém pid/ipc/uts/cgroup (o isolamento que não custa nada) e dispensa o
+    # user namespace, que é o único que impede o mount.
+    BW_UNSHARE="--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup"
+    aviso "este port monta (squashfs): rodando SEM user namespace."
+    aviso "  o que se ganha: \`mount\` funciona (é o que o port precisa)"
+    aviso "  o que se perde: o rootfs deixa de ter o read-only travado — o port"
+    aviso "  é root real. O --ro-bind continua, e /usr continua somente-leitura"
+    aviso "  até alguém remontar de propósito. É a troca registrada na issue #17."
+fi
+
+BW_BASE="--ro-bind / / --dev-bind /dev /dev --bind /user /user $HOME_BIND --tmpfs /tmp --proc /proc $BW_UNSHARE --die-with-parent --new-session"
 
 # ── o gamecontrollerdb.txt, e um limite do kernel que ele estoura ──
 #

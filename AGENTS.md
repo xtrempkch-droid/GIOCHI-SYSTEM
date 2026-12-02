@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **786/786 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **798/798 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 786 testes + 1 skip
+node tests/run-all.mjs                          # 798 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **786/786 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **798/798 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -603,9 +603,10 @@ ficaram fora da contagem.
 | `tests/sdl-input-probe.test.mjs` | 6 | o probe pergunta `SDL_IsGameController` e imprime o mapeamento (não só conta joysticks), não abre vídeo sem `--video` (não rouba o DRM master), cruza `bN`→código evdev, e prende a convenção `a = BTN_EAST` dos mapas contra a do SDL2 com o mapa **medido** no R35S (§12.74) |
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
-| `tests/portmaster-runtime.test.mjs` | 22 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, e a checagem de símbolo contra o Kconfig real (§33-§35) |
+| `tests/portmaster-runtime.test.mjs` | 25 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, e as quatro proteções que sobrevivem na escalada (§12.82) |
+| `tests/rtc-clock.test.mjs` | 20 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, e a assimetria `start`/`stop` |
+| `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 | `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
-| `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede, `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 
 ## 10-A. O sistema base — acesso antes de interface
 
@@ -5625,6 +5626,215 @@ por mutação: reintroduzir `nc -z` reprova **2 casos**, e a mensagem nomeia a
 issue. É a família do §12.20 (o `awk` do busybox sem `strtonum`) e do §12.46
 (o `ps` com seleção implícita): **a ferramenta do alvo não é a do desktop**, e
 `command -v` provar que o binário existe não prova que a opção existe.
+
+### 12.80 Relógio em 2017 não é "só a hora": todo HTTPS falha dizendo "certificado"
+
+Issue #16, medida num handheld em 02/12/2026. O sintoma que chegou foi:
+
+```text
+URLError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed:
+  certificate is not yet valid (_ssl.c:1016)
+```
+
+e a conclusão natural é "falta CA no aparelho". **Não é.** O `date` do aparelho
+mostrava **2017-04-06**. Com `date -u -s "2026-12-02 18:05:00"` o **mesmo**
+download no **mesmo** aparelho funciona — nada foi instalado.
+
+Ou seja: um certificado emitido em 2025 tem `notBefore` no futuro para um
+relógio de 2017, e o erro nomeia o certificado, não o relógio. É a §12.30 na
+forma mais cara de diagnosticar: a ferramenta respondeu (o TLS recusou), a
+resposta apontava para a camada errada.
+
+#### Por que o RTC "funcionava" e mesmo assim ficava em 2017
+
+A §12.48 já tinha medido o `rk817-rtc` **persistindo**, e o `S50hwclock` já
+gravava no `stop`. O que faltava era **alguém acertar o relógio na primeira
+vez**: o RTC guardava fielmente a data errada, o piso do build (§12.48) recusava
+gravar 2017 (certo) e nenhuma fonte corrigia. O aparelho nascia em 2017 em todo
+boot, para sempre, e a licença com prazo do app — que foi o motivo do §12.48 —
+continuava sem funcionar.
+
+**Regra que sai:** persistir a hora certa exige uma fonte de hora certa. RTC é
+memória, não relógio.
+
+#### As três fontes, em ordem de custo
+
+| Ordem | Fonte | Depende de | `fonte=` |
+| --- | --- | --- | --- |
+| 1 | `/user/.giochi/relogio` | **nada** — nem rede, nem RTC | `arquivo` |
+| 2 | `ntpd -q -p pool.ntp.org` | rota default (UDP, **não** TLS) | `ntp` |
+| 3 | o RTC | hardware | `rtc` |
+
+A ordem é por **custo de espera**, não por qualidade: o arquivo é instantâneo, o
+NTP custa até 3 s de boot (`-q` sai depois de acertar), o RTC já foi lido pelo
+kernel antes do userspace.
+
+O arquivo existe porque o caso comum é o aparelho **sem internet** (é o §12.79):
+quem acertou a hora uma vez — pela UI do app, por `giochi-net --wifi`, ou por
+`date -s` — não pode perder o acerto no reboot seguinte só porque não há rede.
+Por isso o `S50hwclock` **grava o arquivo no `stop`** (a hora do sistema já está
+certa ali) além de gravar o RTC.
+
+#### Duas armadilhas que o teste prende
+
+1. **O piso tem de valer para o ARQUIVO também.** A primeira versão só aplicava
+   o piso ao RTC. Um arquivo com `2017` (criado antes da correção, ou por um
+   `date -s` errado) seria restaurado em todo boot e congelaria o erro para
+   sempre — que é exatamente o defeito que o arquivo existe para corrigir,
+   invertido.
+2. **`date -s` do busybox não aceita ISO com `T`.** Medido no container Alpine
+   (busybox 1.37): `date -s "2026-12-02T18:05:00"` devolve
+   `invalid date`; `date -s "2026-12-02 18:05:00"` funciona. O `ntpd` e o `date`
+   do aparelho são applets do busybox, então o formato importa — e é o tipo de
+   coisa que funciona no desktop (coreutils aceita `T`) e falha no alvo (§12.20,
+   §12.72).
+
+#### O NTP é UDP de propósito, e por isso funciona com a hora errada
+
+TLS é o que **não** funciona com o relógio errado; NTP não usa TLS. Isso torna o
+`ntpd` o único caminho de rede capaz de consertar a hora — e é a razão de ele
+estar no `config/common.busybox.fragment` (`CONFIG_NTPD=y`, ~20 KB) em vez de
+depender do `chrony`/`systemd-timesyncd`, que não existem nesta imagem.
+
+#### O estado, para o app poder dizer a verdade
+
+`/run/giochi/relogio`:
+
+```text
+confiavel=nao
+fonte=rtc
+ano=2017
+piso=2026
+```
+
+O `giochi-selftest` mostra a fonte junto do ano, e quando o ano está abaixo do
+piso diz **a consequência** ("download HTTPS falha com CERTIFICATE_VERIFY_FAILED,
+não é problema de CA") em vez de mandar procurar certificado. `confiavel=nao` é
+o que o app deve ler antes de culpar a loja.
+
+### 12.81 O `date` do aparelho não é o do desktop
+
+Corolário do §12.80, registrado separado porque vale além do relógio: ao
+escrever qualquer script que mexa com datas nesta árvore, o alvo é **busybox
+`date`** — e o que ele aceita foi **medido** no container Alpine (busybox 1.37,
+o mesmo da imagem), não deduzido:
+
+| Operação | busybox `date` | coreutils `date` |
+| --- | --- | --- |
+| `date -s "YYYY-MM-DD hh:mm:ss"` | **OK** (parseia; sem root é `can't set date`) | OK |
+| `date -s "YYYY-MM-DDThh:mm:ss"` | **`invalid date`** | OK |
+| `date -d "2026-01-01" +%s` | **OK** → `1767225600` | OK |
+| `date -d @1700000000` | **OK** → `Tue Nov 14 22:13:20 UTC 2023` | OK |
+| `date -D %s -d @1700000000` | **`invalid date`** — `-D` não é o que parece | n/a |
+
+Duas linhas desta tabela foram escritas erradas na primeira versão deste §, e
+o container desmentiu: eu tinha afirmado que o busybox **não** tem `date -d`
+( tem, e resolve ISO e `@epoch`), e que `-D %s` era o caminho de epoch → data
+(é o contrário: `-D` quebra o `@`). A regra do documento vale para o documento:
+**a linha plausível é a que mais precisa de um comando.**
+
+O que fica de prático:
+
+- **`-s` com espaço, nunca com `T`.** É a única diferença que quebra em silêncio
+  de diagnóstico (`invalid date` é claro, mas só aparece no alvo).
+- **`-d @epoch` funciona** — não é preciso `-D`.
+- **Sem root, `-s` parseia e falha na escrita** (`can't set date`), o que é útil:
+  o teste de host consegue validar o **formato** sem precisar de privilégio.
+- O teste falso de `date` no host tem de imitar a assinatura do **busybox**, não
+  a do coreutils. Foi assim que a armadilha do `T` apareceu.
+
+### 12.82 squashfs não monta em user namespace — e é o mesmo recurso que protege o rootfs
+
+Issue #17, medida no aparelho em 02/12/2026. Quatro ports instalados, dois
+abrem, dois não:
+
+```text
+mount: permission denied (are you root?)
+```
+
+Os dois que falham são os que montam imagem: **Mythos** (`frt_3.2.3.squashfs`) e
+**SuperTuxKart**. O `mount` é do próprio script do port (`$ESUDO mount …`), e o
+`--unshare-all` do `giochi-ports` inclui `--unshare-user`.
+
+#### A causa está no kernel, e o contraexemplo também
+
+Medido nos fontes do 6.12 da árvore:
+
+| Arquivo | `FS_USERNS_MOUNT` |
+| --- | --- |
+| `fs/squashfs/super.c` | **não define** |
+| `fs/overlayfs/super.c:1481` | define |
+
+`FS_USERNS_MOUNT` é a flag que diz "este filesystem pode ser montado dentro de um
+user namespace". Sem ela, `mount -t squashfs` responde `EPERM` **independente de
+capability** — o `squashfs` não é ns-montável, e nenhum `setcap` muda isso.
+
+E o mesmo `--unshare-user` é o que trava o `/`:
+
+```c
+/* fs/namespace.c, can_change_locked_flags() */
+if (locked_flags & MNT_LOCK_READONLY && !(flags & MNT_RDONLY))
+        return false;
+```
+
+`MNT_LOCK_READONLY` é aplicado pela criação do user namespace. Ou seja: **o
+namespace é exatamente o que impede o port de remontar a raiz como gravável.**
+
+**Não há como ter os dois.** A escolha passou a ser por port, não global:
+
+| Situação | Namespaces | Por quê |
+| --- | --- | --- |
+| GUI do PortMaster | `--unshare-all --share-net` | não monta nada; isolamento completo de graça |
+| port que **não** monta | `--unshare-all --share-net` | idem |
+| port que **monta** | `--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup` | o `mount` precisa de CAP_SYS_ADMIN no namespace inicial |
+
+#### Como o wrapper decide — e por que não é o `port.json`
+
+A única declaração de que um port monta está no **script dele**. O `port.json`
+do registry não tem esse campo (conferido no `ports/2048` e no do Mythos), então
+`port_precisa_mount()` lê o `.sh`:
+
+```sh
+grep -qE 'squashfs|(^|[^a-z])mount ' "$script"
+```
+
+O padrão `(^|[^a-z])mount ` evita casar `dismount`/`amount`. E existe
+`--com-mount` para quem sabe mais que o grep (script que monta por `losetup`, ou
+por um helper).
+
+Armadilha de argv: `--rodar X` consome **dois** argumentos, então o pré-scan das
+flags tem de pular o valor — a primeira versão lia `X` como flag e nunca via o
+`--com-mount` que vinha depois.
+
+#### O que se ganha e o que se perde, dito na cara
+
+O wrapper **imprime** a troca:
+
+```text
+giochi-ports: este port monta (squashfs): rodando SEM user namespace.
+giochi-ports:   o que se ganha: `mount` funciona (é o que o port precisa)
+giochi-ports:   o que se perde: o rootfs deixa de ter o read-only travado — o port
+giochi-ports:   é root real. O --ro-bind continua, e /usr continua somente-leitura
+giochi-ports:   até alguém remontar de propósito.
+```
+
+O que **sobrevive** na escalada, e é o que os testes prendem: `--ro-bind / /`
+(instalar em `/usr` continua impossível sem remontar), `--bind /user /user`,
+`/tmp` próprio, os namespaces de PID/IPC/UTS/cgroup (o port não vê nem mata o
+launcher) e `--die-with-parent`.
+
+O que se **perde**: um port malicioso passa a poder `mount -o remount,rw /` e
+escrever na partição do sistema. É o preço de rodar port que monta imagem sem
+patchear o kernel — e é uma decisão de produto, não um bug: `--unshare-user`
+para sempre significaria "os ports que montam não rodam" (que era o estado), e
+remover o namespace para sempre significaria "todo port é root real".
+
+**Corolário de método:** o `--unshare-all` estava certo para o que existia
+quando foi escrito (nenhum port que monta tinha sido testado). O defeito não foi
+a escolha — foi ela ter sido feita **sem medir** qual subconjunto de ports
+precisava do quê. A regra do §12.30 aplicada a privilégio: perguntar pela
+necessidade medida, não pela intenção ("isolamento é bom").
+
 
 ## 13. Aparelhos
 

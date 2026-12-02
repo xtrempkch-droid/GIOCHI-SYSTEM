@@ -433,6 +433,61 @@ O contorno do lado do app (`mkdir -p /user/home` no cartão gerado pelo launcher
 continua válido para imagem antiga — idempotente, e não substitui esta correção,
 que vale para qualquer frontend.
 
+## 7-E. A issue #17: squashfs não monta dentro de user namespace
+
+Medido no aparelho em 02/12/2026, com quatro ports instalados — dois abrem, dois
+não:
+
+| Port | O que faz | Resultado |
+| --- | --- | --- |
+| Bloboats | ELF nativo | **abre** |
+| Dust Racing 2D | ELF nativo | instalado |
+| **Mythos** | monta `frt_3.2.3.squashfs` | `mount: permission denied (are you root?)` |
+| **SuperTuxKart** | idem | idem |
+
+O `mount` do script deles (`$ESUDO mount "$controlfolder/libs/…squashfs"
+/root/godot`) falha porque `--unshare-all` inclui `--unshare-user`.
+
+### A causa é do kernel, e o contraexemplo também
+
+| Arquivo (kernel 6.12 da árvore) | `FS_USERNS_MOUNT` |
+| --- | --- |
+| `fs/squashfs/super.c` | **não define** — squashfs não é montável em user namespace |
+| `fs/overlayfs/super.c:1481` | define — por isso o overlayfs monta |
+
+Nenhuma capability resolve: sem a flag, `mount -t squashfs` responde `EPERM`
+dentro do namespace. E o **mesmo** `--unshare-user` é o que trava o rootfs:
+`MNT_LOCK_READONLY` + `can_change_locked_flags()` (`fs/namespace.c`) recusam
+remontar a raiz como gravável.
+
+**Não há como ter os dois.** A decisão registrada:
+
+| Situação | Namespaces | Por quê |
+| --- | --- | --- |
+| GUI do PortMaster (`giochi-ports` sem `--rodar`) | `--unshare-all --share-net` | não monta nada; o isolamento completo é de graça |
+| port que **não** monta | `--unshare-all --share-net` | idem |
+| port que **monta** (`squashfs`/`mount` no script, ou `--com-mount`) | `--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup` | o `mount` precisa de CAP_SYS_ADMIN no namespace inicial |
+
+O wrapper detecta o caso lendo o **próprio script do port** (é a única
+declaração que existe — o `port.json` do registry não diz isso) e **diz no
+log** o que ganhou e o que perdeu:
+
+```text
+giochi-ports: este port monta (squashfs): rodando SEM user namespace.
+giochi-ports:   o que se ganha: `mount` funciona (é o que o port precisa)
+giochi-ports:   o que se perde: o rootfs deixa de ter o read-only travado — o port
+giochi-ports:   é root real. O --ro-bind continua, e /usr continua somente-leitura
+giochi-ports:   até alguém remontar de propósito. É a troca registrada na issue #17.
+```
+
+**O que continua valendo na escalada:** `--ro-bind / /` (nada de instalar em
+`/usr`), `--bind /user /user`, `/tmp` próprio, namespaces de PID/IPC/UTS/cgroup
+(o port não vê nem mata o launcher) e `--die-with-parent`.
+
+**O que se perde, e está dito na cara:** um port malicioso passa a poder
+`mount -o remount,rw /` e escrever na partição do sistema. É o preço de rodar
+port que monta imagem sem patchar o kernel.
+
 ## 7-A. O que continua NÃO medido
 
 1. **Baixar um port pela GUI.** O aparelho de teste não tem DNS (o `udhcpd` não

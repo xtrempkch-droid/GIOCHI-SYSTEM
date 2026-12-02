@@ -247,10 +247,42 @@ consequência e as duas saídas.
 aparelho tem o marcador `/etc/giochi/boot-log` — usado nos aparelhos sem console
 exposto (X35H). Ver [`x35h-bringup.md`](x35h-bringup.md).
 
-### 5. A hora sobrevive ao desligamento
+### 5. A hora sobrevive ao desligamento — e é acertada quando dá
 
-`S50hwclock` grava a hora do sistema no RTC no `stop` do `rcK`, e o kernel a lê
-de volta no boot seguinte (`CONFIG_RTC_HCTOSYS=y`).
+`S50hwclock` grava a hora no RTC no `stop` do `rcK`, e o kernel a lê de volta no
+boot seguinte (`CONFIG_RTC_HCTOSYS=y`). Desde 02/12/2026 ele também **acerta**:
+
+| Fonte | Quando | Depende de |
+| --- | --- | --- |
+| `/user/.giochi/relogio` | sempre, se a data for plausível (piso do build) e mais nova que a do sistema | nada — é o único caminho **sem rede** |
+| `ntpd -q -p pool.ntp.org` | quando não deu, e há rota default | `CONFIG_NTPD` no busybox; UDP, não TLS |
+| o RTC | o que o kernel já leu | hardware |
+
+**Por que isso virou issue (#16):** medido no aparelho, `date` mostrando
+**2017** e todo download HTTPS falhando com
+
+```text
+URLError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed:
+  certificate is not yet valid
+```
+
+A mensagem nomeia certificado, e o instinto é procurar CA — mas é o relógio que
+põe o `notBefore` do certificado no futuro. Com `date -u -s "2026-12-02
+18:05:00"`, o **mesmo** download funciona. O RTC ficava em 2017 para sempre
+porque o piso (correto) impedia de gravar 2017 e ninguém acertava nada.
+
+O estado vai em `/run/giochi/relogio`, para o app poder dizer "o relógio pode
+estar errado" em vez de "o certificado falhou":
+
+```text
+confiavel=nao
+fonte=rtc
+ano=2017
+piso=2026
+```
+
+`giochi-selftest` reporta a fonte e a consequência quando o relógio está abaixo
+do piso.
 
 Nos três aparelhos desta árvore o RTC existe e persiste — medido no R35S:
 `rk808-rtc`, `/dev/rtc0`, `hwclock -w` sobrevivendo a reboot. O que faltava era o

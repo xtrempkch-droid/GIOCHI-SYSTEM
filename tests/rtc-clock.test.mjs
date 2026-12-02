@@ -255,3 +255,221 @@ test("o bloco do build-info vem ANTES do `exit 0` do inittab", () => {
     "build-info.txt voltou para depois do `exit 0`: em build retomado ele não roda",
   );
 });
+
+// ── issue #16: o relógio em 2017 quebrava TODO download HTTPS ───────────────
+//
+// Medido no aparelho em 02/12/2026:
+//
+//   $ date
+//   Sat Aug  5 09:47:41 UTC 2017
+//   $ python3 -c 'urllib.request.urlopen("https://github.com/...")'
+//   URLError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed:
+//     certificate is not yet valid
+//
+// Com `date -u -s "2026-12-02 18:05:00"`, o MESMO download funciona. O
+// `S50hwclock` antigo só gravava no `stop` e nunca acertava — com o piso
+// bloqueando a escrita de 2017, o aparelho ficava em 2017 para sempre.
+
+/** Bancada com `date`/`ntpd`/`ip`/`timeout` instrumentados. */
+function montaRelogio({ anoFalso = "2017", arquivo = null, ntpOk = true, comRota = true } = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "relogio-"));
+  mkdirSync(path.join(dir, "etc/giochi"), { recursive: true });
+  mkdirSync(path.join(dir, "bin"), { recursive: true });
+  mkdirSync(path.join(dir, "sys/class/rtc/rtc0"), { recursive: true });
+  mkdirSync(path.join(dir, "caixa"), { recursive: true });
+  writeFileSync(path.join(dir, "etc/giochi/build-info.txt"), "built_at_utc=2026-11-06T19:37:01Z\n");
+  writeFileSync(path.join(dir, "sys/class/rtc/rtc0/name"), "rk808-rtc\n");
+
+  const chamadas = path.join(dir, "chamadas.txt");
+  writeFileSync(chamadas, "");
+
+  // `date` falso: o ano vem do cenário, e `-s` aplica a data no arquivo de
+  // "relógio do sistema" para podermos verificar a mudança.
+  const relogio = path.join(dir, "agora.txt");
+  writeFileSync(relogio, `${anoFalso}-08-05 09:47:41`);
+  writeFileSync(
+    path.join(dir, "bin/date"),
+    `#!/bin/sh
+echo "date $*" >>"${chamadas}"
+case "$*" in
+  "-u -s "*) printf '%s' "\${3}" >"${relogio}"; exit 0 ;;
+  "+%Y") cut -c1-4 <"${relogio}"; exit 0 ;;
+  "-u +%Y-%m-%d\\\\ %H:%M:%S"|"-u +%Y-%m-%d %H:%M:%S") cat "${relogio}"; exit 0 ;;
+  "+%Y-%m-%dT%H:%M:%SZ"|"-u +%Y-%m-%dT%H:%M:%SZ") cat "${relogio}"; exit 0 ;;
+esac
+cat "${relogio}"
+`,
+  );
+  chmodSync(path.join(dir, "bin/date"), 0o755);
+
+  writeFileSync(
+    path.join(dir, "bin/ntpd"),
+    `#!/bin/sh
+echo "ntpd $*" >>"${chamadas}"
+[ "${ntpOk ? "1" : "0"}" = "1" ] && printf '2026-12-02 18:05:00' >"${relogio}" && exit 0
+exit 1
+`,
+  );
+  chmodSync(path.join(dir, "bin/ntpd"), 0o755);
+  writeFileSync(path.join(dir, "bin/timeout"), "#!/bin/sh\nshift\nexec \"$@\"\n");
+  chmodSync(path.join(dir, "bin/timeout"), 0o755);
+  writeFileSync(
+    path.join(dir, "bin/ip"),
+    `#!/bin/sh
+echo "ip $*" >>"${chamadas}"
+[ "${comRota ? "1" : "0"}" = "1" ] && echo "default via 10.55.0.1 dev usb0"
+exit 0
+`,
+  );
+  chmodSync(path.join(dir, "bin/ip"), 0o755);
+  writeFileSync(path.join(dir, "bin/hwclock"), `#!/bin/sh\necho "hwclock $*" >>"${chamadas}"\nexit 0\n`);
+  chmodSync(path.join(dir, "bin/hwclock"), 0o755);
+
+  const caixa = path.join(dir, "caixa");
+  if (arquivo !== null) writeFileSync(path.join(caixa, "relogio"), arquivo + "\n");
+
+  const texto = readFileSync(SCRIPT, "utf8")
+    .replace(/\/etc\/giochi\/build-info\.txt/g, path.join(dir, "etc/giochi/build-info.txt"))
+    .replace(/\/sys\/class\/rtc\/rtc0/g, path.join(dir, "sys/class/rtc/rtc0"))
+    .replace(/\/dev\/rtc0/g, path.join(dir, "dev/rtc0"));
+  const destino = path.join(dir, "S50hwclock");
+  writeFileSync(destino, texto);
+  chmodSync(destino, 0o755);
+
+  const env = {
+    ...process.env,
+    PATH: `${dir}/bin:${process.env.PATH}`,
+    GIOCHI_RELOGIO_DIR: caixa,
+    GIOCHI_RELOGIO_ESTADO: path.join(dir, "estado"),
+    GIOCHI_RELOGIO_PISO_ANO: "",
+  };
+  return {
+    dir,
+    caixa,
+    caixaArq: path.join(caixa, "relogio"),
+    estado: path.join(dir, "estado"),
+    chamadas: () => readFileSync(chamadas, "utf8"),
+    agora: () => readFileSync(path.join(dir, "agora.txt"), "utf8"),
+    roda: (acao) => {
+      const r = spawnSync("sh", [destino, acao], { env, encoding: "utf8" });
+      return `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    },
+    limpar: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+test("o start ACRESCENTA o NTP ao applet do busybox, e ele é opt-in no fragmento", () => {
+  // Sem o applet, `ntpd` não existe na imagem e o relógio só pode vir do
+  // arquivo/RTC — o que continua funcionando, mas sem rede não há como acertar.
+  const frag = readFileSync(path.join(ROOT, "config/common.busybox.fragment"), "utf8");
+  assert.match(frag, /^CONFIG_NTPD=y$/m, "o applet ntpd tem de estar ligado no fragmento comum");
+  const texto = ler();
+  assert.match(texto, /ntpd -q -p/, "o start usa sincronização única (`-q`), não daemon");
+});
+
+test("start restaura do arquivo quando o RTC está velho, e prova a mudança", () => {
+  // O caso real do aparelho: RTC em 2017, e o arquivo da sessão anterior em
+  // 2026. É o único caminho que funciona SEM rede.
+  const c = montaRelogio({ anoFalso: "2017", arquivo: "2026-12-01 22:30:00" });
+  try {
+    const saida = c.roda("start");
+    assert.match(saida, /restaurado do arquivo: 2026-12-01 22:30:00/, `saída: ${saida}`);
+    assert.match(c.agora(), /^2026-12-01 22:30:00/,
+      `o relógio do sistema não foi alterado: ${c.agora()}`);
+    // Arquivo já plausível → NTP nem é tentado (desperdício de boot).
+    assert.doesNotMatch(c.chamadas(), /ntpd /, "sincronizou por NTP sem precisar");
+  } finally {
+    c.limpar();
+  }
+});
+
+test("sem arquivo e sem RTC bom, o start tenta NTP — e ele é quem acerta", () => {
+  const c = montaRelogio({ anoFalso: "2017" });
+  try {
+    const saida = c.roda("start");
+    assert.match(c.chamadas(), /ntpd -q -p pool\.ntp\.org/, `saída: ${saida}`);
+    assert.match(saida, /acertado por NTP/);
+    assert.match(c.agora(), /^2026-12-02 18:05:00/);
+  } finally {
+    c.limpar();
+  }
+});
+
+test("sem rota default o NTP não é tentado (e o boot segue)", () => {
+  const c = montaRelogio({ anoFalso: "2017", comRota: false });
+  try {
+    const saida = c.roda("start");
+    assert.doesNotMatch(c.chamadas(), /ntpd /, "tentou NTP sem rota");
+    assert.match(saida, /sem rota default/);
+  } finally {
+    c.limpar();
+  }
+});
+
+test("arquivo de relógio ABSURDO (1970) é ignorado: o piso vale para ele também", () => {
+  const c = montaRelogio({ anoFalso: "2017", arquivo: "1970-01-01 00:00:00", ntpOk: false });
+  try {
+    const saida = c.roda("start");
+    assert.match(saida, /antes do piso 2026 — ignorado/, `saída: ${saida}`);
+    assert.match(c.agora(), /^2017-/, "aceitou uma data abaixo do piso");
+  } finally {
+    c.limpar();
+  }
+});
+
+test("arquivo mais VELHO que o relógio atual não é aplicado", () => {
+  // Regressão de boot: o arquivo do dia anterior não pode fazer o aparelho
+  // voltar no tempo depois de o NTP já ter acertado nesta sessão.
+  // Relógio em 2026-08-05; o arquivo é de JANEIRO — mais velho.
+  const c = montaRelogio({ anoFalso: "2026", arquivo: "2026-01-01 00:00:00" });
+  try {
+    const saida = c.roda("start");
+    assert.match(saida, /não é mais novo que o relógio atual/, `saída: ${saida}`);
+  } finally {
+    c.limpar();
+  }
+});
+
+test("stop grava o arquivo da sessão — é o que sobrevive ao reboot", () => {
+  const c = montaRelogio({ anoFalso: "2026" });
+  try {
+    c.roda("stop");
+    assert.match(readFileSync(c.caixaArq, "utf8"), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/m,
+      "o arquivo tem de ter o formato que o `date -s` do busybox aceita");
+  } finally {
+    c.limpar();
+  }
+});
+
+test("stop NÃO grava arquivo quando o relógio está abaixo do piso", () => {
+  const c = montaRelogio({ anoFalso: "2017" });
+  try {
+    const saida = c.roda("stop");
+    assert.match(saida, /NÃO gravo no arquivo/);
+    assert.throws(() => statSync(c.caixaArq), "gravou 2017: o aparelho nasceria em 2017 para sempre");
+  } finally {
+    c.limpar();
+  }
+});
+
+test("o estado diz se dá para confiar na hora (pedido 2 da issue)", () => {
+  const velho = montaRelogio({ anoFalso: "2017", ntpOk: false });
+  try {
+    velho.roda("start");
+    const t = readFileSync(velho.estado, "utf8");
+    assert.match(t, /^confiavel=nao$/m, `estado: ${t}`);
+    assert.match(t, /^ano=2017$/m);
+    assert.match(t, /^piso=2026$/m);
+  } finally {
+    velho.limpar();
+  }
+
+  const bom = montaRelogio({ anoFalso: "2026" });
+  try {
+    bom.roda("start");
+    const t = readFileSync(bom.estado, "utf8");
+    assert.match(t, /^confiavel=sim$/m, `estado: ${t}`);
+  } finally {
+    bom.limpar();
+  }
+});

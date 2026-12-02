@@ -147,3 +147,19 @@ CONFIG_ASH_EXPAND_PRMT=y
 # `timeout` e mais 100 utilitários que a imagem não usa — o mesmo raciocínio do
 # `tc` (§12.7): preferir o applet quando ele cobre o caso.
 CONFIG_TIMEOUT=y
+
+# ── ntpd: acertar o relógio quando houver rede ──────────────
+#
+# O aparelho nasce com a hora do RTC, e o RTC desta placa pode estar em 2017
+# (medido em 02/12/2026, issue #16). Com o relógio errado, TODO download HTTPS
+# falha com `CERTIFICATE_VERIFY_FAILED: certificate is not yet valid` — a
+# mensagem fala de certificado, e o instinto é procurar CA.
+#
+# `ntpd -q -p <servidor>` é sincronização ÚNICA e sai: não é daemon. NTP é UDP
+# e não depende de TLS, então funciona com o relógio errado — é a única forma de
+# acertar o relógio pela rede quando a única coisa quebrada é o relógio.
+#
+# `CONFIG_FEATURE_NTPD_CONF` fica de fora: `-c arquivo` só serve para servidor
+# NTP, não para cliente. O servidor vem de `-p`, e o código o sobrepõe por
+# `GIOCHI_NTP_SERVIDOR`.
+CONFIG_NTPD=y

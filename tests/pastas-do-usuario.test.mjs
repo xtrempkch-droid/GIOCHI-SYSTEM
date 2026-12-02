@@ -135,5 +135,9 @@ test("os caminhos batem com o que o GIOCHI-APP varre", async () => {
             `o launcher não varre /${p} — as nossas pastas ficaram desalinhadas`);
     }
     const pm = readFileSync(path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-ports"), "utf8");
-    assert.match(pm, /^PORTS_DIR=\/user\/ports$/m, "o giochi-ports mudou de pasta");
+    // O padrão continua /user/ports; a forma sobreponível (GIOCHI_PORTS_DIR)
+    // existe para o teste rodar numa raiz falsa — o que importa aqui é o
+    // DEFAULT, não a forma da atribuição.
+    assert.match(pm, /^PORTS_DIR="\$\{GIOCHI_PORTS_DIR:-\/user\/ports\}"$/m,
+        "o giochi-ports mudou de pasta (o padrão tem de continuar /user/ports)");
 });
