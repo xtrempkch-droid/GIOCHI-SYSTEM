@@ -137,15 +137,24 @@ if [ "$LOCAL" -eq 0 ]; then
         echo "ERRO: docker não encontrado. Sem ele, use --local (work do host)." >&2
         exit 1
     }
-    # O cache é montado em /cache porque é o caminho que o work já espera; o
-    # repositório entra em /repo (só leitura não serve: escrevemos em out/).
-    # `/tmp` do docker snap é privado (§12.10) — nada de fonte ali.
-    echo "container: $IMAGE (cache em /cache, work de $DEVICE)"
+    # O work é montado em `/cache/work` — o caminho ABSOLUTO que o próprio
+    # Buildroot gravou no `staging` e no `fakeroot` quando compilou (§12.47).
+    # Montar em `/cache` deixa `/cache/work/<device>` inexistente, o configure
+    # não acha o compilador e a mensagem é "aarch64-...-gcc does not work",
+    # que aponta para o toolchain em vez do mount. O repositório entra em /repo
+    # (só leitura não serve: escrevemos em out/). `/tmp` do docker snap é
+    # privado (§12.10) — nada de fonte ali.
+    echo "container: $IMAGE (work em /cache/work, repositório em /repo)"
     docker run --rm --user "$(id -u):$(id -g)" \
-        -v "$WORK_ROOT:/cache" \
+        -v "$WORK_ROOT:/cache/work" \
         -v "$REPO_ROOT:/repo" \
         "$IMAGE" bash -lc "
 set -euo pipefail
+test -x /cache/work/$DEVICE/build/host/bin/aarch64-buildroot-linux-gnu-gcc || {
+  echo 'ERRO: toolchain nao esta em /cache/work/$DEVICE/build/host/bin' >&2
+  echo '      O work foi construido com outro layout (GIOCHI_CONTAINER_SAME_PATHS?).' >&2
+  exit 1
+}
 export PATH=/cache/work/$DEVICE/build/host/bin:\$PATH
 export CC=aarch64-buildroot-linux-gnu-gcc
 export CXX=aarch64-buildroot-linux-gnu-g++
@@ -236,8 +245,13 @@ rm -rf "$PKG"
 mkdir -p "$PKG/retroarch/bin"
 cp "$BIN" "$PKG/retroarch/bin/retroarch"
 cp "$OUT/src/RetroArch-$RA_VERSION/COPYING" "$PKG/retroarch/COPYING"
+# A versão do GCC vem do toolchain do work, **no host**: o `$CC` do caminho
+# container só existe dentro do `docker run`, e usá-lo aqui com `set -u`
+# abortava o script depois do build inteiro — com a mensagem errada.
+GCC_VER="$("$WORK/build/host/bin/aarch64-buildroot-linux-gnu-gcc" -dumpversion 2>/dev/null || echo '?')"
+
 cat > "$PKG/retroarch/VERSION" <<EOF
-RetroArch $RA_VERSION (aarch64, Buildroot, GCC $( "$CC" -dumpversion 2>/dev/null || echo '?' ))
+RetroArch $RA_VERSION (aarch64, Buildroot, GCC $GCC_VER )
 Compilado contra o sysroot do Giochi System ($DEVICE).
 configure: --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg
            --disable-qt --disable-vulkan --disable-jack --disable-udev

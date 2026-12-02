@@ -116,6 +116,18 @@ O perfil de configure, e o motivo de cada flag:
 | `--enable-alsa` | o card `rk817` |
 | `--enable-sdl2` | o SDL2 do sistema serve (KMSDRM + inotify), e evita o `bundled` |
 
+### As duas armadilhas do próprio script
+
+As duas foram encontradas **rodando-o**, não lendo:
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| `aarch64-...-gcc does not work` (e o configure acusa o compilador) | o work era montado em `/cache`, mas o `staging`/`fakeroot` do Buildroot têm o caminho **absoluto** `/cache/work/<device>` gravado (§12.47) — o toolchain existia em outro lugar | montar o work em `/cache/work`, com guarda explícita |
+| `unbound variable: CC` **depois** do build inteiro | o `$CC` do caminho container só existe dentro do `docker run`; o `VERSION` era gerado no host | ler o GCC do toolchain do work, no host |
+
+A primeira é o §12.47 de novo: mensagem que aponta para o compilador quando o
+problema é o **mount**.
+
 **A armadilha que custou um configure:** o RetroArch procura
 `${CROSS_COMPILE}pkg-config`, e o Buildroot **não cria** esse wrapper. Sem
 `PKG_CONF_PATH`, o configure imprime `Checking for pkg-config ... none` e cai em
@@ -134,6 +146,13 @@ sha256 0ca43c8e1bfda03da011f300280fcc9a3ba1887c7457019747202bac35bbcf96
 
 Conferido baixando o asset de volta e comparando o hash com o do build local —
 o publicado é byte a byte o compilado aqui.
+
+**O que é reprodutível é o binário, não o tarball.** O hash do `bin/retroarch` é
+`f96c48fd…53eb` nas duas compilações (a publicada e a que o script gera), porque
+são o mesmo compilador, o mesmo sysroot e o mesmo fonte. O hash do `.tar.gz`
+muda a cada empacotamento (mtime dos arquivos e o texto do `VERSION`), então
+quem conferir deve comparar o **binário** — ou o hash que estiver no `.sha256`
+ao lado do tarball que baixou.
 
 O tarball extrai em `retroarch/`, então o destino é `/user`:
 
