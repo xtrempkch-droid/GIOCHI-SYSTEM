@@ -9719,7 +9719,7 @@ passou a ter dois aparelhos.
 ### O estado da release (medido)
 
 O `publicar-release.yml` foi **disparado** e passou (`46950047311`), publicando
-41 assets dos quatro aparelhos em 3 min:
+**51 assets** dos quatro aparelhos em 3 min:
 
 ```console
 $ gh release view imagens
