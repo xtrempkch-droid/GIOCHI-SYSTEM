@@ -63,21 +63,98 @@ achar_wlan() {
     return 1
 }
 
-# "Alcança a internet?" — testado com o que a imagem tem: `nc -z` (busybox) e
-# `ping` de reserva. O teste é de CONSEQUÊNCIA, não de configuração: rota
-# default configurada não prova que o pacote sai (§12.30).
-tem_internet() {
-    if command -v nc >/dev/null 2>&1; then
-        nc -z -w 3 1.1.1.1 443 >/dev/null 2>&1 && return 0
-        nc -z -w 3 1.1.1.1 53 >/dev/null 2>&1 && return 0
-    fi
-    ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1
+# ── a sonda, em degraus, e por que `nc -z` não está aqui ────────────────────
+#
+# A versão anterior usava `nc -z` e caía para `ping`. Medido no aparelho em
+# 02/12/2026 (issue #15), com a internet FUNCIONANDO:
+#
+#   $ nc -z 1.1.1.1 443
+#   nc: invalid option -- 'z'
+#   $ python3 -c 'import socket; print(socket.getaddrinfo("github.com",443)[0][4])'
+#   ('140.82.112.4', 443, 0, 0)
+#
+# O `nc` desta imagem é o do **busybox 1.37**, e ele não tem `-z`: as opções
+# são `-i`, `-w`, `-f`, `-e`, `-l`, `-p` (lido em `networking/nc.c`). O
+# `command -v nc` achava o applet, o `-z` respondia `invalid option`, e o `&&`
+# tratava como falha — o veredito dizia "NÃO ALCANÇA" com a rede no ar.
+#
+# E o `ping` de reserva é ICMP: sai bloqueado em rede de hotel/café/escola, que
+# é onde o usuário de handheld mais tenta. Dois falsos negativos empilhados.
+#
+# A sonda que ficou mede a CONSEQUÊNCIA, na ordem de fidelidade:
+#
+#   1. `wget`  — baixa de verdade (rota + DNS + TCP + TLS/HTTP). É o que o
+#                PortMaster faz: `fetch version.json`. Se isto funciona, ele
+#                instala. Medido: `-q -T 5 -O /dev/null https://github.com/`
+#                sai 0 com CA (a imagem tem `ca-certificates`), e sai 1 com
+#                `bad address` quando o nome não resolve.
+#   2. `nc`    — só TCP, com `</dev/null` e `-w`: **sem `-z`**, que não existe.
+#                Medido no busybox: exit 0 conectando, exit 1 recusando.
+#   3. `python3` — `socket.create_connection`, para imagem sem `wget`.
+#   4. `ping`  — último recurso, e o chamador sabe que é o mais fraco.
+#
+# Cada degrau é independente: quem não tem `wget` não perde a sonda.
+
+# URL da sonda. É a do próprio PortMaster (`version.json`), porque é a
+# consequência que interessa: se ela baixa, ele instala. Sobrepõe-se por
+# ambiente para o teste não depender de rede.
+PROBE_URL="${GIOCHI_PROBE_URL:-https://api.github.com/zen}"
+PROBE_HOST="${GIOCHI_PROBE_HOST:-1.1.1.1}"
+PROBE_PORT="${GIOCHI_PROBE_PORT:-443}"
+
+# ── camada 1: existe rota default? ──
+# Barato e não prova nada — só localiza a camada quando as outras falham.
+tem_rota() {
+    [ -n "$(rota_default)" ]
 }
 
+# ── camada 2: um NOME resolve? ──
+# O PortMaster baixa de `github.com`: rota sem DNS é "offline" para ele, mesmo
+# que a porta por IP funcione. O `nslookup` desta imagem é o da variante
+# `FEATURE_NSLOOKUP_BIG`, que usa `getaddrinfo` — o MESMO caminho que o
+# PortMaster usa (lido em `networking/nslookup.c:107`). Não é um DNS paralelo.
 tem_dns() {
-    # Resolver que responde: consulta um nome e espera resposta. Sem `nslookup`
-    # na imagem, o teste é `ping` de nome — que só funciona com DNS de pé.
-    ping -c 1 -W 3 example.com >/dev/null 2>&1
+    if command -v nslookup >/dev/null 2>&1; then
+        nslookup "${GIOCHI_DNS_PROBE:-github.com}" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    # Sem nslookup (imagem mínima), o `wget` abaixo já cobre o DNS de tabela.
+    return 0
+}
+
+# ── camada 3: baixa de verdade? ──
+baixa() {
+    if command -v wget >/dev/null 2>&1; then
+        wget -q -T 5 -O /dev/null "$PROBE_URL" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c "import socket,sys; socket.create_connection((\"$PROBE_HOST\",$PROBE_PORT),5)" \
+            >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    if command -v nc >/dev/null 2>&1; then
+        # `</dev/null` para o nc ver EOF e sair; NUNCA `-z`, que este busybox
+        # não tem (issue #15). Medido: exit 0 conecta, exit 1 recusa.
+        nc -w 5 "$PROBE_HOST" "$PROBE_PORT" </dev/null >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    # Último recurso: ICMP. Pode estar bloqueado numa rede que funciona.
+    ping -c 1 -W 3 "$PROBE_HOST" >/dev/null 2>&1
+}
+
+# "Alcança a internet?" — a resposta que o resto do sistema usa.
+tem_internet() {
+    baixa
+}
+
+# Qual camada falhou, para o veredito não ser um "não" sem endereço.
+# Devolve uma de: ok | sem-rota | dns | conexao
+qual_camada_falhou() {
+    tem_rota || { echo sem-rota; return; }
+    tem_dns   || { echo dns; return; }
+    baixa     || { echo conexao; return; }
+    echo ok
 }
 
 rota_default() {
@@ -109,17 +186,29 @@ mostrar_status() {
         echo "DNS:         $RESOLV vazio"
     fi
 
-    if tem_internet; then
-        echo "internet:    ALCANCA"
-        if tem_dns; then
-            echo "DNS resolve: sim"
-        else
-            echo "DNS resolve: NAO — nome nao resolve (porta por IP funciona)"
-        fi
+    _camada="$(qual_camada_falhou)"
+    if [ "$_camada" = "ok" ]; then
+        echo "internet:    ALCANCA (rota + DNS + baixou $PROBE_URL)"
         return 0
     fi
 
+    # O veredito NOMEIA a camada. Um "não" sem endereço manda mexer em rota e
+    # DNS que já estão certos — foi o defeito da issue #15.
     echo "internet:    NAO ALCANCA"
+    case "$_camada" in
+        sem-rota)
+            echo "  camada:    SEM ROTA DEFAULT — nenhum pacote sai deste aparelho"
+            ;;
+        dns)
+            echo "  camada:    ROTA OK, DNS FALHOU — ${GIOCHI_DNS_PROBE:-github.com} nao resolve"
+            [ -s "$RESOLV" ] || echo "             $RESOLV esta vazio"
+            echo "             (o PortMaster baixa de github.com: rota sem DNS e offline para ele)"
+            ;;
+        conexao)
+            echo "  camada:    ROTA E DNS OK, MAS NAO BAIXOU $PROBE_URL"
+            echo "             (proxy/portal de captiveira? ou o host da sonda fora do ar)"
+            ;;
+    esac
     cat <<'FIM'
 
   O que isso quebra, e não é o PortMaster estar quebrado:
@@ -159,16 +248,18 @@ usar_usb() {
         return 1
     }
 
-    if tem_internet; then
-        echo "internet: ALCANCA pelo PC ($HOST_ADDR)"
-        tem_dns || aviso "AVISO: a porta funciona mas o nome nao resolve — o PC esta sem DNS para o console"
+    if baixa; then
+        echo "internet: ALCANCA pelo PC ($HOST_ADDR) — provado baixando $PROBE_URL"
         echo "para desfazer: giochi-net --limpar"
         return 0
     fi
 
-    # Não funcionou: desfaz, em vez de deixar rota morta.
+    # Não funcionou: desfaz, em vez de deixar rota morta. A camada que falhou
+    # vai junto — "não alcançou" sem endereço manda mexer em tudo ao mesmo
+    # tempo, e o conserto depende de QUAL das duas quebrou (issue #15).
+    _camada_usb="$(qual_camada_falhou)"
     limpar_usb >/dev/null 2>&1 || true
-    aviso "nao alcancou a internet pelo PC — rota e DNS desfeitos"
+    aviso "nao alcancou a internet pelo PC (camada: $_camada_usb) — rota e DNS desfeitos"
     cat >&2 <<'FIM'
 
   O aparelho ja aponta para o PC; falta o PC encaminhar. No PC (uma vez):

@@ -201,9 +201,38 @@ $ giochi-net --limpar                # desfaz o --usb
 | **Wi-Fi no aparelho** | `wpa_passphrase` → `/etc/wpa_supplicant.conf`, e o `S40wifi` conecta em todo boot | rádio onboard (X55) ou dongle (§12.31) |
 | **NAT no PC** | rota default e DNS para `10.55.0.1`, **provados** antes de ficar | `ip_forward` + NAT no PC (root) |
 
-**O `--usb` não deixa rota morta.** Ele aponta, testa com uma conexão de
-verdade e, se não funcionar, desfaz e imprime o comando que falta no PC — em
-Linux e em Windows. Rota default configurada não prova que o pacote sai
+**A sonda mede consequência, e diz qual camada falhou.** Três degraus, na ordem
+de fidelidade — e o `nc -z` **não** está entre eles: o `nc` do busybox 1.37 desta
+imagem não tem essa opção (`invalid option -- 'z'`), e o `&&` lia isso como "não
+conecta". Medido no aparelho em 02/12/2026 (issue #15) com a internet
+**funcionando**: `giochi-net` dizia "NÃO ALCANÇA", e o `getaddrinfo` resolvia
+`github.com` normalmente. O `ping` de reserva também engana — é ICMP, e sai
+bloqueado em rede de hotel/café.
+
+| Degrau | O que prova | Por que está nesta ordem |
+| --- | --- | --- |
+| `wget -q -T 5 -O /dev/null <url>` | rota + DNS + TCP + TLS + HTTP | é o que o PortMaster faz ao buscar `version.json`; se isto baixa, ele instala |
+| `python3 -c 'socket.create_connection(...)'` | rota + DNS + TCP | para imagem sem `wget` |
+| `nc -w 5 host porta </dev/null` | rota + DNS + TCP | **sem `-z`**; `</dev/null` para o nc ver EOF e sair |
+| `ping` | ICMP | último recurso, e o mais fraco |
+
+E o veredito **nomeia a camada**, porque o conserto é diferente em cada caso:
+
+```console
+$ giochi-net
+internet:    NAO ALCANCA
+  camada:    SEM ROTA DEFAULT — nenhum pacote sai deste aparelho
+
+  camada:    ROTA OK, DNS FALHOU — github.com nao resolve
+             (o PortMaster baixa de github.com: rota sem DNS e offline para ele)
+
+  camada:    ROTA E DNS OK, MAS NAO BAIXOU https://api.github.com/zen
+             (proxy/portal de captiveira? ou o host da sonda fora do ar)
+```
+
+**O `--usb` não deixa rota morta.** Ele aponta, testa baixando de verdade e, se não
+funcionar, desfaz, **diz qual camada falhou** e imprime o comando que falta no
+PC — em Linux e em Windows. Rota default configurada não prova que o pacote sai
 (§12.30), e uma rota morta faz o `connect()` esperar timeout em vez de falhar
 na hora: o app parece lento em vez de offline.
 

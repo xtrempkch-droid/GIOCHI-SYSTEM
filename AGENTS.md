@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **782/782 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **786/786 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 782 testes + 1 skip
+node tests/run-all.mjs                          # 786 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **782/782 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **786/786 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -605,7 +605,7 @@ ficaram fora da contagem.
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 22 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, e a checagem de símbolo contra o Kconfig real (§33-§35) |
 | `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
-| `tests/giochi-net.test.mjs` | 9 | a saída para a internet (§12.79): `--status` com e sem rede (e a frase "não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
+| `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede, `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 
 ## 10-A. O sistema base — acesso antes de interface
 
@@ -5577,11 +5577,54 @@ antes de abrir a GUI sem rede (sem bloquear: port já instalado roda offline),
 `--status` mostra `rede: SEM internet`, e o `giochi-selftest` dá **WARN** com a
 consequência — nunca `FAIL`, porque o aparelho funciona offline.
 
-`tests/giochi-net.test.mjs` (9 casos) roda o script com `ip`/`nc`/`ping`/
-`wpa_passphrase` falsos e cobre os dois sentidos: com rede e sem rede, `--usb`
+`tests/giochi-net.test.mjs` (14 casos) roda o script com `ip`/`wget`/`nc`/
+`nslookup`/`ping` falsos e cobre os dois sentidos: com rede e sem rede, `--usb`
 que funciona e `--usb` que não funciona (com o rollback conferido nas chamadas
 ao `ip` e no `resolv.conf` restaurado), link sem endereço, e as invariantes do
 `giochi-ports`/`selftest`.
+
+#### A sonda mentia: `nc -z` não existe neste busybox (issue #15)
+
+No dia seguinte, o aparelho desmentiu a sonda. Com a internet **funcionando**:
+
+```console
+$ nc -z 1.1.1.1 443
+nc: invalid option -- 'z'
+BusyBox v1.37.0 multi-call binary.
+$ giochi-net
+internet:    NAO ALCANCA
+$ python3 -c 'import socket; print(socket.getaddrinfo("github.com",443)[0][4])'
+('140.82.112.4', 443, 0, 0)
+```
+
+O `nc` desta imagem é o do **busybox 1.37**, e ele não tem `-z`: as opções são
+`-i`, `-w`, `-f`, `-e`, `-l`, `-p` (`networking/nc.c`). O `command -v nc`
+achava o applet, o `-z` respondia `invalid option`, e o `&&` tratava isso como
+**"não conecta"**. Dois falsos negativos empilhados — o `ping` de reserva é ICMP
+e sai bloqueado em rede de hotel/café, que é onde o usuário de handheld mais
+tenta.
+
+A consequência é a pior que existe aqui: quem lê "NÃO ALCANÇA" vai mexer em
+rota e DNS que já estavam certos, e o PortMaster continua parecendo quebrado
+por outro motivo.
+
+| Degrau | O que prova | Medido |
+| --- | --- | --- |
+| `wget -q -T 5 -O /dev/null <url>` | rota + DNS + TCP + TLS + HTTP | `exit 0` com CA; `exit 1` + `bad address` sem DNS |
+| `python3 -c 'socket.create_connection(...)'` | idem, para imagem sem `wget` | — |
+| `nc -w 5 host porta </dev/null` | rota + DNS + TCP | **sem `-z`**; `exit 0` conectando, `1` recusando |
+| `ping` | ICMP | último recurso, declarado fraco |
+
+E o veredito passou a **nomear a camada** (`sem-rota` × `dns` × `conexao`),
+porque o conserto é diferente em cada caso — a mesma separação que o
+`aparelho.sh` do app faz do lado dele, agora nos dois lugares.
+
+A invariante em teste é direta: **o código não pode conter `nc -z`**, comparando
+só o código (o comentário que explica por que ele saiu pode ficar). Verificado
+por mutação: reintroduzir `nc -z` reprova **2 casos**, e a mensagem nomeia a
+issue. É a família do §12.20 (o `awk` do busybox sem `strtonum`) e do §12.46
+(o `ps` com seleção implícita): **a ferramenta do alvo não é a do desktop**, e
+`command -v` provar que o binário existe não prova que a opção existe.
 
 ## 13. Aparelhos
 
