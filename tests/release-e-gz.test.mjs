@@ -377,11 +377,65 @@ test("o preparador comprime a .img e mantém a .img.gz que já veio pronta", () 
         const saida = readdirSync(join(tmp, "out"));
         assert.ok(saida.includes("giochi-system-r35s-sd.img.gz"),
             `a .img tem de sair comprimida; saiu: ${saida.join(", ")}`);
-        assert.ok(!saida.some((f) => f.endsWith(".img") ),
-            "a .img crua NÃO pode subir: ela tem 2 GiB e o GitHub recusa");
+        assert.ok(!saida.some((f) => f.endsWith("-sd.img")),
+            "a imagem de cartão crua NÃO pode subir: ela tem 2 GiB e o GitHub recusa");
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }
+});
+
+test("o `idbloader.img` de dois aparelhos não colide — e não é comprimido", () => {
+    // Defeito medido no run 46892915472: a release NUNCA publicava, e o erro só
+    // aparecia no último passo, depois de comprimir 11 GB:
+    //
+    //   ERRO: dois aparelhos produziriam o asset 'idbloader.img.gz'
+    //
+    // A causa: o ramo `*.img` comprimia todo `.img` e escrevia o destino SEM o
+    // prefixo do aparelho. `idbloader.img` existe nos três handhelds, então o
+    // segundo aparelho colidia com o primeiro.
+    //
+    // A correção é comprimir SÓ a imagem de cartão (a única que passa de 2 GiB)
+    // e prefixar o resto — que também faz o `SHA256SUMS` do artefato voltar a
+    // valer, porque ele tem o hash do arquivo CRU.
+    const tmp = mkdtempSync(join(tmpdir(), "assets-idb-"));
+    try {
+        for (const [aparelho, nome] of [
+            ["r35s", "giochi-system-r35s"],
+            ["powkiddy-x55", "giochi-system-powkiddy-x55"],
+        ]) {
+            const dir = join(tmp, "baixado", nome);
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, "idbloader.img"), Buffer.alloc(512, 1));
+            writeFileSync(join(dir, "Image"), Buffer.alloc(512, 2));
+            writeFileSync(join(dir, `${nome}-sd.img`), Buffer.alloc(4096, 3));
+        }
+
+        execFileSync("bash", [join(RAIZ, "scripts/preparar-assets-release.sh"),
+            join(tmp, "baixado"), join(tmp, "out")], { stdio: "pipe" });
+
+        const saida = readdirSync(join(tmp, "out")).sort();
+        for (const aparelho of ["r35s", "powkiddy-x55"]) {
+            assert.ok(saida.includes(`giochi-system-${aparelho}-idbloader.img`),
+                `${aparelho}: o idbloader tem de sair PREFIXADO (cru, para casar o SHA256SUMS); saiu: ${saida.join(", ")}`);
+            assert.ok(!saida.includes(`${aparelho === "r35s" ? "" : "giochi-system-" + aparelho + "-"}idbloader.img.gz`),
+                `${aparelho}: 186 KB não precisa de gzip, e o .gz não casa com o SHA256SUMS`);
+        }
+        assert.ok(saida.includes("giochi-system-r35s-sd.img.gz"));
+        assert.ok(saida.includes("giochi-system-powkiddy-x55-sd.img.gz"));
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+test("nenhum asset pode chegar a 2 GiB — a guarda é pelo tamanho, não pelo nome", () => {
+    // O limite do GitHub é por ASSET e o upload inteiro cai quando um passa.
+    // Se alguém renomear a imagem de cartão, o ramo `*-sd.img` para de casar e
+    // a `.img` crua subiria — o teste do nome não pegaria. Este pega.
+    const codigo = soCodigo(ASSETS);
+    assert.match(codigo, /2147483648/,
+        "o preparador tem de comparar com o limite de 2 GiB do GitHub");
+    assert.match(codigo, /find "\$DESTINO" -type f/,
+        "a guarda tem de varrer o que VAI subir, não o que entrou");
 });
 
 test("publicar não exige recompilar: existe workflow próprio para isso", () => {

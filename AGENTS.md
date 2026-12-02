@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **798/798 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **800/800 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 798 testes + 1 skip
+node tests/run-all.mjs                          # 800 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **798/798 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **800/800 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -5834,6 +5834,74 @@ quando foi escrito (nenhum port que monta tinha sido testado). O defeito não fo
 a escolha — foi ela ter sido feita **sem medir** qual subconjunto de ports
 precisava do quê. A regra do §12.30 aplicada a privilégio: perguntar pela
 necessidade medida, não pela intenção ("isolamento é bom").
+
+
+### 12.83 A release nunca publicava: o `idbloader.img` de dois aparelhos colidia
+
+Encontrado ao ler o log do `publicar-release.yml` do run `46892915472`, que
+falhou **depois de baixar e comprimir 11 GB de artefato**:
+
+```text
+comprimindo giochi-system-powkiddy-x55-sd.img (2147483648 bytes)
+comprimindo idbloader.img (186368 bytes)
+comprimindo giochi-system-r35s-sd.img (2147483648 bytes)
+comprimindo idbloader.img (182272 bytes)
+ERRO: dois aparelhos produziriam o asset 'idbloader.img.gz'.
+       A release mostraria o arquivo de um como se fosse de todos,
+       e o upload sairia com sucesso.
+```
+
+**A checagem de colisão estava certa** — o que estava errado era o nome que ela
+recebia. O `preparar-assets-release.sh` prefixava o aparelho em todos os ramos
+**menos** no `*.img`, que escrevia `"$DESTINO/${base}.gz"`. Como `idbloader.img`
+existe nos três handhelds (é o loader do RK3326/RK3566), o segundo aparelho
+colidia com o primeiro, e a release **nunca** publicava com mais de um aparelho
+na matriz.
+
+#### Por que comprimir todo `.img` parecia razoável, e por que não é
+
+O ramo existia por um motivo real: a imagem de cartão tem **2 GiB exatos**
+(`SIZE_MIB=2048`) e o GitHub recusa asset de 2 GiB ou mais. O erro foi
+generalizar de "esta `.img` precisa de gzip" para "toda `.img` precisa". Os
+outros `.img` da árvore são `idbloader.img`, de **186 KB** — comprimir não paga
+nada, e pior:
+
+| Peça | O que acontecia |
+| --- | --- |
+| nome do asset | sem prefixo de aparelho ⇒ colisão entre aparelhos |
+| `SHA256SUMS` do artefato | tem o hash do arquivo **cru** ⇒ o `.gz` publicado não conferia com ele |
+
+Agora o ramo é `*-sd.img` (o nome que o `make-sd-image.sh` gera, e que já nasce
+único) e todo o resto passa prefixado **sem** compressão — o que faz o
+`SHA256SUMS` voltar a valer para todos os arquivos pequenos.
+
+#### A guarda que fecha a classe
+
+Se alguém renomear a imagem de cartão, o padrão `*-sd.img` deixa de casar e a
+`.img` de 2 GiB subiria — um teste que só olhasse o **nome** não pegaria. A
+guarda passou a ser sobre a **consequência**: depois de montar a pasta, todo
+arquivo é medido, e qualquer um com `>= 2147483648` bytes aborta nomeando o
+arquivo. É a §12.30 aplicada ao empacotamento.
+
+`tests/release-e-gz.test.mjs` passou de 20 para **22 casos**, com um que monta
+dois aparelhos **com o `idbloader.img` de verdade** e exige os dois prefixados.
+Verificado por mutação: trocar `*-sd.img)` de volta por `*.img)` dá **21 pass /
+1 fail**.
+
+#### O que isso ensina sobre onde olhar
+
+O job de build estava **verde nos quatro aparelhos**; o que falhava era o último
+passo de um workflow que só roda em `workflow_dispatch` com a caixa marcada.
+Duas consequências:
+
+1. **O caminho de publicação não é exercitado por push.** Um `if:` de dispatch é
+   correto (não se publica release a cada commit), mas significa que o defeito
+   pode viver semanas sem ninguém ver — como este, que impedia **qualquer**
+   publicação desde que a matriz passou a ter dois aparelhos.
+2. **A falha era clara e estava no log.** O que faltou antes foi ler o log de um
+   run `failure` que não era do build. Regra prática: build verde nos quatro e
+   release vermelho é defeito do **empacotamento**, não do produto — e é o
+   único lugar onde "verde" não cobre.
 
 
 ## 13. Aparelhos

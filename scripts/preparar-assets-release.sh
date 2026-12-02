@@ -84,11 +84,22 @@ for dir in "$ORIGEM"/*/; do
     [ -f "$f" ] || continue
     base="$(basename "$f")"
     case "$base" in
-      *.img)
-        # A `.img` tem 2 GiB EXATOS (SIZE_MIB=2048 no make-sd-image.sh) e o
-        # GitHub recusa asset de 2 GiB ou mais. Sem comprimir, o arquivo que o
-        # usuário precisa gravar ficaria de fora — e o upload de um asset entre
-        # vários falha sem estardalhaço.
+      *-sd.img)
+        # SÓ a imagem de cartão é comprimida, e o motivo é um só: ela tem
+        # 2 GiB EXATOS (SIZE_MIB=2048 no make-sd-image.sh) e o GitHub recusa
+        # asset de 2 GiB ou mais.
+        #
+        # A versão anterior comprimia TODO `*.img`. Parece inofensivo e não é:
+        # `idbloader.img` existe nos três handhelds, e o destino sem o prefixo
+        # do aparelho fazia dois aparelhos produzirem `idbloader.img.gz` — a
+        # checagem de colisão disparava e a release NUNCA publicava. Medido no
+        # run 46892915472, depois de comprimir 11 GB de artefato:
+        #
+        #   ERRO: dois aparelhos produziriam o asset 'idbloader.img.gz'
+        #
+        # Comprimir 186 KB também não pagava nada, e pior: o `SHA256SUMS` do
+        # artefato tem o hash do arquivo CRU, então o `.gz` publicado não
+        # conferia com ele.
         echo "comprimindo $base ($(stat -c %s "$f") bytes)" >&2
         checa "${base}.gz"
         gzip -9 -c "$f" >"$DESTINO/${base}.gz"
@@ -113,6 +124,19 @@ if [ "$n" -eq 0 ]; then
   echo "ERRO: nenhum arquivo em $ORIGEM — os artefatos vieram vazios?" >&2
   exit 1
 fi
+
+# A guarda que fecha a classe: o limite do GitHub é por ASSET, e um arquivo
+# grande demais derruba o upload inteiro. A checagem é sobre a CONSEQUÊNCIA
+# (o tamanho do que vai subir), não sobre o nome — renomear a imagem de cartão
+# desligaria um teste que só olhasse o padrão `*-sd.img`.
+while IFS= read -r grande; do
+  tam="$(stat -c %s "$grande")"
+  if [ "$tam" -ge 2147483648 ]; then
+    echo "ERRO: $(basename "$grande") tem $tam bytes — o GitHub recusa asset de 2 GiB ou mais." >&2
+    echo "       A imagem de cartão precisa sair comprimida (ramo *-sd.img)." >&2
+    exit 1
+  fi
+done < <(find "$DESTINO" -type f)
 
 echo "--- conteúdo a publicar:" >&2
 find "$DESTINO" -type f -printf '%12s  %f\n' | sort -k2 | sed 's/^/  /' >&2
