@@ -125,6 +125,16 @@ caminho explícito, ele encontra egl 24.0.9, gbm 24.0.9, libdrm 2.4.124, alsa
 
 ## 5. Instalar no aparelho
 
+O runtime publicado (URL estável, asset de release):
+
+```text
+https://github.com/xtrempkch-droid/GIOCHI-SYSTEM/releases/download/runtime-retroarch-1.22.2/retroarch-1.22.2-aarch64.tar.gz
+sha256 0ca43c8e1bfda03da011f300280fcc9a3ba1887c7457019747202bac35bbcf96
+```
+
+Conferido baixando o asset de volta e comparando o hash com o do build local —
+o publicado é byte a byte o compilado aqui.
+
 O tarball extrai em `retroarch/`, então o destino é `/user`:
 
 ```console
