@@ -261,15 +261,29 @@ case "$modo" in
         # testar um port de verdade no aparelho.
         RODAR_PORT="${2:-}"
         shift 2 2>/dev/null || shift
+        # O `case` olha só o `$1`, então o `--com-mount` de `--rodar X
+        # --com-mount` NÃO passou por ramo nenhum — o pré-scan acima já marcou
+        # `FORCAR_MOUNT`, mas o argumento continuava em `$@` e ia parar na
+        # linha de comando do PORT (`... jogo.sh --com-mount`). Medido no host
+        # em 02/12/2026. Consumir aqui é o único lugar que sabe que os dois
+        # últimos shifts já aconteceram.
+        if [ "${1:-}" = "--com-mount" ]; then
+            FORCAR_MOUNT=1
+            shift
+        fi
         ;;
     --sem-sandbox)
         shift
         ;;
     --com-mount)
-        # Consumido aqui e também aceito depois de `--rodar X` (o `shift`
-        # daquele ramo não sabe o que vem depois).
         FORCAR_MOUNT=1
         shift
+        # `--com-mount --rodar X` também vale: sem isto o modo viraria "GUI",
+        # porque o `case` já foi decidido com o `$1` original.
+        if [ "${1:-}" = "--rodar" ]; then
+            RODAR_PORT="${2:-}"
+            shift 2 2>/dev/null || shift
+        fi
         ;;
 esac
 

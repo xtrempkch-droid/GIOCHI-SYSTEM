@@ -5810,6 +5810,28 @@ Armadilha de argv: `--rodar X` consome **dois** argumentos, então o pré-scan d
 flags tem de pular o valor — a primeira versão lia `X` como flag e nunca via o
 `--com-mount` que vinha depois.
 
+#### E o `--com-mount` vazava como argumento para o script do port
+
+Achado no host em 02/12/2026, rodando a escalada à mão com um `bwrap` falso:
+
+```text
+... --chdir /tmp/escal/ports/limpo /bin/bash /tmp/escal/ports/limpo/limpo.sh --com-mount
+                                                                                 ^^^^^^^^^^^
+```
+
+O `case` do wrapper olha **só o `$1`**. Em `--rodar X --com-mount`, o ramo
+`--rodar` consumia dois argumentos e o flag sobrava em `$@`, que é repassado ao
+port. A escalada **acontecia** (o pré-scan marcara `FORCAR_MOUNT`), então o
+sintoma não era isolamento errado: era o port recebendo uma opção que ele não
+entende — justamente no caminho que existe para consertar o port que não abria.
+
+Dois consumos explícitos fecharam as ordens: no ramo `--rodar`, um `if` para o
+flag que vem depois; no ramo `--com-mount`, um `if` que relê `--rodar` (porque o
+`case` já foi decidido com o `$1` original). Verificado com um `bwrap` falso nas
+duas ordens — e o teste passou a exigir que a linha de comando do port **não**
+contenha o flag. O teste anterior só olhava a escalada, e passava verde com o
+vazamento.
+
 #### O que se ganha e o que se perde, dito na cara
 
 O wrapper **imprime** a troca:
@@ -9659,3 +9681,118 @@ armadilha do §12.24.
   taxa de reprodução.
 - **o reset falhando por hardware de verdade.** O caminho foi exercitado com
   falha injetada, que é o que dá para fazer sem GPU quebrada.
+
+## 50. Handoff: as cinco issues de 02/12/2026 e a release que nunca publicava
+
+Sessão de correção em cima do que chegou medido do aparelho. Cinco issues
+fechadas (#15 a #17 nesta rodada, #13/#14 antes) e **um defeito que não estava
+em issue nenhuma**: a publicação da release estava quebrada desde que a matriz
+passou a ter dois aparelhos.
+
+### O que foi fechado, e o que provou cada um
+
+| Issue | Causa medida | Onde a correção mora |
+| --- | --- | --- |
+| #15 `giochi-net` com `nc -z` | o busybox 1.37 não tem `-z` (`networking/nc.c:136`) | sonda em degraus + veredito por camada (§12.79) |
+| #16 relógio em 2017 | o RTC persistia a data **errada**, e nada a acertava | três fontes: arquivo → NTP → RTC (§12.80) |
+| #17 squashfs `permission denied` | `fs/squashfs/super.c` não tem `FS_USERNS_MOUNT` | escalada de namespace por port (§12.82) |
+| (sem issue) release não publica | `idbloader.img` de dois aparelhos → mesmo asset | comprimir só a `-sd.img` (§12.83) |
+
+### O que a sessão ensinou sobre método, em ordem de custo
+
+1. **O `AGENTS.md` também mente, e é o pior lugar.** Escrevi a tabela de
+   capacidades do `date` do busybox "de memória" e **duas linhas estavam
+   erradas**; o container desmentiu em 10 s. O §12.81 guarda a tabela medida e o
+   registro do erro — a regra "medir antes de afirmar" vale para o documento que
+   a define.
+2. **Um comentário de issue atribuindo medição alheia a mim.** Na primeira
+   versão do comentário da #16 eu apresentei como "medido no aparelho" o que era
+   **o relato de quem abriu a issue**, com números que eu tinha inventado de
+   memória. Corrigido no mesmo dia, com uma tabela "de onde vem cada número".
+   Num projeto onde toda issue carrega console colado, inventar saída é o pior
+   defeito possível.
+3. **Build verde nos quatro + release vermelho = defeito de empacotamento.**
+   Ninguém olhava o `publicar-release.yml` porque ele só roda em
+   `workflow_dispatch`: o defeito vivia desde a primeira matriz com dois
+   aparelhos. É o único ponto onde "verde" não cobre o produto.
+
+### O estado da release (medido)
+
+O `publicar-release.yml` foi **disparado** e passou (`46950047311`), publicando
+41 assets dos quatro aparelhos em 3 min:
+
+```console
+$ gh release view imagens
+giochi-system-powkiddy-x55-sd.img.gz          92 MB
+giochi-system-powkiddy-x55-idbloader.img     182 KB   ← cru, hash casa com o SHA256SUMS
+giochi-system-powkiddy-x55-SHA256SUMS        886 B
+```
+
+E a conferência que o guia agora manda fazer:
+
+```console
+$ gzip -dc giochi-system-powkiddy-x55-sd.img.gz | sha256sum
+198f749c14bc598d…     ← igual ao asset ...-sd.img.sha256
+$ sha256sum giochi-system-powkiddy-x55-idbloader.img
+89dc0c8442fc4d8d…     ← igual à linha idbloader.img do SHA256SUMS
+```
+
+**O que continua valendo:** a tag `imagens` é a página de download, é móvel, não
+exige login e não expira. Os assets levam o aparelho no nome; a imagem de cartão
+é a única comprimida, e o hash dela é do conteúdo.
+
+### O build do `1a7a15c`: verde nos quatro (run 46952578946)
+
+```text
+Discover build matrix     success
+Validate device tree      success
+Build powkiddy-x35h      success
+Build qemu-aarch64        success
+Build r35s                success
+Build powkiddy-x55        success
+Publicar release          skipped   (só roda em dispatch, como projetado)
+```
+
+É a primeira matriz de quatro aparelhos verde **depois** de mexer no
+`S50hwclock`, no `giochi-ports` (sandbox), no `giochi-selftest` e no
+`config/common.busybox.fragment` — ou seja, os três arquivos que mudam o rootfs
+de todo mundo passaram pelo `post-build` e pelos quatro `assert-*`.
+
+O `Publicar release` sair `skipped` num push é o desenho (§12.83): publicar é um
+clique, e o caminho de publicação foi provado separado, com o run
+`46950047311`.
+
+### O que NÃO foi provado nesta sessão
+
+- **Nada foi medido no aparelho.** Os três estão com outras equipes (§18). O que
+  fecha as causas são: o fonte do kernel (#17), o container com o mesmo busybox
+  (#15, #16) e os testes que executam os scripts de verdade.
+- **#16 no hardware:** a primeira fonte (o arquivo em `/user/.giochi/relogio`) e
+  o NTP ainda não foram vistos acertando um aparelho real. O que está provado é
+  o formato do `date -s` e a ordem das fontes.
+- **#17 com o Mythos instalado:** a escalada foi provada com `bwrap` falso e
+  registrando a linha de comando; ver o port abrindo no aparelho é a prova final.
+- **`SDL_GAMECONTROLLERCONFIG`** e o resto do §29 seguem como estavam.
+
+### O que fazer na próxima sessão
+
+```bash
+node tests/run-all.mjs          # 802/802 + 1 skip
+gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
+```
+
+Com aparelho na mão e autorização de quem estiver usando:
+
+```bash
+# #16: o relógio
+cat /run/giochi/relogio                     # confiavel=, fonte=, ano=, piso=
+date -u                                     # tem de ser >= o ano do build
+
+# #17: o port que monta
+giochi-ports --rodar mythos                 # tem de abrir, e o log diz qual namespace
+```
+
+**Cuidado que continua valendo (§8):** cada push em `device/**` ou `scripts/**`
+com build rodando **cancela** o build. Nesta sessão isso aconteceu quatro vezes,
+e cada uma custou ~1 h de parede. Documentação e teste não disparam build —
+`docs/**` e `tests/**` estão fora do filtro de `paths`.

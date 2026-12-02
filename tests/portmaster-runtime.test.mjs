@@ -660,6 +660,46 @@ test("port que monta squashfs roda sem user ns; port comum não", async () => {
     const comum = rodaPort("2048", '#!/bin/sh\n/usr/bin/retroarch -L 2048_libretro.so\n');
     assert.match(comum.args, /--unshare-all/, `perdeu o --unshare-all: ${comum.args}`);
     assert.doesNotMatch(comum.args, /--unshare-pid/);
+
+    // ── `--com-mount` nas DUAS ordens, e sem vazar para o port ──────────────
+    //
+    // O `case` do wrapper olha só o `$1`, então `--rodar X --com-mount` não
+    // passava por ramo nenhum: o pré-scan marcava FORCAR_MOUNT (a escalada
+    // acontecia) mas o argumento continuava em `$@` e ia parar na linha de
+    // comando do PORT — `... /2048.sh --com-mount`. Medido no host em
+    // 02/12/2026, e nenhum teste pegava: o que existia só olhava a escalada.
+    const rodaComFlag = (ordem) => {
+      writeFileSync(args, "");
+      const r = spawnSync(
+        "sh",
+        [path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-ports"), ...ordem],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            GIOCHI_PORTS_HOME: path.join(raiz, "home"),
+            GIOCHI_PORTS_DIR: ports,
+            GIOCHI_DEV_FREE_FILE: path.join(raiz, "dev-free"),
+          },
+        },
+      );
+      return { saida: `${r.stdout ?? ""}${r.stderr ?? ""}`, args: fs.readFileSync(args, "utf8") };
+    };
+
+    for (const [rotulo, ordem] of [
+      ["flag depois", ["--rodar", "2048", "--com-mount"]],
+      ["flag antes", ["--com-mount", "--rodar", "2048"]],
+    ]) {
+      const r = rodaComFlag(ordem);
+      assert.match(r.args, /--unshare-pid/,
+        `${rotulo}: o --com-mount não escalou (${r.args.split("\n").join(" ")})`);
+      assert.doesNotMatch(r.args, /--unshare-all/, `${rotulo}: escalou e manteve o --unshare-all`);
+      // A linha de comando do port é o que vem DEPOIS do caminho do script.
+      assert.doesNotMatch(r.args, /2048\.sh\n--com-mount/,
+        `${rotulo}: o --com-mount vazou como argumento para o script do port ` +
+        `— o port recebe uma opção que ele não entende (${r.args.split("\n").join(" ")})`);
+    }
   } finally {
     rmSync(raiz, { recursive: true, force: true });
   }
