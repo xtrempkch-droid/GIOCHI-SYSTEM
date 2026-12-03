@@ -58,6 +58,10 @@
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e
   a regra de licença do `libmali`: **fora** da imagem base.
+- [O flip do KMSDRM](kmsdrm-flip.md) — por que o tempo de desenho **soma** ao
+  vblank (issue #20). O fonte do SDL2 2.30.12 lido linha a linha, as quatro
+  hipóteses que produzem o mesmo sintoma, e a sonda que as separa no aparelho:
+  `scripts/kmsdrm-flip-probe.sh <aparelho> --run`.
 - [Mapas de botões](button-maps.md) — de onde vêm os códigos evdev de cada aparelho.
 - [Entrada para as equipes](entrada-para-equipes.md) — **como implementar** a
   leitura de botões: o controle virtual `Giochi Gamepad`, as regras (abrir pelo

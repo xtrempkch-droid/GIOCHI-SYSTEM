@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **812/812 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **823/823 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 812 testes + 1 skip
+node tests/run-all.mjs                          # 823 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **812/812 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **823/823 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -616,6 +616,7 @@ ficaram fora da contagem.
 | `tests/assert-kernel-config.test.mjs` | 8 | `CONFIG_*` que sobrevive/desaparece/cai para `=m`, `--required` |
 | `tests/firmware-required.test.mjs` | 5 | `rtl8821cs_*` no override, firmware obrigatório presente |
 | `tests/buildroot-hash.test.mjs` | 2 | hash do tarball fixado e usado |
+| `tests/kmsdrm-flip-probe.test.mjs` | 11 | a sonda da issue #20 (§12.86): mede `draw`, `swap` e `frame` em séries SEPARADAS (o pedido era separar os ingredientes), `glGetUniformLocation` fora do laço e shader lendo `gl_FragCoord` (§12.63), `--help` saindo antes de abrir `/dev/dri`, o A/B do swap interval com o valor APLICADO reportado, a proibição de ligar `SDL_VIDEO_DOUBLE_BUFFER` (que dobra a espera), o build com um `ls` por caminho (§12.34) e o `BindInterface` do §12.64 |
 | `tests/gpu-bench.test.mjs` | 16 | as seis formas de o benchmark mentir (§12.63): shader de cor constante, laço afim colapsado, tile não reescrito, `glGetUniformLocation` no laço, `300 es` no compute, e a subtração de custo fixo por diferencial (que mede desenho eliminado) |
 | `tests/audio-alerta.test.mjs` | 3 | a duração anunciada chega ao probe e nenhum aparelho está cravado no script (§12.65) |
 | `tests/base-system.test.mjs` | 19 | contrato do sistema base: udhcpd, RNDIS (não ECM), `os_desc` completo, `PermitRootLogin`/`UseDNS`, dropbear ausente, recusa de build com pacote removido |
@@ -6291,6 +6292,98 @@ que o `reler_tabela` tenta primeiro.
   o `blockdev` já estavam na imagem — o que faltava era só o R35S.
 
 
+### 12.86 "O flip soma ao desenho" — o que o fonte do nosso SDL2 diz (issue #20)
+
+Relato do `GIOCHI-GAMES` (`neon-drift`, 03/12/2026), medido no X55:
+
+```text
+tempo por quadro ≈ 16,8 ms + 0,17 ms × draw calls
+```
+
+Com 0 draws o app marca 59,6 fps; com 52, 36. O relato é honesto sobre o limite
+dele: *"se a causa está no `libmali`/panfrost, na configuração do SDL2 KMSDRM ou
+no `direct-to-display`, não foi possível separar sem acesso ao
+`GIOCHI-SYSTEM`"*.
+
+#### O que o fonte responde, e são três coisas
+
+Lido no `build/build/sdl2-2.30.12` do build do X55 (a versão que a imagem
+empacota):
+
+1. **Não existe hint de KMSDRM para troca assíncrona.** O pedido 2 da issue
+   propõe "avaliar `SDL_VIDEO_KMSDRM_...`". Em `include/SDL_hints.h` da 2.30.12
+   existem **duas** hints de KMSDRM (`REQUIRE_DRM_MASTER`, `DEVICE_INDEX`) e
+   nenhuma de async/direct-to-display. Procurar o símbolo é procurar fantasma —
+   é o §12.60 ("não existe" × "existe desligado") invertido: aqui não existe
+   mesmo, e o documento diz isso em vez de omitir.
+2. **O `drmModePageFlip` já não bloqueia.** O comentário em
+   `SDL_kmsdrmopengles.c:168` é literal: *"drmModePageFlip() never blocks, it
+   just issues the flip"*. Quem espera é o `KMSDRM_WaitPageflip` do **começo**
+   do swap, e ele espera o flip **anterior** — que é a forma correta.
+3. **O `DRM_MODE_PAGE_FLIP_ASYNC` já é usado quando dá** (`:177`), condicionado
+   a `egl_swapinterval == 0` **e** a `viddata->async_pageflip_support`, que vem
+   de `drmGetCap(DRM_CAP_ASYNC_PAGE_FLIP)`. Se o `rockchip-drm` não anuncia a
+   capability, o `ASYNC` nunca entra — e isso é medível.
+
+E o que **não** se deve fazer: ligar `SDL_VIDEO_DOUBLE_BUFFER`. Ele acrescenta
+um `WaitPageflip` **imediato** depois de enfileirar o flip (`:199`), isto é,
+dobra a espera. A imagem não o liga (`giochi-init` só exporta
+`SDL_VIDEODRIVER`), e a sonda reporta se alguém o ligou.
+
+#### O achado que o código não resolve, e por que a sonda existe
+
+O modelo medido é **aditivo**. Se o swap só espera o flip anterior, o quadro
+deveria ser **16,7 ms fixos**, não a soma. Quatro coisas produzem a soma, e o
+fonte não distingue entre elas:
+
+| Hipótese | O que a sonda mostra |
+| --- | --- |
+| **A.** `eglSwapBuffers` espera o vblank | `swap` ≈ 16,7 ms e `--sem-vsync` **não muda** |
+| **B.** swap interval do EGL | `swap` ≈ 16,7 ms e `--sem-vsync` **derruba** |
+| **C.** `lock_front_buffer` sem BO livre | `swap` ≈ 16,7 ms nos dois, e `draw` cresce |
+| **D.** é o desenho | `draw` ≈ `frame`, `swap` ≈ 0 |
+
+**Nenhuma delas está afirmada como a causa.** A issue pediu um critério de
+aceitação; o que se pode entregar sem hardware é o instrumento que diz qual das
+quatro é verdadeira — e o mapa número → hipótese.
+
+#### O instrumento: `scripts/kmsdrm-flip-probe.{c,sh}`
+
+Mede três séries **separadas** por quadro (`draw`, `swap`, `frame`), com mediana
+e p95, e imprime como ler. Compila contra o sysroot do Buildroot do aparelho
+(§12.54) e recusa sem ele.
+
+Quatro cuidados, cada um com o caso que o criou neste repositório:
+
+| Cuidado | O caso |
+| --- | --- |
+| `glGetUniformLocation` **fora** do laço | `many_draws` caiu de 90 para 68 kdraws/s (§12.63) |
+| cor varia por uniform **e** o shader lê `gl_FragCoord` | tile trocado por `clear`, desenhos eliminados (§12.63) |
+| mediana, não média | o primeiro quadro compila shader e aloca BO |
+| `--run` obrigatório | o DRM é exclusivo; `--help` não pode derrubar a interface (§12.45) |
+
+E o script de build repetiu **dois** defeitos meus, os dois pegos na primeira
+execução:
+
+- **`ls A B` com dois caminhos** (§12.34) na conferência de `NEEDED`: devolve
+  não-zero quando **um** padrão não casa, e acusou as **sete** bibliotecas de
+  ausentes num aparelho que tinha todas. Corrigido com um `ls` por diretório
+  numa função, e o teste proíbe a forma antiga.
+- **Faltava `#include <GLES2/gl2.h>`** — o compilador binário saiu com 40 erros
+  de `GLuint` desconhecido, o que parece falta de biblioteca e é include
+  ausente.
+
+#### O que NÃO foi medido
+
+- **Nada rodou no aparelho.** O X55 estava com outra equipe. O binário compila
+  para `ARM aarch64` e todas as `NEEDED` estão no `target/` — o que prova que
+  ele **carrega**, não o que ele mede.
+- **Se o `rockchip-drm` anuncia `DRM_CAP_ASYNC_PAGE_FLIP`.** Uma linha no
+  aparelho, e não foi lida.
+- **O `--escala 0.5` ser pior que 1,0** (34,9 fps contra 36). Nenhuma das
+  quatro hipóteses explica isso sozinha — é pergunta aberta, registrada.
+
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |
@@ -10189,7 +10282,7 @@ Verificado por mutação (ligar o `r35s` só no JSON reprova nomeando a linha).
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 812/812 + 1 skip
+node tests/run-all.mjs          # 823/823 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 
