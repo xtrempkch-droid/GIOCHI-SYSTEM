@@ -1,0 +1,516 @@
+#!/bin/sh
+# ============================================================
+# giochi-retro — o RetroArch do aparelho: instalar, mapear o controle, ver log
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-retro --status          # está instalado? o controle está mapeado?
+#   giochi-retro --controle        # (re)escreve o mapa do controle no cfg
+#   giochi-retro --log             # o log da última execução
+#   giochi-retro --log --seguir    # acompanha (tail -f)
+#   giochi-retro --instalar <arquivo.tar.gz>
+#   giochi-retro --rodar <core.so|nome>  # roda pelo dispatcher, com log
+# giochi-system:help:end
+#
+# ## Por que isto existe
+#
+# O `giochi-ports` roda o PortMaster; o RetroArch não tinha equivalente. Instalar
+# era `scp` + `tar xzf` à mão (docs/retroarch.md), e **o controle não funcionava
+# pela via do sistema**, medido no X55 em 03/12/2026:
+#
+#   input_player1_a_btn = "nul"     ← nenhum botão de joypad vinculado
+#
+# A causa não é o RetroArch estar quebrado: o X55 tem **três** joypads no kernel
+# (`adc-joystick` só eixos, `gpio-keys-control` só botões, e o `Giochi Gamepad`
+# virtual com os dois). O SDL enumera na ordem do `js*`, então o nosso pad é o
+# **índice 2** — e o RetroArch entregou o índice 0 ao jogador 1. Sem botão.
+#
+#   /sys/class/input/js0 -> adc-joystick
+#   /sys/class/input/js1 -> gpio-keys-control
+#   /sys/class/input/js2 -> Giochi Gamepad      ← o que tem botão e eixo
+#
+# A correção é uma linha (`input_player1_joypad_index`) e ela tem de ser
+# **descoberta**, não cravada: o índice muda se um dongle aparecer, se o
+# `giochi-gamepad` não subir, ou num aparelho com outro conjunto de pads. Quem
+# descobre é o sysfs, por nome.
+#
+# ## Os valores de `_btn` são enums do SDL, não códigos evdev
+#
+# Com o controle aberto como `SDL_GameController`, o driver de joypad do
+# RetroArch chama `SDL_GameControllerGetButton(ctrl, (SDL_GameControllerButton)n)`
+# (`input/drivers_joypad/sdl_joypad.c:74`). Ou seja: `a_btn = "0"` significa
+# `SDL_CONTROLLER_BUTTON_A`, e quem traduz para o botão físico é o **SDL**, com o
+# `gamecontrollerdb.txt` do projeto (`a:b1` = `BTN_EAST`, a convenção do §12.74).
+#
+# Por isso o mapa abaixo é **igual em todo aparelho** — o que muda por placa é o
+# DB do SDL, não o cfg. Cravar código evdev aqui seria a divergência que o §12.74
+# documenta.
+#
+# ## O que este script NÃO faz
+#
+# - não gira a tela: `video_rotation` no glcore depende de shader e não gira o
+#   conteúdo (medido, docs/retroarch.md). A rotação é de cada app (§12.88);
+# - não baixa o runtime: o RetroArch é GPL-3.0 e vem pela loja (§15). O
+#   `--instalar` só aceita o arquivo que já está aqui;
+# - não edita script de port: `--rodar` usa o **dispatcher** `/usr/bin/retroarch`,
+#   que é o que injeta o nosso cfg. Chamar `$RA_DIR/bin/retroarch` direto fura o
+#   dispatcher e o mapa do controle deixa de valer (aconteceu no diagnóstico).
+
+set -u
+
+RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
+RA_BIN="$RA_DIR/bin/retroarch"
+# O cfg que o **dispatcher** injeta por `--appendconfig`. É aqui que o mapa
+# vive: `/root/.config/retroarch/retroarch.cfg` é do usuário e o RetroArch o
+# reescreve no exit.
+RA_CFG="${GIOCHI_RETROARCH_CFG:-$RA_DIR/bin/retroarch.cfg}"
+IPUT_DIR="${GIOCHI_INPUT_SYSFS:-/sys/class/input}"
+CAIXA="${GIOCHI_RETROARCH_ESTADO:-/user/.giochi}"
+LOG="$CAIXA/retroarch.log"
+PAD_NOME="${GIOCHI_PAD_NOME:-Giochi Gamepad}"
+# O dispatcher que os ports chamam por caminho absoluto. Sobrepõe-se por
+# ambiente para o teste rodar no host.
+SHIM="${GIOCHI_RETROARCH_SHIM:-/usr/bin/retroarch}"
+PORTS_DIR="${GIOCHI_PORTS_DIR:-/user/ports}"
+# O DB do SDL (mapa SDL → botão físico). Sobrepõe-se por ambiente para o teste.
+SDL_DB="${GIOCHI_GAMECONTROLLER_DB:-/etc/giochi/gamecontrollerdb.txt}"
+
+aviso() { echo "giochi-retro: $*" >&2; }
+ok() { echo "  ok   $*"; }
+
+# ── o índice do nosso pad, descoberto por sysfs ─────────────────────────────
+#
+# Não usa SDL nem o RetroArch: o nome do device em `/sys/class/input/jsN/device/name`
+# é o mesmo que o kernel registrou, e a numeração `jsN` é a ordem em que o SDL
+# enumera (backend linux sem libudev, que é o desta imagem — §29).
+# `quirks`: um aparelho pode não ter o virtual (imagem anterior ao §29); nesse
+# caso o certo é dizer "não há pad" e não inventar índice.
+# O SDL tem ABS_X e ABS_Y como condição do ramo "joystick" dele
+# (`SDL_evdev_capabilities.c`, medido na árvore do build). Bits 0 e 1 da palavra
+# 0 de `capabilities/abs` — e o sysfs publica as palavras da MAIS ALTA para a
+# mais baixa, então a palavra 0 é a ÚLTIMA. Só os 2 bits menos significativos
+# interessam, e eles cabem no último dígito hexadecimal: não precisa de
+# `strtonum` (que o awk do busybox não tem, §12.20) nem de bignum no shell.
+tem_xy() {
+    _palavras=$(cat "$1/device/capabilities/abs" 2>/dev/null) || return 1
+    [ -n "$_palavras" ] || return 1
+    for _w in $_palavras; do _ult=$_w; done   # a última é a palavra 0
+    _d=${_ult#"${_ult%?}"}
+    case "$_d" in
+        3|7|b|B|f|F|d|D) return 0 ;;
+    esac
+    return 1
+}
+
+# Índice que o RetroArch usa NÃO é o número do jsN. Medido no X55 em
+# 03/12/2026: existem `js0 adc-joystick` (eixos), `js1 gpio-keys-control`
+# (botões) e `js2 Giochi Gamepad` (os dois), e o RetroArch enumerou o nosso pad
+# como **#1**. O motivo está no fonte do SDL, não numa suposição:
+#
+#   `sort_entries` ordena os `event*` pelo `jsN` do device correspondente
+#   (`get_event_joystick_index`), e `IsJoystick` DESCARTA o que não tem
+#   ABS_X+ABS_Y. O `js1` não entra na lista, então a numeração do SDL pula ele.
+#
+# Ou seja: o índice é a POSIÇÃO entre os js que sobrevivem ao filtro. Cravar o
+# `jsN` dava `2`, que no log do RetroArch vira "joypad #2 não existe" — e o
+# jogador 1 ficava sem botão nenhum (`input_player1_a_btn = "nul"`).
+indice_sdl() {
+    _alvo="$1"
+    _n=0
+    # `sort -n` pela coluna do número: `js10` depois de `js9`, que a ordem
+    # lexicográfica do glob erraria.
+    for _js in $(for _j in "$IPUT_DIR"/js*; do
+                     echo "${_j##*/js}:${_j}"
+                 done 2>/dev/null | sort -n -t: -k1); do
+        _num=${_js%%:*}
+        _caminho=${_js#*:}
+        tem_xy "$_caminho" || continue
+        if [ "$_num" = "$_alvo" ]; then
+            printf '%s' "$_n"
+            return 0
+        fi
+        _n=$((_n + 1))
+    done
+    return 1
+}
+
+# Publica em globais em vez de ecoar: `$(achar_pad)` roda em SUBSHELL e o que
+# a função atribui lá dentro não volta para o pai — o `PAD_NO` saía vazio e o
+# status dizia "em " sem nome de nó (§12.76, a mesma forma).
+#
+# PAD_IDX = índice que o RetroArch usa; PAD_NO = o nó (js2, js0…). São números
+# diferentes, e trocá-los na mensagem manda o operador conferir o device errado.
+PAD_IDX=""
+PAD_NO=""
+achar_pad() {
+    PAD_IDX=""
+    PAD_NO=""
+    for _j in "$IPUT_DIR"/js*; do
+        [ -e "$_j/device/name" ] || continue
+        if [ "$(cat "$_j/device/name" 2>/dev/null)" = "$PAD_NOME" ]; then
+            PAD_NO="${_j##*/}"
+            PAD_IDX=$(indice_sdl "${_j##*/js}") && return 0
+            # O pad existe mas não é joystick para o SDL (sem ABS_X/ABS_Y):
+            # o RetroArch não o enxerga, e escrever índice nenhum é melhor que
+            # escrever um que aponta para outro device.
+            return 1
+        fi
+    done
+    return 1
+}
+
+listar_pads() {
+    for _j in "$IPUT_DIR"/js*; do
+        [ -e "$_j/device/name" ] || continue
+        printf '       %-4s %s\n' "${_j##*/}" "$(cat "$_j/device/name" 2>/dev/null)"
+    done
+}
+
+# ── o mapa de controle ──────────────────────────────────────────────────────
+#
+# Enums de `SDL_GameControllerButton`: A=0 B=1 X=2 Y=3 BACK=4 GUIDE=5 START=6
+# LEFTSTICK=7 RIGHTSTICK=8 LEFTSHOULDER=9 RIGHTSHOULDER=10 DPAD_UP=11
+# DPAD_DOWN=12 DPAD_LEFT=13 DPAD_RIGHT=14.
+# De `SDL_GameControllerAxis`: LEFTX=0 LEFTY=1 RIGHTX=2 RIGHTY=3
+# TRIGGERLEFT=4 TRIGGERRIGHT=5.
+#
+# O padrão do RetroArch é `nul` em tudo: ele espera um perfil de autoconfig que
+# não existe para o nosso pad. Escrever o mapa é o que faz o controle funcionar.
+escrever_bloco_controle() {
+    _idx="$1"
+    cat <<EOF
+# giochi-system:controle:begin — gerado por \`giochi-retro --controle\`
+# Não edite à mão: rode o comando de novo. O índice vem do sysfs (jsN) e os
+# valores são enums do SDL, não códigos evdev (ver o cabeçalho do giochi-retro).
+input_player1_joypad_index = "$_idx"
+input_player1_a_btn = "0"
+input_player1_b_btn = "1"
+input_player1_x_btn = "2"
+input_player1_y_btn = "3"
+input_player1_select_btn = "4"
+input_player1_start_btn = "6"
+input_player1_l3_btn = "7"
+input_player1_r3_btn = "8"
+input_player1_l_btn = "9"
+input_player1_r_btn = "10"
+input_player1_up_btn = "11"
+input_player1_down_btn = "12"
+input_player1_left_btn = "13"
+input_player1_right_btn = "14"
+input_player1_l_x_axis = "-0"
+input_player1_l_y_axis = "-1"
+input_player1_r_x_axis = "-2"
+input_player1_r_y_axis = "-3"
+input_player1_l2_axis = "+4"
+input_player1_r2_axis = "+5"
+# giochi-system:controle:end
+EOF
+}
+
+aplicar_controle() {
+    achar_pad || {
+        aviso "não achei o pad '$PAD_NOME' em $IPUT_DIR"
+        aviso "sem ele o RetroArch não tem botão nenhum — o giochi-gamepad subiu?"
+        listar_pads >&2
+        return 1
+    }
+    [ -f "$RA_CFG" ] || { aviso "cfg ausente: $RA_CFG (rode --instalar)"; return 1; }
+
+    _bloco=$(escrever_bloco_controle "$PAD_IDX")
+    _tmp="$RA_CFG.novo"
+    # Idempotente: apaga o bloco anterior (se houver) e acrescenta o novo. Sem
+    # isso, rodar duas vezes duplicaria as chaves e o RetroArch leria a última —
+    # funcionaria, mas o arquivo viraria um histórico ilegível.
+    if grep -q '^# giochi-system:controle:begin' "$RA_CFG" 2>/dev/null; then
+        _dentro=0
+        : >"$_tmp"
+        while IFS= read -r _l || [ -n "$_l" ]; do
+            case "$_l" in
+                "# giochi-system:controle:begin"*) _dentro=1; continue ;;
+                "# giochi-system:controle:end"*)   _dentro=0; continue ;;
+            esac
+            [ "$_dentro" -eq 1 ] && continue
+            # `input_player1_*` FORA do bloco é resto do cfg que o RetroArch
+            # gerou sozinho (`a_btn = "nul"`). Deixar as duas linhas faz o
+            # arquivo ter duas verdades, e quem lê não sabe qual vale mesmo que
+            # a última vença — é a R6 aplicada a arquivo de configuração.
+            case "$_l" in
+                input_player1_*) continue ;;
+            esac
+            printf '%s\n' "$_l" >>"$_tmp"
+        done <"$RA_CFG"
+        printf '%s\n' "$_bloco" >>"$_tmp"
+    else
+        while IFS= read -r _l || [ -n "$_l" ]; do
+            case "$_l" in
+                input_player1_*) continue ;;
+            esac
+            printf '%s\n' "$_l" >>"$_tmp"
+        done <"$RA_CFG"
+        printf '%s\n' "$_bloco" >>"$_tmp"
+    fi
+    mv -f "$_tmp" "$RA_CFG" || { aviso "não consegui escrever $RA_CFG"; return 1; }
+    echo "controle: pad '$PAD_NOME' em $PAD_NO → input_player1_joypad_index = \"$PAD_IDX\""
+    echo "          (o jsN não é o índice: o SDL descarta o device sem eixos)"
+    echo "          20 bindings escritos em $RA_CFG"
+    return 0
+}
+
+# ── status ──────────────────────────────────────────────────────────────────
+mostrar_status() {
+    _falhas=0
+    echo "RetroArch"
+    if [ -x "$RA_BIN" ]; then
+        _ver=$("$RA_BIN" --version 2>/dev/null | sed -n 's/^Version: //p' | head -n 1)
+        _tam=$(du -k "$RA_BIN" 2>/dev/null | cut -f1)
+        ok "runtime: $RA_BIN (${_ver:-versão desconhecida}, ${_tam:-?} KiB)"
+    else
+        aviso "runtime AUSENTE em $RA_BIN"
+        echo "       instale com: giochi-retro --instalar <pacote.tar.gz>"
+        echo "       (ele é GPL-3.0 e vem pela loja — não está na imagem, §15)"
+        _falhas=$((_falhas + 1))
+    fi
+
+    if [ -f "$RA_CFG" ]; then
+        _vd=$(sed -n 's/^video_driver *= *"\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$RA_CFG" | head -n 1)
+        case "$_vd" in
+            glcore|gl|sdl2)
+                ok "driver de vídeo: $_vd" ;;
+            "")
+                aviso "video_driver não declarado no cfg — o RetroArch cai no primeiro da lista"
+                _falhas=$((_falhas + 1)) ;;
+            *)
+                # `kms` e `kmsdrm` NÃO existem: o log responde
+                # `Could not find any video driver named "..."` e ele cai no
+                # primeiro da lista. Medido no X55 em 03/12/2026.
+                aviso "driver de vídeo '$_vd' NÃO existe neste build (use glcore)"
+                _falhas=$((_falhas + 1)) ;;
+        esac
+    else
+        aviso "cfg ausente: $RA_CFG"
+        _falhas=$((_falhas + 1))
+    fi
+
+    _idx_real=""
+    achar_pad && _idx_real="$PAD_IDX"
+    if [ -n "$_idx_real" ]; then
+        ok "pad '$PAD_NOME' em $PAD_NO (índice do SDL: $_idx_real)"
+    else
+        aviso "pad '$PAD_NOME' não está em $IPUT_DIR — o giochi-gamepad subiu?"
+        listar_pads
+        _falhas=$((_falhas + 1))
+    fi
+
+    _idx_cfg=$(sed -n 's/^input_player1_joypad_index *= *"\{0,1\}\([0-9]*\)"\{0,1\}/\1/p' "$RA_CFG" 2>/dev/null | head -n 1)
+    _a_btn=$(sed -n 's/^input_player1_a_btn *= *"\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$RA_CFG" 2>/dev/null | head -n 1)
+    if [ "$_a_btn" = "nul" ] || [ -z "$_a_btn" ]; then
+        # A consequência primeiro, e nomeada: sem isso o operador conclui que
+        # "o jogo não aceita controle" em vez de "o RetroArch está na porta
+        # errada" — a mesma classe do §12.30.
+        _p0=$(listar_pads 2>/dev/null | sed -n '1p' | awk '{print $2}')
+        aviso "controle NÃO mapeado: input_player1_a_btn = '${_a_btn:-vazio}'"
+        echo "       o RetroArch entrega o joypad 0 ao jogador 1, e aqui ele é"
+        echo "       '${_p0:-?}' — que não tem botão. Corrija com: giochi-retro --controle"
+        _falhas=$((_falhas + 1))
+    elif [ -n "$_idx_real" ] && [ "$_idx_cfg" != "$_idx_real" ]; then
+        aviso "controle mapeado para o joypad '$_idx_cfg', mas o pad está em '$_idx_real'"
+        echo "       (o índice muda quando aparece/desaparece device; rode --controle)"
+        _falhas=$((_falhas + 1))
+    else
+        ok "controle mapeado: joypad $_idx_cfg, A = SDL 0 (a convenção do projeto)"
+    fi
+
+    if [ -f "$LOG" ]; then
+        ok "log: $LOG ($(wc -l <"$LOG" 2>/dev/null | tr -d ' ') linha(s))"
+    else
+        echo "       log: ainda não há ($LOG)"
+    fi
+
+    # Ports libretro acham o runtime pelo dispatcher, por caminho absoluto.
+    if [ -x "$SHIM" ]; then
+        ok "dispatcher: $SHIM (é ele que injeta o cfg)"
+    else
+        aviso "dispatcher ausente em $SHIM — port libretro não acha o runtime"
+        _falhas=$((_falhas + 1))
+    fi
+
+    echo
+    if [ "$_falhas" -eq 0 ]; then
+        echo "estado: pronto"
+        return 0
+    fi
+    echo "estado: $_falhas problema(s)"
+    return 1
+}
+
+# ── log ─────────────────────────────────────────────────────────────────────
+mostrar_log() {
+    [ -f "$LOG" ] || { aviso "sem log em $LOG (nada rodou ainda)"; return 1; }
+    if [ "${1:-}" = "--seguir" ]; then
+        tail -f "$LOG"
+        return 0
+    fi
+    # Agrupa repetição por assinatura (timestamp fora, dígitos → N), a mesma
+    # regra do `giochi-bootlog`: o `rk817-charger` sozinho já encheu 1203 das
+    # 1260 linhas de um dmesg (§12.62). Aqui o ruído é outro, mas o remédio é o
+    # mesmo: comprimir laço sem esconder o que apareceu uma vez.
+    awk '
+      function assinatura(l,   s) {
+          s = l
+          sub(/^\[[^]]*\] */, "", s)          # "[INFO]" / timestamp
+          gsub(/[0-9]+/, "N", s)
+          return s
+      }
+      {
+          a = assinatura($0)
+          if (a == anterior) { repeticoes++; ultima = $0; next }
+          if (repeticoes > 0 && repeticoes >= 2)
+              printf "    ... %d linha(s) no mesmo padrao ...\n", repeticoes
+          else if (repeticoes == 1)
+              print anterior_linha
+          anterior = a; anterior_linha = $0; repeticoes = 0
+          print
+      }
+      END {
+          if (repeticoes > 0 && repeticoes >= 2)
+              printf "    ... %d linha(s) no mesmo padrao ...\n", repeticoes
+          else if (repeticoes == 1)
+              print anterior_linha
+      }' "$LOG"
+}
+
+# ── instalar ────────────────────────────────────────────────────────────────
+instalar() {
+    _pacote="${1:-}"
+    [ -n "$_pacote" ] || { aviso "uso: giochi-retro --instalar <arquivo.tar.gz>"; return 2; }
+    [ -f "$_pacote" ] || { aviso "não existe: $_pacote"; return 2; }
+
+    # O `.sha256` ao lado é o que o build publica; se estiver lá, confere.
+    if [ -f "$_pacote.sha256" ]; then
+        _esperado=$(awk '{print $1}' "$_pacote.sha256" | head -n 1)
+        _obtido=$(sha256sum "$_pacote" | awk '{print $1}')
+        if [ "$_esperado" != "$_obtido" ]; then
+            aviso "sha256 NÃO confere para $_pacote"
+            aviso "  esperado: $_esperado"
+            aviso "  obtido:   $_obtido"
+            return 1
+        fi
+        ok "sha256 confere"
+    else
+        aviso "sem $_pacote.sha256 — não consigo provar a integridade"
+    fi
+
+    mkdir -p /user || { aviso "sem /user"; return 1; }
+    # Extrai em `/user` porque o pacote traz `retroarch/` na raiz — o mesmo
+    # layout que o `retroarch-build.sh` gera.
+    if ! tar -C /user -xzf "$_pacote"; then
+        aviso "a extração falhou"; return 1
+    fi
+    [ -x "$RA_BIN" ] || { aviso "extraiu, mas $_RA_BIN não existe ou não é executável"; return 1; }
+    ok "instalado em $RA_DIR"
+    # O mapa do controle logo depois: instalar sem mapear entrega um runtime que
+    # abre e não responde ao botão — o defeito que este script existe para não ter.
+    aplicar_controle || aviso "instalou, mas o controle ficou sem mapa — rode --controle"
+    mostrar_status
+}
+
+# ── rodar ───────────────────────────────────────────────────────────────────
+rodar() {
+    _core="${1:-}"
+    # `shift` porque o que sobra em `$@` são argumentos PARA o RetroArch, e o
+    # nome do core não é um deles: sem isto ele ia como caminho de conteúdo e o
+    # RetroArch tentava carregar "2048" como se fosse um jogo.
+    [ "$#" -gt 0 ] && shift
+    [ -n "$_core" ] || { aviso "uso: giochi-retro --rodar <core.so|nome> [-- args]"; return 2; }
+    [ -x "$SHIM" ] || { aviso "sem o dispatcher $SHIM"; return 1; }
+    # Resolve "2048" → o .so do port, se existir em /user/ports.
+    case "$_core" in
+        *.so*) ;;
+        *)
+            # Dois layouts, os dois medidos: o do PortMaster é
+            # `<ports>/<nome>/<nome>.sh` + `<ports>/<nome>/<nome>/<core>.so.<arch>`
+            # (o `2048` é assim), e há ports que põem o core ao lado do `.sh`.
+            # Procurar só num deles faz o script achar o core "não existe" e
+            # passar o NOME ao RetroArch, que tenta carregá-lo como conteúdo.
+            for _c in "$PORTS_DIR"/"$_core"/*_libretro.so.* \
+                      "$PORTS_DIR"/"$_core"/"$_core"/*_libretro.so.* \
+                      "$PORTS_DIR"/"$_core"/"$_core"_libretro.so; do
+                [ -f "$_c" ] && { _core="$_c"; break; }
+            done ;;
+    esac
+    mkdir -p "$CAIXA" 2>/dev/null || true
+    echo "rodando $_core (log: $LOG)"
+    # `SDL_GAMECONTROLLERCONFIG` é exportado aqui também: quem chama o
+    # `giochi-retro` por SSH não é filho do `giochi-init`, e sem a variável o SDL
+    # usa o mapeamento automático — que troca A/B (§12.74).
+    if [ -z "${SDL_GAMECONTROLLERCONFIG:-}" ] && [ -f "$SDL_DB" ]; then
+        SDL_GAMECONTROLLERCONFIG="$(grep -v '^[[:space:]]*#' "$SDL_DB" | grep -v '^[[:space:]]*$')"
+        export SDL_GAMECONTROLLERCONFIG
+    fi
+    # O log tem três exigências, e cada uma custou uma medição no aparelho:
+    #
+    # 1. `--verbose`. Sem ele o RetroArch escreve UMA linha (o erro de ALSA seq
+    #    de uma biblioteca) e nada sobre driver, rotação ou controle — foi esse
+    #    silêncio que escondeu o `input_player1_a_btn = "nul"` e o joypad 0 sem
+    #    botão.
+    # 2. `--log-file`, e não `>>arquivo` no shell. O stdout redirecionado fica
+    #    em buffer cheio (4 KiB) e um SIGTERM não faz flush: o log perdia
+    #    justamente o fim, que é onde está o erro. O RetroArch escreve o próprio
+    #    arquivo e faz flush por linha.
+    # 3. O RelaxArch tem de morrer junto. Medido: com o filho em primeiro plano
+    #    o `trap` não roda enquanto ele executa, o script morre e deixa o
+    #    RetroArch órfão segurando o DRM — e a execução seguinte falha com
+    #    "Error when switching mode" (§34, a mesma forma). Filho em background
+    #    + `wait` faz o trap valer.
+    _rc=0
+    _tmp_log="$CAIXA/retroarch-ultima.log"
+    printf '\n=== %s giochi-retro --rodar %s\n' \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$_core" >>"$LOG"
+
+    "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
+    _pid=$!
+    trap 'kill "$_pid" 2>/dev/null' TERM INT HUP
+    if [ "${GIOCHI_RETRO_VERBOSO:-0}" = "1" ]; then
+        # Espelha na tela para quem depura por SSH; o `tail -f` sai junto.
+        tail -n +1 -f "$_tmp_log" 2>/dev/null & _tail=$!
+        wait "$_pid"; _rc=$?
+        kill "$_tail" 2>/dev/null
+    else
+        wait "$_pid"; _rc=$?
+    fi
+    trap - TERM INT HUP
+
+    # O que o RetroArch escreveu entra no histórico, e o arquivo de trabalho é
+    # apagado: dois arquivos com o mesmo conteúdo divergem na primeira vez que
+    # alguém lê o errado.
+    [ -f "$_tmp_log" ] && cat "$_tmp_log" >>"$LOG" 2>/dev/null
+    rm -f "$_tmp_log"
+    if [ "$_rc" -ne 0 ]; then
+        aviso "o RetroArch saiu com $_rc — últimas linhas de $LOG:"
+        tail -n 15 "$LOG" >&2
+    fi
+    # Rotação: 256 KiB. Uma sessão verbosa passa de 200 KiB, e sem isto o
+    # arquivo cresce sem limite na partição de dados do usuário.
+    if [ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 262144 ]; then
+        tail -c 131072 "$LOG" >"$LOG.novo" 2>/dev/null && mv "$LOG.novo" "$LOG"
+    fi
+    return $_rc
+}
+
+case "${1:-}" in
+    ""|--status|-s) mostrar_status; exit $? ;;
+    --controle) shift; aplicar_controle; exit $? ;;
+    --log)
+        shift
+        mostrar_log "${1:-}"
+        exit $? ;;
+    --instalar) shift; instalar "${1:-}"; exit $? ;;
+    --rodar) shift; rodar "$@"; exit $? ;;
+    --help|-h)
+        awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+             /^# giochi-system:help:end$/   { exit }
+             dentro                         { sub(/^# ?/, ""); print }' "$0"
+        exit 0
+        ;;
+    *) aviso "opção desconhecida: $1 (use --help)"; exit 2 ;;
+esac

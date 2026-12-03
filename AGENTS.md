@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **859/859 + 1 skip**, 82 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **873/873 + 1 skip**, 83 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 859 testes + 1 skip
+node tests/run-all.mjs                          # 873 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **859/859 + 1 skip**, em **82 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **873/873 + 1 skip**, em **83 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -637,6 +637,7 @@ ficaram fora da contagem.
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
+| `tests/giochi-retro.test.mjs` | 14 | o runtime de ports: `--status` que nomeia a consequência, `--controle` que descobre o índice pelo **sysfs** e escreve enums do SDL (`a = 0`, nunca código evdev), idempotência do bloco (e o `input_player1_*` órfão removido), recusa sem pad virtual, `--log` agrupado, `--instalar` conferindo sha256, o `SDL_GAMECONTROLLERCONFIG` reexportado para quem chama por SSH, o core achado nos DOIS layouts do PortMaster (medido: `/ports/2048/2048/…so.aarch64`), e o `jsN` ≠ índice do SDL (`js2` → `1`) |
 | `tests/rtc-clock.test.mjs` | 23 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, a assimetria `start`/`stop`, e o `-n` do busybox com o prazo de 12 s — que um `timeout 8` cortava na janela de 10 s (§12.80) |
 | `tests/giochi-net.test.mjs` | 18 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL), e o **gancho do relógio** (`--usb`/`--wifi` que provam a internet chamam o `S50hwclock`; os que falham não chamam, e a ordem é depois da prova) |
 | `tests/retroarch-runtime.test.mjs` | 13 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED, e **`video_driver = glcore`** com `kms`/`kmsdrm` proibidos + a medição de que `video_rotation` não gira (§12.88) |
@@ -6837,6 +6838,105 @@ paisagem, e o sintoma é "o desenho existe e está deitado".
 - **O CI com os dois aparelhos** — a matriz está reduzida a X55 + QEMU, e o
   build com estas mudanças ainda não rodou lá.
 
+
+### 12.89 O RetroArch abria e nenhum botão respondia — `a_btn = "nul"` e o `jsN` que não é índice
+
+Medido no X55 em 03/12/2026, com o runtime em `/user` (§12.88) e um port
+libretro instalado. O jogo abria, desenhava e **o controle não fazia nada**. Duas
+causas independentes, e a segunda só apareceu depois de corrigir a primeira.
+
+#### Causa 1 — o cfg do RetroArch pede um autoconfig que não existe
+
+O `retroarch.cfg` que ele mesmo gera vem com `input_player1_a_btn = "nul"` e
+companhia: é o estado "nenhum perfil de controle". Ele espera um *autoconfig*
+cujo GUID case com o pad, e não há nenhum para o `Giochi Gamepad`.
+
+O log, sem `--verbose`, não dizia nada — **uma** linha sobre ALSA seq e mais
+nada. Foi o primeiro §12 desta rodada: **o log existia e não servia para
+diagnosticar**, porque o RetroArch só fala quando pedem.
+
+#### Causa 2 — o `jsN` do sysfs não é o índice que ele usa
+
+Agrava o caso a topologia do X55, medida:
+
+```text
+js0  adc-joystick       ABS_X/Y/RX/RY, zero botões  → SDL #0   ← o que o jogador 1 recebia
+js1  gpio-keys-control  17 BTN_*, zero eixos        → DESCARTADO pelo SDL
+js2  Giochi Gamepad     os dois                     → SDL #1   ← o certo
+```
+
+Cravar `input_player1_joypad_index = "2"` (o `js2`) fez o log dizer que o joypad
+não existia, e o jogador 1 continuou sem botão. O motivo está no fonte do SDL,
+lido na árvore do build (não deduzido):
+
+| Peça | O que faz |
+| --- | --- |
+| `sort_entries` (`SDL_sysjoystick.c`) | ordena os `event*` pelo `jsN` do device (`get_event_joystick_index`) |
+| `IsJoystick` → `SDL_EVDEV_GuessDeviceClass` | exige `ABS_X` **e** `ABS_Y`; quem não tem sai da lista |
+| consequência | a numeração do SDL **pula** o descartado: `js2` → índice `1` |
+
+A regra que ficou no script é derivada dessa fonte, e não do nome do nó: o índice
+é a posição entre os `js*` que têm `ABS_X`+`ABS_Y`, na ordem numérica. Os dois
+bits cabem no **último dígito hexadecimal** da última palavra de
+`capabilities/abs` — sem `strtonum` (§12.20) e sem bignum.
+
+`giochi-retro --status` imprime os dois números, porque quem lê `js2` no sysfs e
+`1` no cfg conclui que o script errou quando ele acertou:
+
+```text
+ok   pad 'Giochi Gamepad' em js2 (índice do SDL: 1)
+ok   controle mapeado: joypad 1, A = SDL 0 (a convenção do projeto)
+```
+
+#### Causa 3 — o log se perdia, e o processo ficava órfão
+
+Duas medições de execuções que *pareciam* certas:
+
+| Sem | Sintoma |
+| --- | --- |
+| `--verbose` | uma linha no log; nada de driver, rotação ou entrada |
+| `--log-file` | o `>>arquivo` do shell fica em buffer cheio (4 KiB) e o SIGTERM **não faz flush** — some justamente o fim, que é onde está o erro |
+
+E o filho em **background + `wait` + `trap`**: em primeiro plano o `trap` não
+roda enquanto ele executa, o script morre no TERM e o RetroArch fica **órfão
+segurando o DRM** — a execução seguinte então falha com `Error when switching
+mode`, exatamente a forma do §34.
+
+#### Causa 4 — o core do PortMaster mora numa SUBPASTA
+
+O port `2048` instala em `<ports>/2048/2048/2048_libretro.so.aarch64`. Procurar
+só em `<ports>/2048/*_libretro.so.*` não acha, e o script passava **o nome** ao
+RetroArch, que tentava carregar `2048` como se fosse conteúdo. Os dois layouts
+são aceitos agora, e o teste usa um shim que registra a linha de comando.
+
+#### Resultado medido
+
+```text
+$ giochi-retro --rodar 2048
+[GLCore] Found GL context: "kms".
+[GLCore] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[KMS] New FB: 720x1280 (stride: 2880).
+[Autoconf] adc-joystick (…)      ← a ORDEM: #0
+[Autoconf] Giochi Gamepad (…)    ← #1, o que o cfg aponta
+```
+
+Sem `Cannot open video driver`, sem órfão (`timeout` mata e o processo some), e
+`--status` fecha em `estado: pronto`.
+
+#### O que NÃO foi provado
+
+- **Um botão apertado com o jogo aberto.** A prova de que o jogador 1 é o pad
+  certo é a ordem da enumeração no log + o índice no cfg; a captura de evento
+  exigiria alguém com o aparelho na mão.
+- **O `--instalar` com um pacote real publicado.** O caminho foi exercitado com
+  um pacote sintético e sha256 trocado; o tarball do `retroarch-build.sh` foi
+  instalado à mão nesta rodada.
+
+`tests/giochi-retro.test.mjs` (14 casos) prende as quatro: status que nomeia a
+consequência, índice derivado (com o sysfs sintético dos **seis** `event*` e
+**três** `js` do X55), enums do SDL e não códigos evdev, idempotência do bloco
+com remoção do `input_player1_*` órfão, os dois layouts de core, e a separação
+`jsN` × índice na mensagem.
 
 ## 13. Aparelhos
 

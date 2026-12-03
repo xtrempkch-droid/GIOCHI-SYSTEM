@@ -266,3 +266,95 @@ teste prendendo `RETROARCH` fora de `config/` e `device/**` impede.
 
 O caminho que produz o artefato **sem** colocar GPL na imagem é o
 `scripts/retroarch-build.sh`, e é ele que existe.
+
+## 8. `giochi-retro`: instalar, configurar o controle, ver o estado e o log
+
+O runtime mora em `/user` e é instalado **no aparelho** (§5). O `giochi-retro`
+(`/usr/bin`, MIT, no overlay comum) é o que torna isso operável por quem está com
+o handheld na mão:
+
+```sh
+giochi-retro --status                 # o estado, e o que cada item quebra
+giochi-retro --instalar <pacote>      # tar.gz do retroarch-build.sh, com sha256
+giochi-retro --controle               # escreve input_player1_* no cfg
+giochi-retro --log [--seguir]         # último log, agrupado por assinatura
+giochi-retro --rodar <core|port>      # abre o RetroArch com o cfg injetado
+```
+
+### 8.1 O defeito que ele existe para corrigir: `a_btn = "nul"`
+
+Medido no X55 em 03/12/2026: o RetroArch abria, desenhava e **nenhum botão
+respondia**. O cfg gerado por ele traz `input_player1_a_btn = "nul"` e companhia
+— ele espera um perfil de *autoconfig* que não existe para o nosso pad.
+
+Agrava o caso a topologia do X55: **três joypads**, e o RetroArch entrega o
+**índice 0** ao jogador 1.
+
+```text
+js0  adc-joystick       só eixos   → índice SDL 0   ← o que o RetroArch dava ao jogador 1
+js1  gpio-keys-control  só botões  → descartado pelo SDL
+js2  Giochi Gamepad     os dois    → índice SDL 1   ← o certo
+```
+
+O `--controle` descobre o índice **no sysfs** e escreve 20 bindings, com
+variáveis para testar contra outro aparelho (`GIOCHI_INPUT_SYSFS`,
+`GIOCHI_PAD_NOME`, `GIOCHI_RETROARCH_DIR`).
+
+### 8.2 O `jsN` NÃO é o índice que o RetroArch usa
+
+Foi a segunda rodada, e ela custou uma tentativa: cravar `joypad_index = "2"`
+(o `js2`) fez o log dizer que o joypad não existia, e o jogador 1 continuou sem
+botão. A causa está no fonte do SDL (lido, não suposto):
+
+- `sort_entries` ordena os `event*` pelo `jsN` do device correspondente;
+- `IsJoystick` → `SDL_EVDEV_GuessDeviceClass` **descarta** quem não tem
+  `ABS_X` **e** `ABS_Y` — o `gpio-keys-control` cai fora;
+- a numeração do SDL pula o descartado, então o nosso pad é `#1`.
+
+O `--status` imprime os dois números, porque quem lê `js2` no sysfs e `1` no cfg
+conclui que o script errou quando ele acertou:
+
+```text
+ok   pad 'Giochi Gamepad' em js2 (índice do SDL: 1)
+ok   controle mapeado: joypad 1, A = SDL 0 (a convenção do projeto)
+```
+
+Os `input_player1_*_btn` são **enums do SDL** (`a = 0`, `b = 1`, …, `dpup = 11`),
+não códigos evdev: `sdl_joypad.c` chama `SDL_GameControllerGetButton` com o
+número. Quem traduz para o botão físico é o `gamecontrollerdb.txt`, cuja
+convenção é a do projeto (`a:b1` = `BTN_EAST`, §12.74).
+
+### 8.3 O log precisa de `--verbose` e de `--log-file`
+
+Duas medições, as duas de execuções que pareciam certas:
+
+| Sem | Sintoma |
+| --- | --- |
+| `--verbose` | o log fica com **uma** linha (o erro de ALSA seq de uma biblioteca) e nada sobre driver, rotação ou controle — foi esse silêncio que escondeu o `nul` |
+| `--log-file` | o `>>arquivo` do shell fica em buffer cheio (4 KiB) e um SIGTERM **não faz flush**: perde-se justamente o fim, que é onde está o erro |
+
+E o filho roda em background com `wait` + `trap`: com ele em primeiro plano o
+`trap` não roda enquanto executa, o script morre no TERM e **deixa o RetroArch
+órfão segurando o DRM** — a execução seguinte então falha com `Error when
+switching mode` (§34, a mesma forma).
+
+### 8.4 O que foi medido no X55 com ele (03/12/2026)
+
+```text
+$ giochi-retro --rodar 2048       # port libretro do PortMaster
+[GLCore] Found GL context: "kms".
+[GLCore] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[KMS] New FB: 720x1280 (stride: 2880).
+[Autoconf] adc-joystick (…)      ← a ORDEM da enumeração: #0
+[Autoconf] Giochi Gamepad (…)    ← #1, o que o cfg aponta
+```
+
+Sem `Cannot open video driver`, sem órfão, e o `--status` fecha em
+`estado: pronto`. O core foi achado em
+`/user/ports/2048/2048/2048_libretro.so.aarch64` — o layout do PortMaster tem
+**subpasta com o nome do port**, e um glob só no nível de cima passa o NOME ao
+RetroArch, que tenta carregá-lo como conteúdo. Os dois layouts são aceitos.
+
+O que **não** foi medido: um botão apertado com o jogo aberto. A prova de que o
+jogador 1 é o pad certo é a ordem da enumeração no log + o índice no cfg, e não
+uma captura de evento.
