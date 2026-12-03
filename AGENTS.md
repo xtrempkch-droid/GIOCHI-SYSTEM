@@ -151,7 +151,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **804/804 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 21, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **807/807 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -515,7 +515,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 804 testes + 1 skip
+node tests/run-all.mjs                          # 807 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -566,7 +566,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **804/804 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **807/807 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -603,7 +603,7 @@ ficaram fora da contagem.
 | `tests/sdl-input-probe.test.mjs` | 6 | o probe pergunta `SDL_IsGameController` e imprime o mapeamento (não só conta joysticks), não abre vídeo sem `--video` (não rouba o DRM master), cruza `bN`→código evdev, e prende a convenção `a = BTN_EAST` dos mapas contra a do SDL2 com o mapa **medido** no R35S (§12.74) |
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
-| `tests/portmaster-runtime.test.mjs` | 25 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, e as quatro proteções que sobrevivem na escalada (§12.82) |
+| `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
 | `tests/rtc-clock.test.mjs` | 20 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, e a assimetria `start`/`stop` |
 | `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 | `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
@@ -5979,6 +5979,135 @@ Duas consequências:
    único lugar onde "verde" não cobre.
 
 
+### 12.84 "O port abre e morre em libsqlite3.so.0" — e a lista inteira, de uma vez
+
+Issue #18, medida no X55 em 02/12/2026, com o #17 já corrigido:
+
+```console
+$ ldd /user/ports/SuperTuxKart/supertuxkart | grep "not found"
+        libcrypto.so.1.1 => not found     ← está no libs/ do próprio port
+        libjpeg.so.62    => not found     ← idem
+        libopenal.so.1   => not found
+        libsqlite3.so.0  => not found
+$ ./supertuxkart
+error while loading shared libraries: libsqlite3.so.0: cannot open shared object file
+```
+
+As duas primeiras o `.sh` do port resolve com `LD_LIBRARY_PATH` no `libs/` dele.
+As duas últimas, não: **o autor contou com o CFW**, como em qualquer aparelho que
+roda PortMaster (ArkOS, muOS, Knulli trazem as duas). Não há runtime do catálogo
+que as traga — e é por isso que a correção é da imagem, não do port.
+
+#### O que a imagem tinha, medido no `target/` do build do r35s
+
+| Biblioteca | Arquivos | Veredito |
+| --- | --- | --- |
+| `libpng`, `libjpeg`, `libfreetype`, `libasound`, `libstdc++`, `libz` | 3–4 cada | **já estava** — não entra na lista |
+| `libsqlite3`, `libopenal`, `libogg`, `libvorbis`, `libFLAC`, `libmodplug` | **0** | **faltava** |
+
+A distinção importa: pedir duas, medir a próxima, pedir mais duas é a rodada que
+o pedido original queria evitar. A lista de seis foi medida de uma vez.
+
+#### Onde entram, e por que no fragmento do PortMaster
+
+`config/portmaster.fragment`, que é opt-in e só os handhelds recebem. Não é o
+`common.fragment` porque o `qemu-aarch64` não roda port (e pagaria o custo à
+toa), e não é o defconfig do aparelho porque a razão de existirem é o runtime de
+ports — o mesmo critério que já colocou `bubblewrap` ali.
+
+`BR2_INSTALL_LIBSTDCPP=y` já estava no `.config` (é dependência do `openal`), e
+`BR2_PACKAGE_OPENAL_ARCH_SUPPORTS=y` também — conferido antes de pedir o símbolo,
+para não ser descartado em silêncio.
+
+#### As duas licenças que exigiram decisão
+
+| Pacote | Licença | O que foi feito |
+| --- | --- | --- |
+| `sqlite` | domínio público ("blessing" no Buildroot) | entra |
+| `openal` | **LGPL-2.0+** | entra, **dinamicamente ligado** |
+| `libogg`, `libvorbis` | BSD-3-Clause | entra |
+| `libmodplug` | domínio público | entra |
+| `flac` | `libFLAC` **BSD-like**, mas `flac`/`metaflac` são **GPL-2.0+** | entra **sem os binários** |
+
+O `openal` é o caso que precisa de frase escrita: a regra do §15 recusa
+GPL/AGPL/LGPL na imagem assinada, e `libasound` — **LGPL-2.1** — está na imagem
+desde o §12.43. A distinção que o projeto usa na prática é a que a própria LGPL
+faz: **dinamicamente ligado e substituível no aparelho** é permitido; GPL (que
+obriga a liberar tudo) e payload com binário GPL dentro é que não. O `libmali`
+(proprietário, §15) e o `gptokeyb2` (GPL-2.0, §32) continuam fora.
+
+O `flac` foi o que quase passou batido: pedir a **biblioteca** instala também
+`flac` e `metaflac`, que são GPL-2.0+. A opção existe no próprio configure
+(`configure.ac:360` do tarball 1.4.3 — lido, não deduzido):
+
+```text
+--disable-programs   Do not build and install flac and metaflac
+```
+
+#### `override` com `=` e a lista inteira — a §12.7 ao contrário
+
+`flac.mk:16` faz `FLAC_CONF_OPTS = ...` (**atribuição simples**). Uma variável
+marcada com `override` **ignora** atribuição comum — então um
+`override FLAC_CONF_OPTS += --disable-programs` faria a receita ser descartada
+em silêncio, e o pacote perderia `--enable-cpplibs` e `--disable-ogg`. O certo é
+repetir a lista inteira:
+
+```make
+override FLAC_CONF_OPTS = \
+	$(if $(BR2_INSTALL_LIBSTDCPP),--enable-cpplibs,--disable-cpplibs) \
+	--disable-stack-smash-protection \
+	--disable-programs \
+	$(if $(BR2_PACKAGE_LIBOGG),--with-ogg=$(STAGING_DIR)/usr,--disable-ogg)
+```
+
+Verificado com `make -f` num Makefile mínimo: expande para
+`--enable-cpplibs --disable-stack-smash-protection --disable-programs
+--with-ogg=/staging/usr`. É a §12.7 em espelho — lá o risco era o `+=` ser
+**apagado** pela receita; aqui é o `=` da receita ser **ignorado**. Quem mexer
+nisto confira com `make -p -n | grep '^FLAC_CONF_OPTS'`.
+
+#### O selftest passou a perguntar pela consequência
+
+Um bloco novo lista as seis com **quem consome cada uma**, e o veredito é pela
+presença do `.so`:
+
+```text
+[PASS] bibliotecas de port: as 6 que o CFW assume estão presentes
+```
+
+ou
+
+```text
+[WARN] port pode não abrir — falta(m) 2 de 6 biblioteca(s):
+         libsqlite3 — save e progresso de port (libsqlite3.so.0)
+         libopenal — áudio 3D dos ports (libopenal.so.1)
+       ligue-as em config/portmaster.fragment e rebuilde
+```
+
+**WARN, não FAIL**: um port que traz a biblioteca no próprio pacote abre mesmo
+assim, e FAIL falso é pior que teste nenhum (§12.34).
+
+A armadilha que o teste prende é a do próprio `lib_existe`: ele casa
+`$dir/$1.so*`, então passar o **SONAME** (`libsqlite3.so.0`) daria
+`libsqlite3.so.0.so*` e **todas** apareceriam ausentes — um WARN que acusa seis
+bibliotecas num aparelho que tem as seis. `tests/selftest-contract.test.mjs`
+extrai o bloco real, roda em duas raízes falsas (com as seis e sem uma) e exige
+que a contagem e o nome sejam os certos. Verificado por mutação: trocar
+`libsqlite3|` por `libsqlite3.so.0|` reprova 1 caso.
+
+#### O que NÃO foi medido
+
+- **A imagem nova.** O build do CI mede o que os pacotes custam em bytes; o
+  número de 22,7 MiB do fragmento é só python3 + bwrap, e não foi atualizado
+  com olho no olho.
+- **O SuperTuxKart abrindo no aparelho** com as seis no lugar. O que está
+  provado é a presença das bibliotecas (gate) e o `ldd` do relato antes.
+- **Se o SDL2_mixer ganha OGG/FLAC com essas libs.** O `sdl2_mixer.mk` só liga
+  o OGG por `BR2_PACKAGE_TREMOR` — `LIBVORBIS` não é consultado por ele. Ou
+  seja: a música da interface pode continuar só com WAV mesmo com a libvorbis
+  na imagem, e isso é uma pergunta separada (e um build do zero, §12.29).
+
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |
@@ -9815,7 +9944,7 @@ dela sempre prometeu.
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 804/804 + 1 skip
+node tests/run-all.mjs          # 807/807 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 

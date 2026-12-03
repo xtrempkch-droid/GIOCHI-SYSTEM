@@ -783,6 +783,61 @@ else
     skip "sem runtime de ports — imagem sem GIOCHI_WITH_PORTMASTER"
 fi
 
+# ── as bibliotecas que os ports ASSUMEM (issue #18) ──────────
+#
+# Um port não empacota o sistema inteiro: ele conta com o que todo CFW de
+# PortMaster traz. Medido no X55 em 02/12/2026, com o SuperTuxKart instalado:
+# `libopenal.so.1` e `libsqlite3.so.0` ausentes, e o port morria em
+# "error while loading shared libraries" — mensagem que não diz de quem é a
+# culpa. As outras duas que ele listava (`libcrypto`, `libjpeg`) vêm no
+# `libs/` do próprio port, então não entram aqui.
+#
+# A pergunta é a de sempre (§12.30): não "o pacote está na config?", e sim
+# "a biblioteca está no sistema?". O nome ao lado é quem consome — é o que
+# transforma "falta libsqlite3" em "o progresso de port não salva".
+#
+# O nome é o BASE: `lib_existe` casa `$dir/$1.so*`, então passar o SONAME
+# inteiro (`libsqlite3.so.0`) daria `libsqlite3.so.0.so*` e nunca casaria —
+# todas apareceriam ausentes, que é o falso positivo do §12.34.
+PM_LIBS="
+libsqlite3|save e progresso de port (libsqlite3.so.0)
+libopenal|áudio 3D dos ports (libopenal.so.1)
+libvorbis|som OGG dos ports (libvorbis.so.0)
+libogg|contêiner OGG (libogg.so.0)
+libFLAC|som sem perda dos ports (libFLAC.so.8)
+libmodplug|música de tracker .mod/.xm/.it (libmodplug.so.1)
+"
+if [ -f /usr/bin/giochi-ports ] || [ -f "$PM_DIR/pugwash" ]; then
+    PM_SEM=""
+    PM_TEM=0
+    PM_TOTAL=0
+    _velho_IFS="$IFS"
+    IFS='
+'
+    for linha in $PM_LIBS; do
+        [ -n "$linha" ] || continue
+        _lib=${linha%%|*}
+        _quem=${linha#*|}
+        PM_TOTAL=$((PM_TOTAL + 1))
+        if lib_existe "$_lib"; then
+            PM_TEM=$((PM_TEM + 1))
+        else
+            PM_SEM="$PM_SEM
+         $_lib — $_quem"
+        fi
+    done
+    IFS="$_velho_IFS"
+    if [ -z "$PM_SEM" ]; then
+        pass "bibliotecas de port: as $PM_TOTAL que o CFW assume estão presentes"
+    else
+        # WARN, não FAIL: um port que traz a biblioteca no pacote dele abre
+        # mesmo assim. O FAIL seria mentira — e o §12.34 diz que FAIL falso é
+        # pior que teste nenhum.
+        warn "port pode não abrir — falta(m) $((PM_TOTAL - PM_TEM)) de $PM_TOTAL biblioteca(s):$PM_SEM"
+        say "        ligue-as em config/portmaster.fragment e rebuilde"
+    fi
+fi
+
 # ── RetroArch (runtime de terceiros dos ports libretro) ──
 #
 # Não é da imagem: é GPL-3.0 e a regra do §15 recusa GPL na imagem assinada.

@@ -546,6 +546,53 @@ test("todo --fragment BR2 do prepare-config também é verificado pelo assert-co
 // (`MNT_LOCK_READONLY` em `can_change_locked_flags()`, fs/namespace.c). Não há
 // como ter os dois: a escolha é escalar só quando o port declara que monta.
 
+test("as bibliotecas que os ports assumem estão no fragmento, com o consumidor", async () => {
+  // Issue #18: o SuperTuxKart abre e morre em
+  //   error while loading shared libraries: libsqlite3.so.0
+  // porque o autor do port contou com o CFW, como em qualquer aparelho que roda
+  // PortMaster. Um port não empacota o sistema inteiro.
+  //
+  // A lista é do PEDIDO, não "as duas que apareceram": cada ausente é uma
+  // rodada de descobrir, compilar, gravar e testar.
+  const t = await fragmento();
+  const exigidas = [
+    ["BR2_PACKAGE_SQLITE=y", "libsqlite3.so.0 — save/progresso (o que o #18 mediu)"],
+    ["BR2_PACKAGE_OPENAL=y", "libopenal.so.1 — áudio 3D (o outro que o #18 mediu)"],
+    ["BR2_PACKAGE_LIBOGG=y", "libogg.so.0 — contêiner OGG"],
+    ["BR2_PACKAGE_LIBVORBIS=y", "libvorbis.so.0 — som OGG"],
+    ["BR2_PACKAGE_FLAC=y", "libFLAC.so.8 — som sem perda"],
+    ["BR2_PACKAGE_LIBMODPLUG=y", "libmodplug.so.1 — música de tracker"],
+  ];
+  for (const [linha, motivo] of exigidas) {
+    assert.ok(t.includes(linha), `o fragmento não pede ${linha} (${motivo})`);
+  }
+  // E o fragmento tem de dizer POR QUE, não só o símbolo: é o que impede
+  // alguém de "limpar" a lista numa revisão de tamanho.
+  assert.match(t, /issue #18/, "o fragmento tem de citar a issue de origem");
+  assert.match(t, /ldd \/user\/ports/, "e a medição que a originou");
+});
+
+test("o `flac` entra SEM os binários GPL (flac/metaflac)", async () => {
+  // `libFLAC` é BSD-like; os utilitários `flac` e `metaflac` do mesmo pacote
+  // são GPL-2.0+. A regra do §15 recusa GPL na imagem assinada, e o pedido do
+  // #18 pede a BIBLIOTECA.
+  //
+  // O `configure` do flac 1.4.3 tem a opção exata (conferido no
+  // `configure.ac:360` do tarball): --disable-programs.
+  const ov = await readFile(path.join(ROOT, "config/package-overrides.mk"), "utf8");
+  assert.match(ov, /--disable-programs/,
+    "sem --disable-programs, o pacote flac instala `flac` e `metaflac`, que são GPL-2.0+");
+  // `override` com `=` e a lista INTEIRA: o `flac.mk` faz `FLAC_CONF_OPTS = …`
+  // (atribuição simples), e uma variável `override` IGNORA atribuição comum —
+  // um `+=` faria a receita ser descartada e o pacote perderia as opções dela.
+  assert.match(ov, /^override FLAC_CONF_OPTS = /m,
+    "tem de ser `override ... =` com a lista inteira, não `+=` (§12.7 ao contrário)");
+  for (const opt of ["--enable-cpplibs", "--disable-stack-smash-protection", "--disable-ogg"]) {
+    assert.ok(ov.includes(opt),
+      `a lista do override tem de repetir a opção padrão da receita: ${opt}`);
+  }
+});
+
 test("o squashfs NÃO tem FS_USERNS_MOUNT no kernel desta árvore", async () => {
   // A premissa da decisão, presa contra o fonte — não contra a memória. Sem a
   // árvore em cache o teste DIZ que não pode provar (R10), em vez de inventar.

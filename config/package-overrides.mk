@@ -283,3 +283,26 @@ endif
 # Conferir com:
 #   make -p -n | grep '^SDL2_MIXER_CONF_ENV'
 override SDL2_MIXER_CONF_ENV += SDL2_CONFIG=$(STAGING_DIR)/usr/bin/sdl2-config
+
+# ── flac: os binários `flac`/`metaflac` são GPL-2.0+ e ficam FORA ────────────
+#
+# O `libFLAC` é BSD-like e é o que os ports ligam (`libFLAC.so.8`). O mesmo
+# pacote instala os utilitários `flac` e `metaflac`, que são **GPL-2.0+** — e
+# a regra do §15 recusa GPL na imagem assinada.
+#
+# O `configure` do flac 1.4.3 tem a opção exata para isso (conferido no
+# `configure.ac:360` do tarball, não deduzido):
+#
+#   --disable-programs   Do not build and install flac and metaflac
+#
+# **`override` com `=` e a lista INTEIRA, não `+=`.** O `flac.mk:16` faz
+# `FLAC_CONF_OPTS = ...` (atribuição simples), e uma variável com `override`
+# ignora atribuição comum — um `+=` aqui faria o `flac.mk` ser descartado em
+# silêncio e o pacote perderia `--enable-cpplibs`/`--disable-ogg`. É a §12.7 ao
+# contrário: lá o risco era o `+=` ser apagado; aqui é o `=` da receita ser
+# ignorado. Quem mexer nisto confira com `make -p -n | grep '^FLAC_CONF_OPTS'`.
+override FLAC_CONF_OPTS = \
+	$(if $(BR2_INSTALL_LIBSTDCPP),--enable-cpplibs,--disable-cpplibs) \
+	--disable-stack-smash-protection \
+	--disable-programs \
+	$(if $(BR2_PACKAGE_LIBOGG),--with-ogg=$(STAGING_DIR)/usr,--disable-ogg)

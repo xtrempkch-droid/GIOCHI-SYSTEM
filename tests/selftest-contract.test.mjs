@@ -88,6 +88,64 @@ lib_existe() {
   }
 });
 
+test("o bloco das bibliotecas de port EXECUTA e distingue presente de ausente", async () => {
+  // O defeito que este teste existe para impedir é o do §12.34: `lib_existe`
+  // casa `$dir/$1.so*`, então passar o SONAME inteiro (`libsqlite3.so.0`) daria
+  // `libsqlite3.so.0.so*` — **todo mundo** apareceria ausente, e o WARN diria
+  // "falta libsqlite3" num aparelho que tem.
+  //
+  // Extrai o bloco real do selftest e roda em duas raízes falsas.
+  const texto = await read();
+  const ini = texto.indexOf("# ── as bibliotecas que os ports ASSUMEM");
+  const fim = texto.indexOf("bibliotecas de port", texto.indexOf("pass \"bibliotecas de port"));
+  assert.ok(ini > 0, "o bloco das bibliotecas de port precisa existir");
+  const corpo = texto.slice(ini, texto.indexOf("\nfi", texto.indexOf("ligue-as em config/portmaster.fragment")) + 3);
+  assert.ok(corpo.includes("PM_LIBS="), "não achei o bloco");
+
+  const rodar = (libs) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "selftest-pm-libs-"));
+    try {
+      execFileSync("mkdir", ["-p", path.join(dir, "usr/lib"), path.join(dir, "lib"),
+        path.join(dir, "pm")]);
+      // O bloco só roda quando há runtime de ports (é o desenho: imagem sem
+      // `GIOCHI_WITH_PORTMASTER` não deve avisar). O `pugwash` falso é o que
+      // faz o guarda passar sem `giochi-ports` no host.
+      writeFileSync(path.join(dir, "pm/pugwash"), "x");
+      for (const l of libs) writeFileSync(path.join(dir, "usr/lib", `${l}.so.0`), "x");
+      const script = `
+pass() { echo "PASS $*"; }
+warn() { echo "WARN $*"; }
+say()  { echo "     $*"; }
+lib_existe() {
+    for dir in "$RAIZ/usr/lib" "$RAIZ/lib"; do
+        if ls "$dir/$1".so* >/dev/null 2>&1; then return 0; fi
+    done
+    return 1
+}
+RAIZ="$1"
+PM_DIR="$RAIZ/pm"
+${corpo}
+`;
+      return execFileSync("sh", ["-c", script, "sh", dir], { encoding: "utf8" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const todas = ["libsqlite3", "libopenal", "libvorbis", "libogg", "libFLAC", "libmodplug"];
+  const comTudo = rodar(todas);
+  assert.match(comTudo, /PASS bibliotecas de port: as 6/,
+    `com as seis no lugar, o veredito tem de ser PASS. Saiu: ${comTudo}`);
+
+  // A prova que importa: faltando UMA, ele nomeia a que falta — e não as seis.
+  const semSqlite = rodar(todas.filter((l) => l !== "libsqlite3"));
+  assert.match(semSqlite, /WARN port pode não abrir — falta\(m\) 1 de 6/,
+    `faltando libsqlite3, o veredito tem de contar 1. Saiu: ${semSqlite}`);
+  assert.match(semSqlite, /libsqlite3/, "e tem de NOMEAR a que falta");
+  assert.doesNotMatch(semSqlite, /libopenal —/,
+    "e NÃO pode acusar as que estão presentes (o SONAME inteiro daria isso)");
+});
+
 test("a prova do harfbuzz não depende de readelf estar na imagem", async () => {
   const texto = await read();
   const inicio = texto.indexOf("HarfBuzz ligado no SDL2_ttf");

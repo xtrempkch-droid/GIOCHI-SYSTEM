@@ -78,3 +78,49 @@ BR2_PACKAGE_PYTHON3_XZ=y
 # O sandbox: namespace de mount/pid/rede + uid não privilegiado, para rodar
 # código de terceiro sem entregar o aparelho. `select BR2_PACKAGE_LIBCAP`.
 BR2_PACKAGE_BUBBLEWRAP=y
+
+# ── o que os ports ASSUMEM que o CFW tem (issue #18) ────────────────────────
+#
+# Um port não empacota o sistema inteiro: ele conta com as bibliotecas que todo
+# CFW de PortMaster traz (ArkOS, muOS, Knulli). Medido no X55 em 02/12/2026,
+# com o SuperTuxKart instalado:
+#
+#   $ ldd /user/ports/SuperTuxKart/supertuxkart | grep "not found"
+#           libcrypto.so.1.1 => not found     ← está no pacote dele
+#           libjpeg.so.62    => not found     ← está no pacote dele
+#           libopenal.so.1   => not found     ← só existia num runtime Qt
+#           libsqlite3.so.0  => not found     ← em lugar nenhum
+#
+# As duas primeiras o `.sh` do port resolve com `LD_LIBRARY_PATH` no
+# `libs/` dele. As duas últimas, não: o autor contou com o sistema, e não há
+# runtime do catálogo que as traga.
+#
+# A lista abaixo é a do pedido, não "duas e depois a próxima": cada ausente é
+# uma rodada de descobrir, compilar, gravar e testar. As medições de ausência
+# foram feitas no `target/` do build do r35s (`libogg`, `libvorbis`,
+# `libFLAC`, `libmodplug` = 0 arquivo; `libpng`, `libjpeg`, `libfreetype`,
+# `libasound`, `libstdc++`, `libz` = presentes, esses não precisam entrar).
+
+# `libsqlite3.so.0` — progresso de port, fila de download, `pm_dialog`.
+# Domínio público (o Buildroot chama de "blessing").
+BR2_PACKAGE_SQLITE=y
+
+# `libopenal.so.1` — áudio 3D. **LGPL-2.0+**, dinamicamente ligada: é a mesma
+# classe do `libasound` (LGPL-2.1) que a imagem já traz desde o §12.43. O `.so`
+# é substituível no aparelho, que é o que a LGPL exige — e é por isso que ela
+# não cai na regra do §15, que é sobre GPL/AGPL (derivado) e sobre payload com
+# binário GPL dentro.
+BR2_PACKAGE_OPENAL=y
+
+# `libvorbis.so.0` / `libogg.so.0` — som de port (OGG Vorbis).
+BR2_PACKAGE_LIBOGG=y
+BR2_PACKAGE_LIBVORBIS=y
+
+# `libFLAC.so.8` — idem, sem perda. O pacote `flac` também traz os binários
+# `flac`/`metaflac`, que são **GPL-2.0+**: o `--disable-programs` em
+# `config/package-overrides.mk` os tira, e sobra só a `libFLAC` (BSD-like).
+BR2_PACKAGE_FLAC=y
+
+# `libmodplug.so.1` — música de tracker (`.mod`, `.xm`, `.it`), que metade dos
+# ports de arcade usa. Domínio público.
+BR2_PACKAGE_LIBMODPLUG=y
