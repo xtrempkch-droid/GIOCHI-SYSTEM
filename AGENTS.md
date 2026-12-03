@@ -9967,6 +9967,46 @@ dela sempre prometeu.
   registrando a linha de comando; ver o port abrindo no aparelho é a prova final.
 - **`SDL_GAMECONTROLLERCONFIG`** e o resto do §29 seguem como estavam.
 
+### Matriz reduzida a dois aparelhos (02/12/2026, a pedido do dono do projeto)
+
+Quatro aparelhos × ~1 h 45 de build davam uma tarde por rodada. `r35s` e
+`powkiddy-x35h` saíram da matriz: `enabled: false` no `devices.json`, **e nada
+mais** — suporte, patches, DTS, `kernel-required.txt` e testes continuam
+inteiros, e eles voltam com `enabled: true`.
+
+```console
+$ node scripts/validate-devices.mjs
+  BUILD  qemu-aarch64     arm64  ready  QEMU AArch64 Virt
+  BUILD  powkiddy-x55     arm64  ready  Powkiddy X55
+  draft  powkiddy-x35s    arm64  draft  Powkiddy X35S
+  draft  powkiddy-x35h    arm64  ready  Powkiddy X35H
+  draft  r35s             arm64  ready  R35S
+  ...
+OK: 7 dispositivo(s), 2 habilitado(s) para build.
+```
+
+Duas decisões que ficam registradas:
+
+1. **`status` NÃO virou `draft`.** Ele registra um fato de hardware (a imagem
+   bootou naquele aparelho); `enabled` registra a escolha de construir agora.
+   Escrever `draft` num aparelho que bootou trocaria uma medição por uma
+   conveniência — o oposto do que este documento faz. Quem não constrói já
+   aparece como `draft` no `validate-devices`, que é o rótulo do operador.
+2. **Os dois caminhos de quem precisa buildá-los continuam funcionando**, e
+   foram medidos:
+
+   ```console
+   $ node scripts/list-devices.mjs --github-matrix --device r35s --allow-draft
+   {"include":[{"device":"r35s","name":"R35S","arch":"arm64", ...}]}
+
+   $ node scripts/list-devices.mjs --github-matrix --device all --allow-draft
+   qemu-aarch64 + powkiddy-x55      # `all` nunca puxa desligado
+   ```
+
+`tests/devices.test.mjs` ganhou o gate que fecha a classe: a coluna Status da
+tabela do §13 tem de bater com o `enabled` de cada aparelho, nos dois sentidos.
+Verificado por mutação (ligar o `r35s` só no JSON reprova nomeando a linha).
+
 ### O que fazer na próxima sessão
 
 ```bash
