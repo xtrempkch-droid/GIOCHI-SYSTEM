@@ -16,6 +16,7 @@ import "./firmware-required.test.mjs";
 import "./buttons-map.test.mjs";
 import "./cmdline.test.mjs";
 import "./rotacao-dt.test.mjs";
+import "./drm-orientation.test.mjs";
 import "./device-x35h.test.mjs";
 import "./device-generic-x64.test.mjs";
 import "./base-system.test.mjs";

@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **847/847 + 1 skip**, 81 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **858/858 + 1 skip**, 82 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 847 testes + 1 skip
+node tests/run-all.mjs                          # 858 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **847/847 + 1 skip**, em **81 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **858/858 + 1 skip**, em **82 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -610,6 +610,7 @@ ficaram fora da contagem.
 | `tests/defconfig-gate.test.mjs` | 4 | o `defconfig` do aparelho passa pelo `assert-config`: símbolo pedido não pode sumir em silêncio, e pacote que depende de fragmento não pode morar no defconfig |
 | `tests/fdt.test.mjs` | 11 | parse de DTB, gpio-keys, adc-joystick, `buttons.map`, truncado/ inválido |
 | `tests/cmdline.test.mjs` | 12 | cmdline da X55 idêntica à que bootou, console sem baud, `fbconRotate:0` ≠ ausente, `video=`, recusa de campo desconhecido |
+| `tests/drm-orientation.test.mjs` | 7 | a sonda das quatro fontes (§12.88, issue #22): a property DRM lida pelo nome de ABI, a enumeração nos ângulos certos (`left side up` = 270, invertida gira para o lado errado), o `rotation` do DT em **big-endian**, as três comparações com status ≠ 0, a cmdline só como aviso, o `--sysroot` obrigatório, e `fb0/rotate` **proibido** como fonte |
 | `tests/rotacao-dt.test.mjs` | 14 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**, e DTB declarado que não existe **falha** em vez de pular o contrato em silêncio); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
 | `tests/device-x35h.test.mjs` | 10 | identidade do aparelho: DTS próprio, ST7703 e não HX8394, sem rádio, patches existem, DTS herda o da X55, 16 botões sem `BTN_MODE` |
 | `tests/buttons-map.test.mjs` | 6 | mapa parseável, sem duplicata, 16 obrigatórios, exatamente 1 `OPCIONAL` (o `BTN_MODE`) |
@@ -6678,6 +6679,54 @@ cheia precisa girar sozinho. O sistema entrega a informação (DT → conector �
 `/etc/giochi/rotacao`), não o giro. Launcher, jogos e PortMaster são do
 `GIOCHI-APP`/`GIOCHI-GAMES`/engine — o pedido dos jogos está em
 `GIOCHI-ENGINE#11`, e o launcher já tem o caminho via `GIOCHI_ROTATE`.
+
+#### Medido no X55 em 03/12/2026: as quatro fontes, e o A/B que fecha a cadeia
+
+`scripts/drm-orientation-probe.{c,sh}` lê as **quatro** respostas para "para
+onde eu giro?" e diz se concordam. Com o DTB da imagem:
+
+```text
+conector 52  : connected
+  panel orientation = 2 "Left Side Up" → 270°
+fbcon/rotate : 3 (× 90 = 270°)
+DT rotation  : 270°  (/proc/device-tree/dsi@fe060000/panel@0/rotation)
+/etc/giochi/rotacao: graus=270 origem=dtb
+OK: DTB 270° = fbcon 3 = DRM 270° = contrato 270°.        exit 0
+```
+
+E com o **mesmo aparelho**, DTB trocado para `rotation = <90>` e reboot:
+
+```text
+  panel orientation = 3 "Right Side Up" → 90°
+fbcon/rotate : 1
+DIVERGE: o DTB diz 90° e /etc/giochi/rotacao diz 270° — contrato de build velho.
+                                                           exit 1
+```
+
+O A/B prova o que o documento afirmava por leitura de fonte: **a propriedade DRM
+e o fbcon seguem o device tree** (270 ↔ `Left Side Up`, 90 ↔ `Right Side Up`), e
+o contrato de build é o único que pode ficar para trás. O DTB original foi
+restaurado e reconferido com o mesmo probe (`OK … 270°`, `exit 0`).
+
+#### A propriedade DRM não tem arquivo em sysfs — e isso engana um app de verdade
+
+O `PortMaster` (instalado pela loja, `2026.11.17-0700`) detecta a orientação em
+três passos (`device_info.txt`, `detect_dynamic_orientation`):
+
+1. `fbcon=rotate:N` em `/proc/cmdline` — **sumiu**, porque foi removido de
+   propósito na §12.88;
+2. `/sys/class/drm/card*-*/panel_orientation` — **esse arquivo não existe**: a
+   orientação é uma *property* de conector, alcançável só por ioctl
+   (`drmModeObjectGetProperties`), como o probe acima faz;
+3. fallback: "o modo é retrato ⇒ 270°".
+
+Com a nossa imagem ele imprime `ORIENTATION: 270 deg` — **certo por sorte**,
+pelo terceiro caminho. Um DTB com `rotation = <90>` continuaria dando 270 ali, e
+o app giraria para o lado errado com a informação do sistema correta.
+
+Consequência para apps, e é o que o contrato resolve: ler
+`/etc/giochi/rotacao` (barato, sem ioctl) ou a property do conector; **não**
+deduzir de "é retrato" e **não** procurar arquivo em sysfs.
 
 #### `fb0/rotate` continua 0, e isso é correto
 

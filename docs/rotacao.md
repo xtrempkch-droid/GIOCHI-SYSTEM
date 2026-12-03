@@ -89,6 +89,9 @@ informação (DT → conector → `/etc/giochi/rotacao`), não o giro. O launche
 ## 6. Como conferir num aparelho
 
 ```sh
+# 0. as QUATRO fontes de uma vez, e o veredito
+bash scripts/drm-orientation-probe.sh powkiddy-x55 --run
+
 # 1. a fonte
 od -An -tx1 /proc/device-tree/*/panel*/rotation       # 00 00 01 0e = 270
 
@@ -101,6 +104,29 @@ cat /sys/class/graphics/fbcon/rotate
 # 4. o relatório completo
 giochi-selftest    # PASS/ WARN com o DTB, o fbcon e a armadilha do fb0/rotate
 ```
+
+O probe (`drm-orientation-probe`) imprime a propriedade DRM `panel orientation`,
+o `fbcon/rotate`, o `rotation` do DT e o `/etc/giochi/rotacao`, e **falha** (exit
+1) quando divergem. Medido no X55 em 03/12/2026 com o DTB da imagem:
+
+```text
+conector 52  : connected
+  panel orientation = 2 "Left Side Up" → 270°
+fbcon/rotate : 3 (× 90 = 270°)
+DT rotation  : 270°  (/proc/device-tree/dsi@fe060000/panel@0/rotation)
+/etc/giochi/rotacao: graus=270 origem=dtb
+OK: DTB 270° = fbcon 3 = DRM 270° = contrato 270°.
+```
+
+e com o DTB trocado para `rotation = <90>` (A/B, mesmo aparelho): `panel
+orientation = "Right Side Up"`, `fbcon/rotate = 1`, e o probe reprova o contrato
+velho com exit 1.
+
+**Não existe arquivo em sysfs para a orientação.** Ela é uma *property* de
+conector DRM, alcançável por ioctl (`drmModeObjectGetProperties`). Um app de
+verdade (o PortMaster) procura `/sys/class/drm/card*-*/panel_orientation`,
+não acha, e cai num fallback "modo retrato ⇒ 270°" — que acerta neste painel e
+erraria num DTB com `rotation = <90>`. Para app, use `/etc/giochi/rotacao`.
 
 O `giochi-selftest` compara os três e avisa quando o `fbcon/rotate` não casa
 com o DTB (cmdline antiga, override) ou quando `/etc/giochi/rotacao` está
