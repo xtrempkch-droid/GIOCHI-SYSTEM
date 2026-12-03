@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -181,6 +182,40 @@ test("todo device habilitado entra na matriz da própria arquitetura", async () 
     assert.ok(
       ids.includes(entry.id),
       `${entry.id} está habilitado no índice mas não entrou na matriz ${entry.arch}: ${ids}`,
+    );
+  }
+});
+
+test("a tabela do AGENTS §13 não mente sobre quem está habilitado", async () => {
+  // `ready` e `habilitado` são coisas diferentes e a tabela do §13 é onde as
+  // duas aparecem juntas — o lugar natural para elas se confundirem.
+  //
+  // Em 02/12/2026 `r35s` e `powkiddy-x35h` saíram da matriz (de quatro para
+  // dois aparelhos, ~2 h menos por rodada) e continuaram `ready`, porque o boot
+  // deles é fato medido. A tabela passou a dizer "desabilitado desde ...", e
+  // este teste exige que ela acompanhe o `devices.json` — sem ele, a próxima
+  // mudança de `enabled` deixa o documento descrevendo a matriz anterior, que
+  // é o defeito que já custou uma sessão inteira (§12.30 aplicado a doc).
+  const index = await loadIndex();
+  const texto = await readFile(path.join(ROOT, "AGENTS.md"), "utf8");
+  const inicio = texto.indexOf("## 13. Aparelhos");
+  assert.ok(inicio > 0, "não achei o §13 do AGENTS.md");
+  const fim = texto.indexOf("\n## ", inicio + 10);
+  const tabela = texto.slice(inicio, fim > 0 ? fim : texto.length);
+
+  for (const entry of index.devices) {
+    const linha = tabela
+      .split("\n")
+      .find((l) => l.startsWith(`| \`${entry.id}\``));
+    assert.ok(linha, `o §13 não tem linha para ${entry.id}`);
+    // A coluna Status é a quinta (ID, Pasta, SoC, Arch, Status, Falta).
+    const colunas = linha.split("|").map((c) => c.trim());
+    const status = colunas[5] ?? "";
+    const dizHabilitado = /habilitado/i.test(status) && !/desabilitado/i.test(status);
+    assert.equal(
+      dizHabilitado,
+      Boolean(entry.enabled),
+      `${entry.id}: devices.json diz enabled=${entry.enabled} e o §13 diz "${status}"`,
     );
   }
 });

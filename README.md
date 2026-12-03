@@ -22,12 +22,19 @@ O repositório foi desenhado para receber os dispositivos depois: cada alvo vive
 | --- | --- | --- | --- |
 | `qemu-aarch64` | arm64 | ready | habilitado |
 | `powkiddy-x55` | arm64 | ready | habilitado |
-| `r35s` | arm64 | ready | habilitado |
-| `powkiddy-x35s` / `powkiddy-x35h` | arm64 | draft | desabilitado |
+| `r35s` / `powkiddy-x35h` | arm64 | ready | **desabilitado** |
+| `powkiddy-x35s` | arm64 | draft | desabilitado |
 | `steamdeck` / `generic-x64` | x86_64 | draft | desabilitado |
 | `_template` | — | template | não listado |
 
 A lista oficial é [`device/devices.json`](./device/devices.json). A pasta `qemu-aarch64` é um alvo virtual para validar o pipeline; ela não representa hardware final.
+
+**`Estado` e `Build` são coisas diferentes.** `ready` = a imagem bootou naquele
+aparelho (medição). `habilitado` = entra na matriz de CI agora (operação). O
+`r35s` e o `powkiddy-x35h` bootaram e continuam `ready`, mas saíram da matriz em
+02/12/2026 para o build levar ~2 h a menos: quatro aparelhos × ~1 h 45 viravam
+uma tarde por rodada. Para construí-los, `enabled: true` naquele aparelho ou
+`--device <id>` no dispatch do Actions.
 
 ## Estrutura do repositório
 

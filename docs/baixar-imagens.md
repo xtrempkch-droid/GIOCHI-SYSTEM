@@ -36,8 +36,8 @@ Actions, que some em 14 dias e pede conta.
 | `giochi-system-<aparelho>-SHA256SUMS` | hashes dos arquivos do build (`Image`, `rootfs.ext4`, `idbloader.img`, DTB, `build-info.txt`) |
 
 Todo asset leva o aparelho no nome — `SHA256SUMS`, `Image` e `build-info.txt`
-existem nos quatro, e um nome sem o aparelho mostraria o arquivo de um como se
-fosse de todos.
+existem em **todo** aparelho construído (hoje dois), e um nome sem o aparelho
+mostraria o arquivo de um como se fosse de todos.
 
 **O hash do `.gz` não está em lugar nenhum, e isso é de propósito:** o gzip não é
 reprodutível (carrega mtime), então o hash publicado é o do **conteúdo**. Ele é o
@@ -100,7 +100,7 @@ aquele exige recompilar tudo (1–2 h).
 
 Se você já sabe que vai querer a imagem publicada, é mais direto pedir no próprio
 build: **Actions** → **Build Giochi System ARM64** → Run workflow →
-`publicar_release: true`. Aí a publicação acontece assim que os quatro aparelhos
+`publicar_release: true`. Aí a publicação acontece assim que os dois aparelhos
 compilarem, sem um segundo passo.
 
 > **Cuidado com o `cancel-in-progress`.** Um push em `device/`, `config/` ou

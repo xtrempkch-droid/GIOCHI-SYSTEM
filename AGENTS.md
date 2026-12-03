@@ -115,9 +115,18 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 - Estrutura de repositório, `.gitignore`, `.gitattributes`, licença MIT.
 - `device/devices.json` como fonte da verdade da lista **e** da matriz de CI.
 - `device.json` por aparelho, validado por schema em `scripts/lib/devices.mjs`.
-- 7 aparelhos registrados, **4 habilitados**: `qemu-aarch64`, **`powkiddy-x55`**
-  (release, 14/11/2026), **`r35s`** (15/11/2026) e **`powkiddy-x35h`**
-  (17/11/2026, para a equipe do OS). Os outros 3 são drafts sem defconfig.
+- 7 aparelhos registrados, **2 habilitados** (desde 02/12/2026): `qemu-aarch64`
+  e **`powkiddy-x55`** (release, 14/11/2026). `r35s` (15/11/2026) e
+  `powkiddy-x35h` (17/11/2026) **bootaram em hardware** e continuam `ready` no
+  `device.json` — o que mudou foi só `enabled: false`, que os tira da matriz.
+  Os outros 3 são drafts sem defconfig.
+
+  **Por que `status` não virou `draft` junto:** `status` registra um **fato de
+  hardware** (aquela imagem bootou naquele aparelho), `enabled` registra uma
+  **decisão de operação** (entra na matriz agora). Escrever `draft` num aparelho
+  que bootou seria trocar uma medição por uma conveniência — e este documento
+  existe justamente para não fazer isso. O `validate-devices` já imprime
+  `draft` para quem não constrói, que é o rótulo que o operador precisa ver.
 - Buildroot fixado em **2025.02** (`buildroot.version`, LTS). Subiu de 2024.02 em
   13/11/2026 para ter glibc 2.41 — ver §12.66, que também registra as duas
   armadilhas silenciosas que o upgrade trouxe.
@@ -151,7 +160,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **807/807 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **808/808 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -524,7 +533,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 807 testes + 1 skip
+node tests/run-all.mjs                          # 808 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -575,7 +584,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **807/807 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **808/808 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -583,7 +592,7 @@ ficaram fora da contagem.
 
 | Arquivo | Testes | Cobre |
 | --- | --- | --- |
-| `tests/devices.test.mjs` | 13 | índice, schema, pastas com espaço, matriz, draft habilitado, `allowDraft` por id vs `all`, mensagem de recusa |
+| `tests/devices.test.mjs` | 16 | índice, schema, pastas com espaço, matriz, draft habilitado, `allowDraft` por id vs `all`, mensagem de recusa, e a tabela do §13 do AGENTS batendo com o `enabled` de cada aparelho (`ready` ≠ `habilitado`) |
 | `tests/assert-config.test.mjs` | 12 | símbolo que sobrevive, desaparece, cai `=y`→`=m`, pedido-desligado-veio-ligado, `allow-drop`, aspas |
 | `tests/busybox-config.test.mjs` | 7 | o terceiro Kconfig da árvore, que não tinha gate nenhum: applet que existe, applet renomeado (§12.16) e applet impossível (`depends on`) |
 | `tests/defconfig-gate.test.mjs` | 4 | o `defconfig` do aparelho passa pelo `assert-config`: símbolo pedido não pode sumir em silêncio, e pacote que depende de fragmento não pode morar no defconfig |
@@ -6121,13 +6130,21 @@ que a contagem e o nome sejam os certos. Verificado por mutação: trocar
 
 | ID | Pasta | SoC | Arch | Status | Falta |
 | --- | --- | --- | --- | --- | --- |
-| `qemu-aarch64` | `qemu-aarch64/` | virtual | arm64 | **ready** | nada — é o smoke test do pipeline |
-| `powkiddy-x55` | `powkiddy x55/` | RK3566 | arm64 | **ready (habilitado)** | **boota com tela, áudio, Wi-Fi, BT e 16 botões + 4 eixos**; alvo da build de release desde 14/11/2026 — a interface de jogos é do `Giochi app` e entra por overlay |
+| `qemu-aarch64` | `qemu-aarch64/` | virtual | arm64 | **ready (habilitado)** | nada — é o smoke test do pipeline, e roda em todo push |
+| `powkiddy-x55` | `powkiddy x55/` | RK3566 | arm64 | **ready (habilitado)** — o único handheld da matriz | **boota com tela, áudio, Wi-Fi, BT e 16 botões + 4 eixos**; alvo da build de release desde 14/11/2026 — a interface de jogos é do `Giochi app` e entra por overlay |
 | `powkiddy-x35s` | `powkiddy x35s/` | **RK3566** | arm64 | draft | DTS (compartilha com o X35H) e build |
-| `powkiddy-x35h` | `powkiddy x35h/` | **RK3566** | arm64 | **ready (habilitado)** | **boota com tela 640x480, `usb0` e SSH**. Liberado em 17/11/2026 para a equipe do OS. Defeito conhecido e não resolvido: a tela não acende em alguns boots frios (§31) — diagnóstico por `scripts/panel-diag.sh --log`. Falta o launcher, o teste A/B de cartão e a faixa dos eixos |
-| `r35s` | `r35s/` | RK3326 | arm64 | **ready (habilitado)** | **BOOTOU em 06/11/2026 e testado por SSH**: tela 640x480, `r36s_Gamepad` com 16 botões + 4 eixos, áudio (`rk817_int`, `Playback Mux = HP` — §12.68), bateria, térmica e GPU (§12.51). Habilitado em 15/11/2026 para a rodada de validação do som |
+| `powkiddy-x35h` | `powkiddy x35h/` | **RK3566** | arm64 | ready, **desabilitado desde 02/12/2026** | **boota com tela 640x480, `usb0` e SSH**. Liberado em 17/11/2026 para a equipe do OS. Defeito conhecido e não resolvido: a tela não acende em alguns boots frios (§31) — diagnóstico por `scripts/panel-diag.sh --log`. Falta o launcher, o teste A/B de cartão e a faixa dos eixos |
+| `r35s` | `r35s/` | RK3326 | arm64 | ready, **desabilitado desde 02/12/2026** | **BOOTOU em 06/11/2026 e testado por SSH**: tela 640x480, `r36s_Gamepad` com 16 botões + 4 eixos, áudio (`rk817_int`, `Playback Mux = HP` — §12.68), bateria, térmica e GPU (§12.51). Habilitado em 15/11/2026 para a rodada de validação do som |
 | `steamdeck` | `steamdeck/` | x86_64 | x86_64 | draft | kernel, firmware, áudio, Wi-Fi, controle |
 | `generic-x64` | `generic-x64/` | x86_64 | x86_64 | draft | **nunca compilado**; `pc_x86_64_efi_defconfig` declarado para permitir dispatch com `allow_draft` |
+
+**`ready` e `habilitado` são coisas diferentes** — e a confusão custa uma tarde.
+`ready` diz que a imagem **bootou naquele aparelho** (medição, não muda sem uma
+nova medição). `enabled` diz que ele **entra na matriz de CI agora** (operação).
+Em 02/12/2026 `r35s` e `powkiddy-x35h` saíram da matriz por tempo de build — de
+quatro para dois aparelhos, ~2 h a menos por rodada — e **continuam `ready`**,
+porque o boot deles é fato registrado (§13-B, §3). Quem quiser buildá-los usa
+`enabled: true` ou `ALLOW_DRAFT=1`/`--device` no dispatch.
 
 **X35H e X35S são RK3566** (4× A55, Mali-G52) — não RK3326. O `AGENTS.md`
 dizia o contrário e estava errado; a fonte é o `device.conf` **medido** no
@@ -7233,7 +7250,7 @@ O cartão em `/dev/sdd` tem a imagem do R35S de `0bd9383`, **sem** as fontes.
 ### Como retomar
 
 ```bash
-node scripts/validate-devices.mjs       # 7 devices, 3 habilitados
+node scripts/validate-devices.mjs       # 7 devices, 2 habilitados
 node tests/run-all.mjs                  # 552/552 + 1 skip
 GIOCHI_SYSTEM_KEEP_WORK=1 bash scripts/build-in-container.sh powkiddy-x55
 bash scripts/build-in-container.sh --sd-image powkiddy-x55
@@ -9953,7 +9970,7 @@ dela sempre prometeu.
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 807/807 + 1 skip
+node tests/run-all.mjs          # 808/808 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 
