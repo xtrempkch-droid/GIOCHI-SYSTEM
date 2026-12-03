@@ -6728,6 +6728,29 @@ Consequência para apps, e é o que o contrato resolve: ler
 `/etc/giochi/rotacao` (barato, sem ioctl) ou a property do conector; **não**
 deduzir de "é retrato" e **não** procurar arquivo em sysfs.
 
+#### A captura do scanout, com um app de verdade desenhando
+
+Com a GUI do PortMaster no ar, capturando o framebuffer **ativo por DRM**
+(`drmModeGetCrtc` + `MAP_DUMB`; `/dev/fb0` não serve, porque com um cliente KMS
+master o fbdev emulation não reflete o scanout):
+
+```text
+crtc 50: fb 55 720x1280 bpp=32 pitch=2880
+captura: 720x1280 · 15 bandas de texto HORIZONTAIS, altura mediana 16 px
+  banda y=45..63   → 665 px de largura
+  banda y=251..268 → 251 px
+  banda y=322..343 → 193 px
+```
+
+Bandas horizontais num buffer de 720 de largura ⇒ o app compõe **para o buffer
+retrato**. Se compusesse paisagem (1280) e girasse, as linhas sairiam verticais
+no buffer. Segurado em paisagem, é o "desenho existe, está nítido e está
+deitado" — o sintoma que a issue #22 descreve.
+
+O console não sofre disso porque o fbcon gira em software; no KMS não há giro
+para framebuffer linear (VOP2: só Cluster/AFBC aceita 90/270). **Cada app de
+tela cheia gira o próprio conteúdo**; o sistema entrega a informação.
+
 #### `fb0/rotate` continua 0, e isso é correto
 
 `/sys/class/graphics/fb0/rotate` é o `var.rotate` do fbdev (`fbsysfs.c`), não a
