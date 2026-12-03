@@ -54,7 +54,13 @@ CAIXA="${GIOCHI_RELOGIO_DIR:-/user/.giochi}"
 RELOGIO_ARQ="$CAIXA/relogio"
 ESTADO_ARQ="${GIOCHI_RELOGIO_ESTADO:-/run/giochi/relogio}"
 NTP_SERVIDOR="${GIOCHI_NTP_SERVIDOR:-pool.ntp.org}"
-NTP_TENTATIVAS="${GIOCHI_NTP_TENTATIVAS:-8}"
+# Prazo MÁXIMO do `ntpd -q -n`, em segundos. Não é "número de tentativas":
+# o `-q` do busybox já é tentativa única. Doze porque o próprio busybox arma
+# `alarm(10)` esperando a primeira resposta (`networking/ntpd.c`); um prazo
+# menor que isso mataria a tentativa na janela em que um servidor lento-mas-bom
+# ainda responderia. Quem não responde em 10 s sai sozinho com SIGALRM
+# (`exit 142`), então o caso ruim continua custando 10 s, não 12.
+NTP_PRAZO="${GIOCHI_NTP_PRAZO:-12}"
 
 PISO_ANO="${GIOCHI_RELOGIO_PISO_ANO:-$(sed -n 's/^built_at_utc=\([0-9]\{4\}\)-.*/\1/p' /etc/giochi/build-info.txt 2>/dev/null | head -1)}"
 [ -n "$PISO_ANO" ] || PISO_ANO=2024
@@ -145,6 +151,17 @@ restaurar_do_arquivo() {
 # O `-g` não existe neste busybox — a usage é
 # `ntpd [-dnqNw] [-S PROG] [-p PEER]...` —, então não há atalho: `-n` é o que
 # muda o comportamento.
+#
+# Com `-n` o prazo passou a importar, e ele foi medido no busybox 1.37.0 (o
+# mesmo da imagem), em container Alpine:
+#
+#   ntpd -q -n -p <servidor bom>     -> exit 0   em 2,0 s
+#   ntpd -q -n -p <peer inalcançável> -> "Alarm clock", exit 142, em 10,0 s
+#   ... com `timeout 6` -> exit 143 em 6,0 s (o timeout mata antes)
+#
+# Ou seja: um `timeout 8` corta a tentativa entre 8 e 10 s, que é exatamente
+# a faixa em que um servidor lento-mas-bom ainda acertaria. Com 12 s o prazo
+# é rede de segurança, não concorrente do alarme do busybox.
 sincronizar_ntp() {
     command -v ntpd >/dev/null 2>&1 || {
         log "sem ntpd na imagem (CONFIG_NTPD no common.busybox.fragment)"
@@ -158,13 +175,13 @@ sincronizar_ntp() {
         log "sem rota default — NTP não roda (o arquivo e o RTC continuam valendo)"
         return 1
     }
-    if timeout "$NTP_TENTATIVAS" ntpd -q -n -p "$NTP_SERVIDOR" >/dev/null 2>&1; then
+    if timeout "$NTP_PRAZO" ntpd -q -n -p "$NTP_SERVIDOR" >/dev/null 2>&1; then
         relogio_plausivel || { log "ntpd disse ok e o ano continua implausível"; return 1; }
         log "relógio acertado por NTP ($NTP_SERVIDOR): $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
         FONTE="ntp"
         return 0
     fi
-    log "NTP não respondeu em ${NTP_TENTATIVAS}s — sigo com o que havia"
+    log "NTP não respondeu em ${NTP_PRAZO}s — sigo com o que havia"
     return 1
 }
 

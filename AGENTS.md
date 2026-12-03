@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **845/845 + 1 skip**, 81 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **846/846 + 1 skip**, 81 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 845 testes + 1 skip
+node tests/run-all.mjs                          # 846 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **845/845 + 1 skip**, em **81 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **846/846 + 1 skip**, em **81 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -636,7 +636,7 @@ ficaram fora da contagem.
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
-| `tests/rtc-clock.test.mjs` | 22 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, e a assimetria `start`/`stop` |
+| `tests/rtc-clock.test.mjs` | 23 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, a assimetria `start`/`stop`, e o `-n` do busybox com o prazo de 12 s — que um `timeout 8` cortava na janela de 10 s (§12.80) |
 | `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 | `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
 
@@ -5698,8 +5698,12 @@ memória, não relógio.
 | 3 | o RTC | hardware | `rtc` |
 
 A ordem é por **custo de espera**, não por qualidade: o arquivo é instantâneo, o
-NTP custa até **8 s** de boot (`timeout 8` em volta do `ntpd -q -n`, que sai
-assim que acerta), o RTC já foi lido pelo kernel antes do userspace.
+NTP custa ~2 s quando acerta (medido: `ntpd -q -n` contra servidor bom, exit 0
+em **2,0 s**) e até **10 s** quando não há resposta — o próprio busybox sai com
+`alarm(10)`/`exit 142` nesse caso. O `timeout` do script é 12 s de propósito:
+prazo menor que 10 s cortaria a tentativa na faixa em que um servidor
+lento-mas-bom ainda responderia, e o defeito seria silencioso (`fonte=rtc` para
+sempre). O RTC já foi lido pelo kernel antes do userspace.
 
 O NTP só roda quando `ip route` mostra `default` — sem rota ele nem tenta, e o
 log diz isso. É o que impede 8 s de espera em todo boot de aparelho offline, que
@@ -5746,6 +5750,31 @@ DEPOIS de escrever a hora; aí a checagem mede o resultado, não a intenção.
 O `-g` não existe neste busybox (`ntpd [-dnqNw] [-S PROG] [-p PEER]...`), então
 não há atalho. O teste `SEM -n o MESMO fake daemoniza e a checagem vê 2017`
 prende a regressão: a única diferença entre os dois casos é o `-n`.
+
+#### Com `-n`, o prazo passou a importar — e o `timeout 8` cortava a janela boa
+
+O prazo era 8 s porque, com o `ntpd` daemonizando, ele nunca era exercitado: o
+pai voltava na hora. Com `-n` ele é o que separa "esperei o suficiente" de
+"matei a tentativa". Medido no busybox 1.37.0 (o mesmo da imagem), em container
+Alpine:
+
+```text
+ntpd -q -n -p <servidor bom>       -> exit 0   em  2,0 s
+ntpd -q -n -p <peer inalcançável>  -> "Alarm clock", exit 142, em 10,0 s
+... com `timeout 6`                -> exit 143 em  6,0 s   (o timeout mata)
+```
+
+O próprio busybox arma `alarm(10)` para a primeira resposta
+(`networking/ntpd.c`) e, depois dela, `alarm(50)` para terminar de sincronizar.
+Um prazo de 8 s mataria a tentativa **entre 8 e 10 s** — exatamente a faixa em
+que um servidor lento-mas-bom ainda acertaria, e o sintoma seria o pior: o NTP
+nunca funcionaria e o estado ficaria `fonte=rtc` sem erro nenhum. O padrão
+passou a **12 s**; no caso ruim nada muda, porque quem desiste em 10 s é o
+`ntpd` e não o `timeout`.
+
+`tests/rtc-clock.test.mjs` executado o script de verdade prende as duas pontas:
+ele lê o prazo que chegou ao `timeout` e exige `> 10`. Verificado por mutação
+(voltar para 8 reprova com a mensagem da janela de 10 s).
 
 **Fica pendente, de propósito:** numa imagem limpa em que o Wi-Fi ainda não
 associou, `sincronizar_ntp` sai por "sem rota default" e nada tenta de novo
@@ -10571,7 +10600,7 @@ chutada.
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 845/845 + 1 skip
+node tests/run-all.mjs          # 846/846 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 
@@ -10631,7 +10660,7 @@ fato) e saem da matriz por `enabled: false` (§13).
 ### O estado verificado desta rodada
 
 ```text
-suíte              845/845 + 1 skip, 81 arquivos
+suíte              846/846 + 1 skip, 81 arquivos
 CI (6f77ed5)       Validate OK · Build x55 OK · Build qemu-aarch64 OK
 artefato           giochi-system-powkiddy-x55, 172 MB
 /user no ext4      apps config games home musica ports + LEIA-ME.txt   (debugfs)

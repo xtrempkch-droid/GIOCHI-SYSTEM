@@ -332,7 +332,14 @@ exit 1
 `,
   );
   chmodSync(path.join(dir, "bin/ntpd"), 0o755);
-  writeFileSync(path.join(dir, "bin/timeout"), "#!/bin/sh\nshift\nexec \"$@\"\n");
+  writeFileSync(
+    path.join(dir, "bin/timeout"),
+    `#!/bin/sh
+echo "timeout $1" >>"${chamadas}"
+shift
+exec "$@"
+`,
+  );
   chmodSync(path.join(dir, "bin/timeout"), 0o755);
   writeFileSync(
     path.join(dir, "bin/ip"),
@@ -454,6 +461,29 @@ test("SEM -n o MESMO fake daemoniza e a checagem vê 2017 — a regressão", () 
     const saida = c.roda("start");
     assert.match(saida, /ntpd disse ok e o ano continua implausível/, `saída: ${saida}`);
     assert.match(c.agora(), /^2017-/, "o filho do fake ainda não acertou quando a checagem roda");
+  } finally {
+    c.limpar();
+  }
+});
+
+test("o prazo do ntpd passa da janela de 10 s do busybox (senão mata a tentativa boa)", () => {
+  // Medido no busybox 1.37.0 — o mesmo da imagem — em container Alpine:
+  //   ntpd -q -n -p <servidor bom>      -> exit 0 em 2,0 s
+  //   ntpd -q -n -p <peer inalcançável> -> "Alarm clock", exit 142, em 10,0 s
+  // O próprio busybox arma `alarm(10)` esperando a primeira resposta
+  // (`networking/ntpd.c`). Um prazo menor que 10 s mata a tentativa na faixa
+  // em que um servidor lento-mas-bom ainda acertaria — e o defeito seria
+  // silencioso: o NTP "nunca funciona" e o estado fica `fonte=rtc`.
+  const c = montaRelogio({ anoFalso: "2017" });
+  try {
+    const saida = c.roda("start");
+    const linha = c.chamadas().split("\n").find((l) => l.startsWith("timeout "));
+    assert.ok(linha, `o script tem de chamar o timeout; chamadas: ${c.chamadas()}`);
+    const prazo = Number(linha.split(" ")[1]);
+    assert.ok(
+      prazo > 10,
+      `prazo de ${prazo}s corta a janela de 10s do busybox — use 12; saída: ${saida}`,
+    );
   } finally {
     c.limpar();
   }

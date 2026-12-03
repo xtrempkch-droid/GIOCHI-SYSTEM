@@ -258,6 +258,11 @@ boot seguinte (`CONFIG_RTC_HCTOSYS=y`). Desde 02/12/2026 ele também **acerta**:
 | `ntpd -q -n -p pool.ntp.org` | quando não deu, e há rota default | `CONFIG_NTPD` no busybox; `-n` porque sem ele o busybox daemoniza e o `-q` devolve 0 antes de acertar; UDP, não TLS |
 | o RTC | o que o kernel já leu | hardware |
 
+O `ntpd` roda sob `timeout 12` (era 8): o busybox arma `alarm(10)` para a
+primeira resposta (`networking/ntpd.c`), e um prazo menor mataria a tentativa
+justamente na faixa em que um servidor lento ainda acertaria — sem erro, só com
+`fonte=rtc` para sempre. Sem resposta, quem desiste em 10 s é o próprio `ntpd`.
+
 **Por que isso virou issue (#16):** medido no aparelho, `date` mostrando
 **2017** e todo download HTTPS falhando com
 
