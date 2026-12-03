@@ -285,12 +285,46 @@ cat > "$PKG/retroarch/bin/retroarch.cfg" <<'CFG'
 input_driver = "sdl2"
 input_joypad_driver = "sdl2"
 
-# ## video_driver = kms
+# ## video_driver = glcore  (NÃO é "kms")
 #
-# O driver de vídeo do RetroArch com EGL/KMS chama-se **`kms`**. `kmsdrm` NÃO
-# existe como nome (`Couldn't find any video driver named "kmsdrm"`), embora
-# seja o nome do backend do SDL2 — a confusão é natural e custa uma sessão.
-video_driver = "kms"
+# Medido no X55 em 03/12/2026, com o binário deste build rodando no aparelho:
+#
+#   [ERROR] Couldn't find any video driver named "kms"
+#   [INFO] Available video drivers are:
+#   [INFO]   glcore
+#   [INFO]   gl
+#   [INFO]   sdl2
+#   [INFO]   null
+#
+# Ou seja: **`kms` não existe** nesta build, e `kmsdrm` também não (é o nome do
+# backend do SDL2). A versão anterior deste arquivo dizia `kms` e o RetroArch
+# imprimia ERROR em todo start, caindo no primeiro da lista por acaso. O driver
+# que usa EGL+KMS aqui é o **`glcore`** — é ele que a inicialização escolhe, e
+# é ele que a medição de rotação abaixo usou.
+video_driver = "glcore"
+
+# ## video_rotation NÃO gira nesta pilha (medido)
+#
+# O binário tem `video_rotation` (0..3) e o `gl3_set_rotation` existe, então a
+# conclusão óbvia seria "basta pôr 1 ou 3". Medido no X55: **não gira**.
+#
+#   rot=0 → conteúdo 720x540 (42% da tela), texto horizontal no buffer
+#   rot=1 → conteúdo 720x960 (75%)
+#   rot=2 → 720x540
+#   rot=3 → 720x960
+#   rot=1 vs rot=3: 0,0% de diferença nos pixels
+#   rot=1 vs rot=2: 54,8% de diferença
+#
+# As duas metades de 90° dão a MESMA imagem: o que muda é só o viewport
+# (`video_driver.c`: `retroarch_get_rotation() % 2` troca largura por altura).
+# O texto continua **horizontal no buffer** em todos os casos — deitado para
+# quem segura o aparelho em paisagem. Não há chave de configuração que resolva:
+# a rotação de 90° no glcore depende de shader (`shader_glsl.c` passa o valor
+# como uniform), e sem shader ela não é aplicada.
+#
+# Consequência, e é a mesma do PortMaster e dos jogos (§12.88): **cada app de
+# tela cheia gira o próprio conteúdo**. O sistema entrega a informação em
+# `/etc/giochi/rotacao`; o RetroArch não a consome.
 
 # O resto fica no default do RetroArch; estas três linhas existem porque os
 # defaults não servem NESTE ambiente (sandbox sem tty) e não têm como ser

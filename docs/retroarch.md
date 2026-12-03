@@ -191,7 +191,7 @@ funciona** e o binário **sai** logo depois.
 | --- | --- | --- |
 | `input_driver` | **`sdl2`** | sem UDEV o default é `linuxraw`, que exige terminal controlador; o `giochi-ports` roda com `bwrap --new-session`, que o remove |
 | `input_joypad_driver` | **`sdl2`** | mesmo motivo; o `sdl2` já está compilado e tem KMSDRM |
-| `video_driver` | **`kms`** | `kmsdrm` **não existe** no RetroArch (`Couldn't find any video driver named "kmsdrm"` — é o nome do backend do **SDL2**) e cai silenciosamente no primeiro da lista |
+| `video_driver` | **`glcore`** | medido no X55 em 03/12/2026: `kms` **não existe** neste build (`Could not find any video driver named "kms"`) e `kmsdrm` também não (é o nome do backend do **SDL2**). Os drivers registrados são `glcore`, `gl`, `sdl2`, `null`, e o que usa EGL/KMS é o `glcore` |
 
 O `r2` do tarball leva `retroarch/bin/retroarch.cfg` com as três linhas, e o
 dispatcher passa esse arquivo com `--appendconfig` **antes** dos argumentos do
@@ -202,7 +202,38 @@ em `$HOME/.config/retroarch/retroarch.cfg`.
 ```console
 $ ssh root@10.55.0.2 'retroarch --menu --verbose 2>&1 | grep -E "Input|Fatal"'
 [INFO] [Input] Found input driver: "sdl2".
+[INFO] [GLCore] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[INFO] [GLCore] Version: OpenGL ES 3.1 Mesa 24.0.9.
+[INFO] [KMS] New FB: 720x1280 (stride: 2880).
 ```
+
+### `video_rotation` não gira o conteúdo — medido
+
+O binário tem `video_rotation` (0..3) e o `gl3_set_rotation` existe, então a
+conclusão óbvia seria "basta pôr 1 ou 3". **Não gira.** Medido no X55 em
+03/12/2026, com o menu RGUI e captura do framebuffer ativo por DRM:
+
+| `video_rotation` | conteúdo no buffer 720x1280 | ocupação | texto |
+| --- | --- | --- | --- |
+| 0 | 720x540 | 42% | horizontal |
+| 1 | 720x960 | 75% | horizontal |
+| 2 | 720x540 | 42% | horizontal |
+| 3 | 720x960 | 75% | horizontal |
+
+E `rot=1` vs `rot=3` dá **0,0% de diferença** nos pixels (comparação amostrada
+de 14 400 pontos), enquanto `rot=1` vs `rot=2` dá 54,8%. As duas metades de 90°
+produzem a mesma imagem: o que muda é só o **viewport**
+(`video_driver.c`: `retroarch_get_rotation() % 2` troca largura por altura). O
+texto continua horizontal no buffer — deitado para quem segura o aparelho em
+paisagem.
+
+A rotação de 90° no `glcore` depende de **shader** (`shader_glsl.c` passa o
+valor como uniform); sem shader ela não é aplicada. Consequência: **o RetroArch
+não consome `/etc/giochi/rotacao`**, como o PortMaster e os jogos — cada app de
+tela cheia gira o próprio conteúdo (§12.88).
+
+Por isso o `retroarch.cfg` do pacote **não** fixa `video_rotation`: fixá-lo daria
+a impressão de que o problema está resolvido.
 
 Se um dia o `linuxraw` for necessário (não há motivo hoje), ele exige
 `/dev/tty0` explícito **e** o `bwrap` sem `--new-session` nos ports libretro —

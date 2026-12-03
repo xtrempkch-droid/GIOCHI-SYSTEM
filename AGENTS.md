@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **858/858 + 1 skip**, 82 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **859/859 + 1 skip**, 82 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 858 testes + 1 skip
+node tests/run-all.mjs                          # 859 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **858/858 + 1 skip**, em **82 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **859/859 + 1 skip**, em **82 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -639,7 +639,7 @@ ficaram fora da contagem.
 | `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
 | `tests/rtc-clock.test.mjs` | 23 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, a assimetria `start`/`stop`, e o `-n` do busybox com o prazo de 12 s — que um `timeout 8` cortava na janela de 10 s (§12.80) |
 | `tests/giochi-net.test.mjs` | 18 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL), e o **gancho do relógio** (`--usb`/`--wifi` que provam a internet chamam o `S50hwclock`; os que falham não chamam, e a ordem é depois da prova) |
-| `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
+| `tests/retroarch-runtime.test.mjs` | 13 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED, e **`video_driver = glcore`** com `kms`/`kmsdrm` proibidos + a medição de que `video_rotation` não gira (§12.88) |
 
 ## 10-A. O sistema base — acesso antes de interface
 
@@ -5521,7 +5521,7 @@ Duas armadilhas de NOME, e a segunda custa uma sessão:
 | Chave | Valor | O que acontece com o outro |
 | --- | --- | --- |
 | `input_driver` / `input_joypad_driver` | **`sdl2`** | `linuxraw` → "Cannot initialize input driver" e o binário sai |
-| `video_driver` | **`kms`** | `kmsdrm` **não existe** (`Couldn't find any video driver named "kmsdrm"`) e cai no primeiro da lista |
+| `video_driver` | **`glcore`** | medido no X55 em 03/12/2026: `kms` **não existe** neste build (`Could not find any video driver named "kms"`) e `kmsdrm` também não. Registrados: `glcore`, `gl`, `sdl2`, `null` — e o que usa EGL/KMS é o `glcore` |
 
 O `r2` do tarball leva `retroarch/bin/retroarch.cfg` com as três chaves, e o
 dispatcher o passa por `--appendconfig` **antes** dos argumentos do port — um
@@ -6750,6 +6750,50 @@ deitado" — o sintoma que a issue #22 descreve.
 O console não sofre disso porque o fbcon gira em software; no KMS não há giro
 para framebuffer linear (VOP2: só Cluster/AFBC aceita 90/270). **Cada app de
 tela cheia gira o próprio conteúdo**; o sistema entrega a informação.
+
+#### O RetroArch: `video_rotation` existe, é aceito e NÃO gira (medido)
+
+Instalado em `/user/retroarch` (GPL fora da imagem, §15) e rodado no X55 com o
+menu RGUI. Ele acha o caminho de vídeo certo:
+
+```text
+[INFO] [GLCore] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[INFO] [GLCore] Version: OpenGL ES 3.1 Mesa 24.0.9.
+[INFO] [KMS] New FB: 720x1280 (stride: 2880).
+```
+
+Mas o nome do driver no `retroarch.cfg` estava **errado** e isso passava
+despercebido: o arquivo dizia `video_driver = "kms"`, e o log responde
+
+```text
+[ERROR] Couldn't find any video driver named "kms"
+[INFO] Available video drivers are: glcore, gl, sdl2, null
+[WARN] Going to default to first video driver...
+```
+
+Ele caía no `glcore` **por acaso**, com ERROR impresso em todo start. O nome
+certo é `glcore`; `kmsdrm` também não existe (é o backend do SDL2). É a §12.60
+("não existe" × "existe desligado") aplicada a nome de driver.
+
+E a rotação: `video_rotation` (0..3) é aceito, `gl3_set_rotation` existe, e
+**não gira** —
+
+| `video_rotation` | conteúdo | ocupação | texto |
+| --- | --- | --- | --- |
+| 0 | 720x540 | 42% | horizontal |
+| 1 | 720x960 | 75% | horizontal |
+| 2 | 720x540 | 42% | horizontal |
+| 3 | 720x960 | 75% | horizontal |
+
+`rot=1` vs `rot=3`: **0,0%** de diferença nos pixels; `rot=1` vs `rot=2`:
+54,8%. As duas metades de 90° dão a mesma imagem — o que muda é só o viewport
+(`video_driver.c`, `retroarch_get_rotation() % 2`). A rotação de 90° no glcore
+depende de shader (`shader_glsl.c` a passa como uniform).
+
+**Consequência, e é a terceira vez:** PortMaster, jogos e agora RetroArch não
+consomem `/etc/giochi/rotacao`. Cada app de tela cheia gira o próprio conteúdo;
+o sistema entrega a informação. O `retroarch.cfg` do pacote **não** fixa
+`video_rotation` de propósito — fixá-lo daria a impressão de resolvido.
 
 #### `fb0/rotate` continua 0, e isso é correto
 

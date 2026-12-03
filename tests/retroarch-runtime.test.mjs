@@ -233,8 +233,16 @@ test("o giochi-selftest reporta o runtime (PASS/SKIP, nunca FAIL por ausência)"
 // porque o `linuxraw` exige terminal controlador e o `giochi-ports` roda com
 // `bwrap --new-session`. Com `input_driver = "sdl2"` o mesmo binário abre.
 //
-// E o driver de vídeo chama-se `kms`; `kmsdrm` responde
-// `Couldn't find any video driver named "kmsdrm"`. Dois nomes, duas armadilhas.
+// E os nomes de driver de vídeo são uma armadilha tripla. Medido no X55 em
+// 03/12/2026 com o binário DESTE build:
+//
+//   [ERROR] Couldn't find any video driver named "kms"
+//   [INFO] Available video drivers are: glcore, gl, sdl2, null
+//
+// Ou seja `kms` não existe (o arquivo anterior afirmava que sim), `kmsdrm`
+// também não (é o backend do SDL2), e o driver que usa EGL/KMS aqui é o
+// `glcore`. Com `kms` o RetroArch imprimia ERROR em todo start e caía no
+// primeiro da lista por acaso.
 
 test("o dispatcher passa o retroarch.cfg padrão por --appendconfig", () => {
   const b = bancada();
@@ -292,8 +300,10 @@ test("o pacote traz o cfg com os dois nomes certos", () => {
     "sem input_driver=sdl2 o binário sai em 'Cannot initialize input driver'");
   assert.match(t, /^input_joypad_driver = "sdl2"$/m,
     "o joypad driver também vem do sdl2, não do linuxraw");
-  assert.match(t, /^video_driver = "kms"$/m,
-    "o nome do driver de vídeo é `kms`; `kmsdrm` não existe e cai no primeiro da lista");
+  assert.match(t, /^video_driver = "glcore"$/m,
+    "o driver é `glcore` — é o que a build registra e o que usa EGL/KMS");
+  assert.doesNotMatch(t, /^video_driver = "kms"$/m,
+    '`kms` NAO existe nesta build: o log diz "Could not find any video driver named kms"');
   assert.doesNotMatch(t, /^video_driver = "kmsdrm"$/m,
     "`kmsdrm` é o nome do backend do SDL2, não do RetroArch");
 });
@@ -305,4 +315,25 @@ test("o doc avisa dos dois nomes (para quem escrever config de port)", () => {
   assert.match(t, /video_driver/, "e a chave do vídeo");
   assert.match(t, /`kms`/, "com o nome certo do driver");
   assert.match(t, /linuxraw/, "e por que o default não serve no sandbox");
+});
+
+test("o cfg NÃO promete rotação: `video_rotation` não gira no glcore", () => {
+  // Medido no X55 em 03/12/2026, com o binário deste build, menu RGUI:
+  //
+  //   rot=0 → conteúdo 720x540 (42% da tela)     rot=1 → 720x960 (75%)
+  //   rot=2 → 720x540                            rot=3 → 720x960
+  //   rot=1 vs rot=3: 0,0% de diferença nos pixels
+  //
+  // As duas metades de 90° dão a MESMA imagem: só o viewport muda
+  // (`video_driver.c`: `retroarch_get_rotation() % 2` troca largura por
+  // altura). O texto continua horizontal no buffer — deitado para quem segura
+  // o aparelho em paisagem. Pôr `video_rotation` no cfg daria a impressão de
+  // que o problema está resolvido, e não está.
+  const t = readFileSync(BUILD, "utf8");
+  assert.doesNotMatch(t, /^video_rotation = /m,
+    "o cfg não pode fixar video_rotation: ele não gira o conteúdo no glcore (§12.88)");
+  // Mas o script tem de REGISTRAR a medição, senão a próxima sessão repete o
+  // teste — foi o que aconteceu com `kms`, que ficou meses como "nome certo".
+  assert.match(t, /rot=1 vs rot=3: 0,0% de diferença/,
+    "a medição de que 90° e 270° dão a mesma imagem tem de estar no script");
 });
