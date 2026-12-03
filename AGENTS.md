@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **808/808 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **811/811 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 808 testes + 1 skip
+node tests/run-all.mjs                          # 811 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **808/808 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **811/811 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -6152,6 +6152,92 @@ biblioteca com outro nome não resolveria nada.
   na imagem, e isso é uma pergunta separada (e um build do zero, §12.29).
 
 
+### 12.85 A whitelist do `grow` não conhecia as pastas que o SISTEMA cria
+
+Issue #19, medida no R35S em 02/12/2026: cartão de **116 GiB** e `/user` com
+**702 MiB**. A tabela MBR estava certa; o exFAT é que nunca cresceu.
+
+```console
+$ ls -A /user | grep -vxE 'games|apps|musica|ports|giochi-user|LEIA-ME.txt'
+.config
+.giochi
+home
+```
+
+O teste de "a partição está vazia, posso reformatar" era uma whitelist com seis
+nomes — e **três dos que sobravam são criados pelo próprio sistema**:
+
+| Pasta | Quem cria |
+| --- | --- |
+| `/user/.config/giochi` | `giochi-init` ("diretório de configuração pronto") |
+| `/user/.giochi` | `giochi-init` (`init.log`, `launcher-parado`) |
+| `/user/home` | `garantir_home` do `giochi-ports` — a correção do #10 |
+
+O sistema cria as três no **primeiro** boot. Se o `grow` roda antes delas, ele
+reformata e o cartão inteiro aparece (foi o caso da X55); se roda **depois**,
+acha as três, lê como "o usuário tem dados" e desiste. Daí "funciona num
+aparelho e não no outro" com a mesma imagem — e a ordem depende de o kernel ter
+precisado de reboot para reler a tabela, que é o item 1 da issue.
+
+#### Os três defeitos, e o terceiro é o que mais engana
+
+1. **faltavam três nomes na whitelist** — corrigido, com o porquê de cada um no
+   próprio script (`_esperado=`, numa variável, para o teste conseguir lê-la);
+2. **`blockdev`/`partx` não existem na imagem** — `sh: partx: not found`. O
+   `reler_tabela` já os tentava, e o `|| true` transformava "não tenho a
+   ferramenta" em "nada a fazer". Entrou `BR2_PACKAGE_UTIL_LINUX_PARTX=y`
+   (subopção, ~300 KB: puxa `libblkid`/`libsmartcols`/`libuuid`) no
+   `common.fragment`. É o **§12.16 pela quinta vez** — `util-linux` sozinho
+   instala quase nada;
+3. **o retorno antecipado saía calado**, e é o mais instrutivo:
+
+   ```sh
+   if [ "$_precisa_tabela" = 0 ] && [ "$_precisa_fs" = 0 ]; then return 0; fi
+   ```
+
+   `_precisa_fs` compara **filesystem × partição**, e os dois são medidos na
+   visão do **kernel**: "704 MiB de 704 MiB" dá igual, a conta fecha, e o script
+   retorna 0 sem uma linha de log — com a tabela já no tamanho certo e o kernel
+   vendo o antigo. É o "devolve 0 sem log" que a issue descreve, e ele **não**
+   estava no ramo que a issue apontou: estava no `if` de "nada a fazer".
+
+   A correção separa as duas perguntas: `_kernel_velho=1` quando
+   `_parte_setores < _lba_tam`, e o retorno antecipado passa a exigir as três
+   condições. Aí o caminho **pede** a re-leitura (`reler_tabela`), **confere**
+   se funcionou, e diz o que fazer quando não:
+
+   ```text
+   AVISO: o kernel ainda vê a partição com 704 MiB
+          (a tabela já diz 117931 MiB).
+          o kernel não releu a tabela — reinicie: ele lê a tabela na
+          inicialização, e o filesystem é ajustado no próximo boot.
+   ```
+
+#### O que os testes prendem, e as três mutações
+
+`tests/crescer-particao.test.mjs` foi de 29 para **33 casos**. O que importa:
+
+| Caso | O que prende |
+| --- | --- |
+| as pastas do SISTEMA não bloqueiam o grow | monta `.config`/`.giochi`/`home` e exige `mkfs.exfat` — é o estado do R35S |
+| a whitelist cobre toda pasta que o sistema cria | compara `_esperado=` com os `mkdir` do `post-build.sh`, não com uma lista literal |
+| tabela **já no máximo** + kernel com a visão velha | o caso que o `return 0` engolia: exige o aviso, a tentativa de re-leitura e o `mkfs` no tamanho novo |
+
+Mutações verificadas: tirar as três pastas da whitelist → **2 fail**; tirar o
+`_kernel_velho` do retorno → **1 fail**; tirar o `reler_tabela` do ramo novo →
+**0 fail** (o caso do #8 ainda passava pelo ramo antigo). A terceira mostrou que
+o teste novo era necessário: sem ele, o pedido de re-leitura com a tabela já
+cheia não tinha cobertura nenhuma.
+
+#### O que NÃO foi medido
+
+- **No aparelho.** O R35S estava com outra equipe; a correção fecha a causa nos
+  três pontos que a issue mediu, e os testes executam a função real, mas o
+  `df /user` de 702 MiB → 115 G no hardware continua sendo a prova final.
+- **O tamanho do `partx` na imagem.** ~300 KB é a soma das quatro bibliotecas
+  por `du` no `target/` do build antigo; não foi medido na imagem nova.
+
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |
@@ -10050,7 +10136,7 @@ Verificado por mutação (ligar o `r35s` só no JSON reprova nomeando a linha).
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 808/808 + 1 skip
+node tests/run-all.mjs          # 811/811 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 

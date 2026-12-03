@@ -144,6 +144,28 @@ BR2_PACKAGE_BINUTILS_TARGET=y
 BR2_PACKAGE_GLIBC_UTILS=y
 BR2_PACKAGE_UTIL_LINUX=y
 
+# `partx` — o único jeito de o kernel reler a tabela de partições sem reboot.
+#
+# Medido no R35S em 02/12/2026 (issue #19): depois de o `S20userdata` crescer a
+# p3 no MBR, o kernel continuava com a visão do boot anterior —
+#
+#   $ blockdev --rereadpt /dev/mmcblk1   ->  sh: blockdev: not found
+#   $ partx -u /dev/mmcblk1              ->  sh: partx: not found
+#
+# e o filesystem ficava em 702 MiB dentro de uma partição de 115 GiB até o
+# próximo reboot. O `reler_tabela` do script já tentava `partx`/`partprobe`/
+# `blockdev` — todos ausentes, e o `|| true` transformava "não tenho a
+# ferramenta" em "nada a fazer".
+#
+# É subopção, não o pacote: `BR2_PACKAGE_UTIL_LINUX=y` sozinho instala quase
+# nada (§12.16 pela quinta vez — `amixer`, `mkfs.vfat`, `resize2fs`, `depmod`,
+# agora `partx`). Esta puxa `libblkid`/`libsmartcols`/`libuuid`, ~300 KB.
+#
+# `blockdev` NÃO entra: ele mora em `UTIL_LINUX_BINARIES`, que é o conjunto
+# grande. O `partx -u` resolve o caso, e é ele que o `reler_tabela` tenta
+# primeiro.
+BR2_PACKAGE_UTIL_LINUX_PARTX=y
+
 # kmscube NÃO entra aqui — vai no defconfig de cada aparelho com GPU.
 #
 # `BR2_PACKAGE_KMSCUBE` depende da pilha mesa3d (GBM + EGL + OpenGL ES +

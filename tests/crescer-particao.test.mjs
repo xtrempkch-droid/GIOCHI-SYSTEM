@@ -42,6 +42,7 @@ import {
     mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync,
     openSync, readSync, writeSync, closeSync, statSync, truncateSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -245,8 +246,14 @@ test("com dados do usuário na p3, NÃO reformata — avisa e não mexe", () => 
     // O caso que apaga o save de alguém. Se a partição tem qualquer coisa além
     // das quatro pastas, do marcador e do LEIA-ME, crescer seria destrutivo.
     const t = readFileSync(SCRIPT, "utf8");
-    assert.match(t, /grep -vxE 'games\|apps\|musica\|ports\|giochi-user\|LEIA-ME\.txt'/,
-        "a lista do que é 'vazio' tem de excluir só o que o build cria");
+    // A lista mudou de forma na issue #19 (`_esperado='...'`, numa variável, para
+    // o teste conseguir lê-la); o que importa é o CONTEÚDO — e ele agora inclui
+    // as três pastas que o sistema cria, senão todo cartão grande fica em 702 MiB.
+    const m = t.match(/_esperado='([^']+)'/);
+    assert.ok(m, "a lista do que é 'vazio' tem de estar numa variável `_esperado=`");
+    for (const nome of ["games", "apps", "musica", "ports", "giochi-user", "LEIA-ME"]) {
+        assert.ok(m[1].includes(nome), `a whitelist perdeu '${nome}'`);
+    }
     assert.match(t, /não vou apagar|nao vou apagar/,
         "tem de dizer que não apaga, em vez de falhar calado");
     assert.match(t, /regrave com --grow|--grow/,
@@ -615,6 +622,76 @@ test("INTEGRAÇÃO: exFAT vazia reformata e avisa que estava vazia", () => {
     }
 });
 
+test("INTEGRAÇÃO: as pastas do SISTEMA não bloqueiam o grow (issue #19)", () => {
+    // Medido no R35S em 02/12/2026, imagem `main-32767e1`:
+    //
+    //   $ ls -A /user | grep -vxE 'games|apps|musica|ports|giochi-user|LEIA-ME.txt'
+    //   .config
+    //   .giochi
+    //   home
+    //
+    // Os três são criados PELO SISTEMA no primeiro boot — `.config/giochi` e
+    // `.giochi` pelo `giochi-init`, `home` pelo `garantir_home` do
+    // `giochi-ports`. A whitelist não os conhecia, então o grow lia "o usuário
+    // tem dados" e desistia: o cartão de 116 GiB ficava com 702 MiB para
+    // sempre.
+    //
+    // A ordem é uma corrida, e é o que explica "funciona num aparelho e não no
+    // outro": se o grow roda ANTES do init criar as três, reformata e cresce;
+    // se o kernel precisou de reboot para reler a tabela, o grow roda na
+    // SEGUNDA arrancada, encontra as três e desiste.
+    const b = bancada({
+        tipo: "exfat",
+        conteudo: [
+            "games", "apps", "musica", "ports", "giochi-user", "LEIA-ME.txt",
+            ".config", ".giochi", "home",
+        ].join("\n"),
+    });
+    try {
+        const saida = b.rodar("exfat");
+        assert.match(b.f.chamadas(), /mkfs\.exfat/,
+            "as pastas do sistema bloquearam o grow — é o defeito da issue #19: " +
+            "o cartão de 116 GiB fica com 702 MiB e nada diz por quê. Saída: " + saida);
+        assert.match(saida, /reformatado/);
+        assert.ok(lerEntrada3(b.disco).tamanho > 1441792, "o MBR não cresceu");
+    } finally {
+        b.limpar();
+    }
+});
+
+test("a whitelist do grow cobre toda pasta que o SISTEMA cria no /user", async () => {
+    // O caso acima usa nomes literais; este compara com QUEM CRIA. Pasta nova
+    // criada pelo init/post-build que não entre na whitelist volta a fazer o
+    // cartão parecer cheio em 702 MiB — e o sintoma aparece só no aparelho,
+    // meses depois, num cartão grande.
+    const script = await readFile(
+        path.join(ROOT, "device/common/rootfs-overlay/etc/init.d/S20userdata"), "utf8");
+    const m = script.match(/_esperado='([^']+)'/);
+    assert.ok(m, "não achei a whitelist `_esperado=` no S20userdata");
+    const lista = m[1];
+
+    for (const pasta of [".config", ".giochi", "home"]) {
+        assert.match(lista, new RegExp(pasta.replace(".", "\\.")),
+            `a whitelist não cobre '${pasta}', que o sistema cria no primeiro boot`);
+    }
+
+    // E o inverso: toda pasta que o post-build cria em /user tem de estar lá.
+    const post = await readFile(path.join(ROOT, "scripts/post-build.sh"), "utf8");
+    const blocoUser = post.slice(
+        Math.max(post.indexOf("/user/games"), post.indexOf('"$TARGET_DIR/user"')),
+        post.indexOf("/user/games") + 2000,
+    );
+    const criadas = [...new Set(
+        [...blocoUser.matchAll(/\/user\/([A-Za-z0-9_.-]+)/g)].map((x) => x[1]),
+    )];
+    for (const pasta of criadas) {
+        if (pasta === "user") continue;
+        assert.ok(lista.includes(pasta),
+            `o post-build cria /user/${pasta} e a whitelist do grow não a conhece ` +
+            `(whitelist: ${lista})`);
+    }
+});
+
 test("INTEGRAÇÃO: exFAT COM dados do usuário não é tocada", () => {
     // O caso que apaga o save de alguém. O MBR cresce, mas o filesystem não é
     // reformatado enquanto houver qualquer coisa além do que o build cria.
@@ -798,6 +875,48 @@ test("INTEGRAÇÃO (issue #8): kernel não releu a tabela → NÃO formata com o
         const saida2 = b.rodar("exfat");
         assert.match(b.f.chamadas(), /mkfs\.exfat/, "no segundo boot não ajustou o filesystem");
         assert.match(saida2, /reformatado — estava vazio/);
+    } finally {
+        b.limpar();
+    }
+});
+
+test("INTEGRAÇÃO (issue #19): tabela JÁ no máximo e kernel com a visão velha", () => {
+    // O estado exato do R35S em 02/12/2026: alguém (ou a arrancada anterior) já
+    // gravou o MBR no tamanho certo, e o kernel continua vendo 704 MiB.
+    //
+    // Com `_precisa_tabela = 0`, o bloco que relê a tabela nunca rodava — e a
+    // checagem "o kernel releu?" ficava dentro dele. O script ia direto ao
+    // `mkfs` do exFAT com o tamanho VELHO, que é a origem da issue #8 por
+    // outra porta. A correção tira a checagem de dentro daquele `if`.
+    const b = bancada({
+        discoGib: 120,
+        p3Setores: 121535,        // a tabela é PREENCHIDA depois do `bancada()`
+        fsSetores: 1441792,       // 704 MiB de exFAT
+        tipo: "exfat",
+        relerOk: true,            // com partx na imagem (item 3 da issue)
+        conteudo: "games\ngiochi-user",
+    });
+    try {
+        // A tabela já aponta para o fim do disco — nada a crescer.
+        const cheio = Math.floor((120 * 1024 ** 3) / SETOR) - 2752512 - 2048;
+        const quatro = Buffer.alloc(4);
+        quatro.writeUInt32LE(cheio, 0);
+        execFileSync("dd", ["of=" + b.disco, "bs=1", `seek=${ENTRADA_3 + 12}`,
+            "conv=notrunc", "status=none"], { input: quatro });
+        assert.equal(lerEntrada3(b.disco).tamanho, cheio, "não gravou a tabela cheia");
+        writeFileSync(b.f.partsize, "1441792\n");   // kernel: 704 MiB
+
+        const saida = b.rodar("exfat");
+        assert.match(saida, /o kernel ainda vê a partição com 704 MiB/,
+            "não avisou que o kernel tem a visão velha — é o silêncio que fez o " +
+            "operador concluir que o cartão não cresce. Saída: " + saida);
+        assert.match(b.f.chamadas(), /partx|partprobe|blockdev/,
+            "não tentou reler a tabela: sem `partx` na imagem, isto só se resolve " +
+            "com reboot, e o script tem de PEDIR a re-leitura antes de desistir");
+        assert.match(b.f.chamadas(), /mkfs\.exfat/,
+            "com a re-leitura funcionando, o filesystem era para crescer no MESMO boot");
+        assert.equal(Number(readFileSync(b.f.partsize, "utf8").trim()), cheio,
+            "o mkfs usou o tamanho velho do kernel — é o defeito da issue #8");
     } finally {
         b.limpar();
     }
