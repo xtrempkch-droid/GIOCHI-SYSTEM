@@ -1,4 +1,4 @@
-# O flip do KMSDRM soma ao desenho — o que a imagem faz (issue #20)
+# O flip do KMSDRM soma ao desenho? — o que a imagem faz (issue #20)
 
 > Resposta à issue #20, que mediu no X55 o modelo
 > `tempo ≈ 16,8 ms + 0,17 ms × draw calls` e registrou, com honestidade, o que
@@ -7,8 +7,14 @@
 > `GIOCHI-SYSTEM`".
 >
 > Este documento é esse acesso. Ele **não** traz uma correção — traz o que o
-> fonte do SDL2 que nós empacotamos faz, e uma sonda que separa os ingredientes
-> no aparelho. A conclusão sai dos números, e é por isso que ela não está aqui.
+> fonte do SDL2 que nós empacotamos faz, uma sonda que separa os ingredientes no
+> aparelho, e (§5-A) a primeira medição dela.
+>
+> **O que já se sabe, medido no R35S com o mesmo SDL2 2.30.12: o flip NÃO soma
+> ao desenho.** `draw + swap` fica em 16,7 ms enquanto o desenho couber no
+> quadro, e `frame = max(16,67, draw + 1,3)`. O swap interval está em 0 e pedir
+> 0 não muda nada. O `neon-drift` do X55 soma porque **algo do X55** serializa —
+> e as duas candidatas estão no §5-A, cada uma com o teste que a distingue.
 
 ## 1. Qual SDL2 está na imagem
 
@@ -124,6 +130,103 @@ Quatro cuidados que o código tem, e o motivo de cada um:
 | mediana, não média | o primeiro quadro compila shader e aloca BO; a média mede o arranque |
 | `--run` obrigatório | o DRM é exclusivo, e `--help` não pode derrubar a interface (§12.45) |
 
+## 5-A. MEDIDO no R35S (03/12/2026): o SDL2 faz *pipelining* correto
+
+Rodado no **R35S** (Mali-G31), com a sonda que este documento descreve,
+`--frames 60` por série, mediana de cada uma. É outro SoC — e é justamente por
+isso que a medição vale: ela separa o que é do **código** do que é do
+**aparelho**.
+
+```
+driver de video:     KMSDRM
+renderer:            Mali-G31 (Panfrost)
+version:             OpenGL ES 3.1 Mesa 24.0.9
+swap interval:       pedido 1, aplicado 0
+```
+
+A curva, série por série:
+
+| draws | `draw` ms | `swap` ms | `draw+swap` | `frame` ms | fps |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0,56 | 16,12 | 16,68 | **16,68** | 60,0 |
+| 50 | 1,92 | 14,72 | 16,64 | 16,67 | 60,0 |
+| 150 | 3,28 | 13,48 | 16,76 | 16,68 | 60,0 |
+| 300 | 5,17 | 11,56 | 16,73 | 16,68 | 60,0 |
+| 600 | 7,23 | 9,52 | 16,75 | 16,67 | 60,0 |
+| 1200 | 10,34 | 6,36 | 16,70 | 16,66 | 60,0 |
+| 1800 | 13,02 | 3,75 | 16,77 | 16,69 | 59,9 |
+| 2400 | 17,32 | 1,27 | 18,59 | **18,78** | 53,2 |
+| 3600 | 24,67 | 1,56 | 26,23 | **26,30** | 38,0 |
+
+Duas leituras, e as duas importam:
+
+**1. `draw + swap` fica entre 16,64 e 16,77 ms — constante.** Enquanto o desenho
+couber no quadro, o `swap` **absorve** exactamente o tempo de desenho: 16,12 +
+0,56, 14,72 + 1,92, 11,56 + 5,17, 6,36 + 10,34, 3,75 + 13,02. Isso é
+*pipelining*: o app desenha enquanto o buffer anterior está na tela, e o swap
+espera só o que falta até o vblank. **A soma não cresce com o desenho — o swap
+encolhe.**
+
+**2. `frame = max(16,67, draw + ~1,3 ms)`.** A transição é limpa: 1800 draws
+(13,02 ms) ainda cabem no vblank; 2400 (17,32 ms) estouram, e o quadro passa a
+ser `draw + 1,27`. É o modelo de um pipeline saudável, não o de um flip aditivo.
+
+A repetição de `--draws 1800` deu `13,09 / 3,58 / 16,67` — dentro de 1% da
+primeira, então a série é reprodutível nesta placa.
+
+### O swap interval está morto, e isso foi medido, não deduzido
+
+A hipótese **B** da issue era "o EGL está com swap interval 1, então o
+`SwapWindow` espera o vblank e depois o flip espera de novo". Duas medições a
+fecham:
+
+| `--draws` | `swap` com intervalo 1 aplicado 0 | `swap` com `--sem-vsync` | diferença |
+| ---: | ---: | ---: | ---: |
+| 0 | 16,12 ms | 16,14 ms | 0,1% |
+| 300 | 11,56 ms | 11,55 ms | 0,1% |
+| 1800 | 3,75 ms | 3,52 ms | 6% (e o `frame` é 16,69 × 16,67) |
+| 3600 | 1,56 ms | 1,56 ms | 0% |
+
+Ou seja: **`pedido 0, aplicado 0` não muda nada**. O `drmModePageFlip` do
+panfrost espera o vblank de qualquer jeito — o que é o comportamento correcto de
+um flip com vsync, e não um bloqueio duplo.
+
+### O que isso prova, e o que deixa de ser hipótese
+
+| Antes | Agora |
+| --- | --- |
+| "o flip soma ao desenho" poderia ser do SDL2 | **não é.** Com o mesmo SDL2 2.30.12, no G31, a soma é constante |
+| **B** (swap interval do EGL) podia ser a causa | **descartada**, com a tabela acima: pedir 0 não muda o resultado |
+| o `KMSDRM_WaitPageflip` no início do swap podia ser o gargalo | **descartado**: no G31 ele espera o vblank e o desenho cabe *dentro* dessa espera |
+
+Consequência prática: **`SDL_GL_SetSwapInterval(0)` no jogo não resolve nada** —
+já está efectivamente em 0. Se a equipe do `neon-drift` ia por esse caminho,
+poupa a tentativa.
+
+### O que sobra: é do X55
+
+O `frame` do X55 medido na issue é **aditivo** (`16,8 + 0,17 × draws`) e o do
+R35S é `max(16,7, draw + 1,3)`. Mesmo binário de SDL2, mesma Mesa. As duas
+diferenças de hardware entre as placas, e o teste de cada:
+
+| Diferença | Por que poderia serializar | Como distinguir no X55 |
+| --- | --- | --- |
+| painel **720x1280 retrato** (a app renderiza 1280x720 paisagem) vs 640x480 paisagem nativo no R35S | qualquer rotação/transformação de quadro inteiro é uma passagem por pixel que **só pode começar depois** de o desenho terminar — e aí soma | `--draws 0` no X55: se o `swap` for **maior** que os 16,12 ms de cá, o custo é por pixel; se for igual, é serialização |
+| **G52** vs G31 | o panfrost do G52 pode esperar a GPU ficar ociosa antes do flip (flush de cache/tile) | `--draws 0` com um `glFinish` explícito antes do swap: se o tempo saltar, é espera de GPU |
+
+**Nenhuma das duas está afirmada como a causa.** O que a medição fez foi
+**retirar o SDL2 e o swap interval da lista** — e isso é metade do caminho, com
+prova.
+
+### O que NÃO foi medido
+
+- **O X55.** É o aparelho da issue, e não estava disponível. O que roda aqui é a
+  sonda; rodá-la lá é o que fecha a issue.
+- **O `neon-drift` em si.** A sonda desenha quads sintéticos; ela mede o
+  *stack*, não o jogo. Se o jogo tiver um `glFinish` ou um
+  `glReadPixels` por quadro, o comportamento dele é outro — e é a primeira coisa
+  a olhar quando o `draw` do jogo for maior que o da sonda.
+
 ## 6. O que fazer com o resultado
 
 O critério de aceitação da issue
@@ -132,7 +235,7 @@ O critério de aceitação da issue
 
 | Sonda diz | Caminho |
 | --- | --- |
-| **B** (swap interval) | `SDL_GL_SetSwapInterval(0)` no app **ou** `vblank_mode=0` no ambiente do launcher — os dois cabem sem tocar na imagem |
+| **B** (swap interval) | ~~`SDL_GL_SetSwapInterval(0)`~~ — **já descartada pela medição**: o driver aplica 0 mesmo quando se pede 1 |
 | **A** (EGL bloqueia sem vsync) | é o driver: checar `DRM_CAP_ASYNC_PAGE_FLIP` no panfrost e, se faltar, é patch de kernel — decisão de plataforma, não de app |
 | **C** (GBM sem BO livre) | pedir mais buffers na `gbm_surface_create` (hoje o SDL2 usa a criação padrão, sem `GBM_FORMAT_MODIFIER`); exige mudar o SDL2, e é o caso mais caro |
 | **D** (é desenho) | otimizar o jogo: nenhuma mudança de imagem resolve |
@@ -143,13 +246,12 @@ uma execução em vez de uma sessão.
 
 ## 7. O que não foi medido
 
-- **Nada rodou no aparelho.** O X55 estava com outra equipe, e a sonda foi
-  compilada mas não executada. O binário compila para `ARM aarch64` e todas as
-  `NEEDED` estão no `target/` do build — o que prova que ele **carrega**, não o
-  que ele mede.
-- **Se o `rockchip-drm`/panfrost anuncia `DRM_CAP_ASYNC_PAGE_FLIP`.** É uma
-  linha no aparelho (`modetest -c`, ou a própria sonda, que reporta o intervalo
-  aplicado), e não foi lida.
+- **O X55.** Rodou no R35S, que era o aparelho ligado na bancada. A conclusão
+  que isso permite ("não é o SDL2") é forte porque o SDL2 é o mesmo; o que ela
+  **não** permite é dizer qual dos dois candidatos do §5-A é o do X55.
+- **Se o `rockchip-drm`/panfrost do X55 anuncia `DRM_CAP_ASYNC_PAGE_FLIP`.** No
+  R35S o `async_pageflip_support` não foi lido directamente; o que se mediu é a
+  consequência (o swap espera o vblank, e o desenho cabe nele).
 - **O `--escala 0.5` ser pior que 1,0**, que a issue registrou. Nenhuma das
   quatro hipóteses acima explica isso sozinha; pode ser um segundo efeito
   (upscaler do app). Fica como pergunta aberta, e a sonda não a responde.

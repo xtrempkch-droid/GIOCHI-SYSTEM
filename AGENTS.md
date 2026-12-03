@@ -616,7 +616,7 @@ ficaram fora da contagem.
 | `tests/assert-kernel-config.test.mjs` | 8 | `CONFIG_*` que sobrevive/desaparece/cai para `=m`, `--required` |
 | `tests/firmware-required.test.mjs` | 5 | `rtl8821cs_*` no override, firmware obrigatório presente |
 | `tests/buildroot-hash.test.mjs` | 2 | hash do tarball fixado e usado |
-| `tests/kmsdrm-flip-probe.test.mjs` | 11 | a sonda da issue #20 (§12.86): mede `draw`, `swap` e `frame` em séries SEPARADAS (o pedido era separar os ingredientes), `glGetUniformLocation` fora do laço e shader lendo `gl_FragCoord` (§12.63), `--help` saindo antes de abrir `/dev/dri`, o A/B do swap interval com o valor APLICADO reportado, a proibição de ligar `SDL_VIDEO_DOUBLE_BUFFER` (que dobra a espera), o build com um `ls` por caminho (§12.34) e o `BindInterface` do §12.64 |
+| `tests/kmsdrm-flip-probe.test.mjs` | 14 | a sonda da issue #20 (§12.86): mede `draw`, `swap` e `frame` em séries SEPARADAS (o pedido era separar os ingredientes), `glGetUniformLocation` fora do laço e shader lendo `gl_FragCoord` (§12.63), `--help` saindo antes de abrir `/dev/dri`, o A/B do swap interval com o valor APLICADO reportado, a proibição de ligar `SDL_VIDEO_DOUBLE_BUFFER` (que dobra a espera), o build com um `ls` por caminho (§12.34), o `BindInterface` do §12.64, e a curva MEDIDA do R35S (as linhas da tabela, a invariante `draw + swap` e o A/B do `--sem-vsync`), que não pode sumir do documento nem ser reescrita de memória |
 | `tests/gpu-bench.test.mjs` | 16 | as seis formas de o benchmark mentir (§12.63): shader de cor constante, laço afim colapsado, tile não reescrito, `glGetUniformLocation` no laço, `300 es` no compute, e a subtração de custo fixo por diferencial (que mede desenho eliminado) |
 | `tests/audio-alerta.test.mjs` | 3 | a duração anunciada chega ao probe e nenhum aparelho está cravado no script (§12.65) |
 | `tests/base-system.test.mjs` | 19 | contrato do sistema base: udhcpd, RNDIS (não ECM), `os_desc` completo, `PermitRootLogin`/`UseDNS`, dropbear ausente, recusa de build com pacote removido |
@@ -6373,13 +6373,74 @@ execução:
   de `GLuint` desconhecido, o que parece falta de biblioteca e é include
   ausente.
 
+#### MEDIDO no R35S (03/12/2026): o SDL2 faz *pipelining* correcto
+
+O R35S era o aparelho ligado na bancada, e é **outro SoC** (Mali-G31) com o
+**mesmo SDL2 2.30.12** — o que faz dele o controle perfeito: separa o que é do
+**código** do que é do **aparelho**.
+
+| draws | `draw` ms | `swap` ms | `draw+swap` | `frame` ms | fps |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0,56 | 16,12 | 16,68 | **16,68** | 60,0 |
+| 150 | 3,28 | 13,48 | 16,76 | 16,68 | 60,0 |
+| 600 | 7,23 | 9,52 | 16,75 | 16,67 | 60,0 |
+| 1800 | 13,02 | 3,75 | 16,77 | 16,69 | 59,9 |
+| 2400 | 17,32 | 1,27 | 18,59 | **18,78** | 53,2 |
+| 3600 | 24,67 | 1,56 | 26,23 | **26,30** | 38,0 |
+
+**`draw + swap` entre 16,64 e 16,77 ms — constante.** O swap absorve exactamente
+o tempo de desenho: 16,12 + 0,56, 11,56 + 5,17, 6,36 + 10,34, 3,75 + 13,02. É
+*pipelining*. E `frame = max(16,67, draw + ~1,3 ms)` — a transição entre 1800 e
+2400 draws é limpa, que é a assinatura de um pipeline saudável. A repetição de
+`--draws 1800` deu `13,09 / 3,58 / 16,67`, dentro de 1%.
+
+O **A/B do `--sem-vsync`** é a prova que mata a hipótese B, e ela é uma tabela,
+não uma frase: `swap` de 16,12 → 16,14 (0 draws), 11,56 → 11,55 (300), 3,75 →
+3,52 (1800), 1,56 → 1,56 (3600), com `pedido 0, aplicado 0`. Pedir 0 **não muda
+nada** — o flip espera o vblank de qualquer jeito, que é o comportamento correto
+de um flip com vsync, e não um bloqueio duplo.
+
+Três hipóteses morreram com a curva:
+
+- **o SDL2 não é aditivo** — com o mesmo código, no G31, não soma;
+- **o swap interval do EGL não é a causa** — `pedido 1, aplicado 0`: o driver
+  recusa intervalo 1, e o A/B com `--sem-vsync` dá os mesmos `swap` (tabela
+  acima). Quem for tentar `SDL_GL_SetSwapInterval(0)` no jogo **perde a
+  tentativa**;
+- **o `KMSDRM_WaitPageflip` não é o gargalo** — ele espera o vblank, e o desenho
+  cabe dentro dessa espera.
+
+Sobra o X55, e o documento §5-A lista os dois candidatos com o teste de cada:
+**painel 720x1280 retrato** (rotação é passagem por pixel que só começa depois do
+desenho — e é a diferença de hardware mais óbvia face ao R35S, que é 640x480
+paisagem nativo) e **G52 vs G31** (flush de tile/cache antes do flip).
+
+#### Operação: liberar o DRM sem deixar a tela parada
+
+O procedimento usado, e que devolve a interface sozinho:
+
+```sh
+: > /run/giochi/dev-free-console     # o giochi-init não sobe o launcher
+echo $$ > /run/giochi/dev-free-console.pid
+# SIGTERM no launcher → ele sai; o marker impede o respawn
+# ... mede ...
+rm -f /run/giochi/dev-free-console{,.pid}
+```
+
+Com `trap` no `EXIT`, senão um erro no meio deixa a tela parada **para sempre**
+— é o §12.45 ao contrário, e aconteceu de verdade: o `kill -9` de um wrapper
+deixou o marcador órfão e o aparelho voltou sem interface. O `.pid` existe
+justamente para o auto-cura do `giochi-init` (dono morto ⇒ remove os dois).
+
+Medido: launcher respawnou sozinho em ~1 min depois de o marcador sair, e o DRM
+estava limpo (`/run/giochi/` sem os arquivos).
+
 #### O que NÃO foi medido
 
-- **Nada rodou no aparelho.** O X55 estava com outra equipe. O binário compila
-  para `ARM aarch64` e todas as `NEEDED` estão no `target/` — o que prova que
-  ele **carrega**, não o que ele mede.
-- **Se o `rockchip-drm` anuncia `DRM_CAP_ASYNC_PAGE_FLIP`.** Uma linha no
-  aparelho, e não foi lida.
+- **O X55.** A conclusão "não é o SDL2" é forte porque o SDL2 é o mesmo; o que
+  ela **não** permite é dizer qual dos dois candidatos é o do X55.
+- **Se o `rockchip-drm` do X55 anuncia `DRM_CAP_ASYNC_PAGE_FLIP`.** No R35S o
+  que se mediu é a consequência (o swap espera o vblank e o desenho cabe nele).
 - **O `--escala 0.5` ser pior que 1,0** (34,9 fps contra 36). Nenhuma das
   quatro hipóteses explica isso sozinha — é pergunta aberta, registrada.
 

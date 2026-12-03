@@ -171,7 +171,10 @@ test("o documento separa o que mediu do que não mediu", async () => {
   // R10 das regras para as outras equipes: o que não foi medido tem de estar
   // dito. Aqui, duas coisas: nada rodou no aparelho, e o --escala 0.5 pior
   // que 1,0 não é explicado por nenhuma das quatro hipóteses.
-  assert.match(doc, /Nada rodou no aparelho/);
+  // Depois da medição no R35S (03/12/2026), a frase honesta mudou: rodou,
+  // mas no R35S — e o X55, que é o aparelho da issue, não foi medido.
+  assert.match(doc, /\*\*O X55\.\*\*/,
+    "o documento tem de dizer que o X55 não foi medido");
   assert.match(doc, /0[,.]5/, "o efeito do --escala 0.5 tem de aparecer como pergunta aberta");
   assert.match(doc, /Nenhuma dessas quatro está afirmada aqui como a causa/,
     "o documento não pode vender hipótese como diagnóstico");
@@ -181,4 +184,43 @@ test("o índice dos docs aponta para o documento", async () => {
   const idx = await readFile(path.join(ROOT, "docs/README.md"), "utf8");
   assert.match(idx, /kmsdrm-flip\.md/,
     "documento fora do índice é documento que só existe para quem já sabe o nome");
+});
+
+test("o documento traz a curva MEDIDA, com a transição do pipeline", async () => {
+  // A curva é a prova de que o SDL2 não é aditivo: `draw + swap = 16,67`
+  // constante até o desenho estourar o quadro. Um documento que só dissesse
+  // "medimos e está bom" seria o tipo de conclusão que este repositório recusa.
+  const doc = await readFile(path.join(ROOT, "docs/kmsdrm-flip.md"), "utf8");
+  for (const linha of ["| 0 | 0,56 | 16,12 |", "| 1800 | 13,02 | 3,75 |",
+                       "| 2400 | 17,32 | 1,27 |", "| 3600 | 24,67 | 1,56 |"]) {
+    assert.ok(doc.includes(linha), `a curva medida perdeu a linha: ${linha}`);
+  }
+  // E a conclusão que a curva sustenta, dita explicitamente.
+  assert.match(doc, /`draw \+ swap` fica entre 16,64 e 16,77 ms/,
+    "falta a invariante que prova o pipelining");
+  assert.match(doc, /SDL_GL_SetSwapInterval\(0\)` no jogo não resolve nada/,
+    "o documento tem de dizer que o atalho do swap interval está morto — " +
+    "senão a equipe do jogo gasta a tentativa");
+});
+
+test("o documento não afirma qual é a causa do X55", async () => {
+  const doc = await readFile(path.join(ROOT, "docs/kmsdrm-flip.md"), "utf8");
+  // A medição no R35S retira o SDL2 da lista. Ela NÃO diz qual dos dois
+  // candidatos do X55 é o certo, e o documento tem de continuar honesto nisso.
+  assert.match(doc, /Nenhuma das duas está afirmada como a causa/,
+    "o documento passou a vender a hipótese do painel/G52 como diagnóstico");
+  assert.match(doc, /O X55\.\*\* Rodou no R35S|Rodou no R35S/,
+    "o documento tem de dizer em qual aparelho mediu");
+});
+
+test("o documento traz a tabela do --sem-vsync, que é o que mata a hipótese B", async () => {
+  // Sem ela, "pedido 1 aplicado 0" é uma linha de log; com ela, é uma medição
+  // com controle. A hipótese B é a mais barata de tentar (uma linha no jogo),
+  // então é a que mais precisa de prova antes de ser descartada.
+  const doc = await readFile(path.join(ROOT, "docs/kmsdrm-flip.md"), "utf8");
+  assert.match(doc, /`pedido 0, aplicado 0` não muda nada/,
+    "a conclusão do --sem-vsync sumiu do documento");
+  for (const linha of ["| 0 | 16,12 ms | 16,14 ms |", "| 1800 | 3,75 ms | 3,52 ms |"]) {
+    assert.ok(doc.includes(linha), `a tabela do --sem-vsync perdeu a linha: ${linha}`);
+  }
 });
