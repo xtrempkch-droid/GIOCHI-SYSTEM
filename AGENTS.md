@@ -394,6 +394,15 @@ Giochi system/
 - `folder` — a pasta real; **pode conter espaços** (`powkiddy x55`).
 - `arch` — precisa coincidir com o `device.json`.
 - `enabled` — só entra na matriz se `true`, `status: ready` **e** tiver defconfig.
+  É também o "comentar" do JSON: `devices.json` não aceita comentário, então
+  desligar é `enabled: false` + uma `note` no item, e religar é uma palavra.
+
+**Estado do índice desde 02/12/2026:** só `powkiddy-x55` e `qemu-aarch64` estão
+habilitados. Os cinco demais (`powkiddy-x35s`, `powkiddy-x35h`, `r35s`,
+`steamdeck`, `generic-x64`) continuam **declarados e validados** — pasta,
+`device.json`, fragmento e testes intactos — e voltam com `enabled: true`. O
+build de cada aparelho custa ~1 h de runner; com dois, o ciclo cabe no dia. Ver
+`docs/github-actions.md`.
 
 ### `device/<pasta>/device.json`
 

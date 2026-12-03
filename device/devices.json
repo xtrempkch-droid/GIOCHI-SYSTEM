@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "defaultArch": "arm64",
+  "note": "Build reduzido desde 02/12/2026: só powkiddy-x55 e qemu-aarch64 entram na matriz. Os demais seguem DECLARADOS e validados (pasta, device.json, fragmento, testes) — voltam a construir trocando enabled para true. O JSON não tem comentário: enabled:false é o 'comentar' dele.",
   "devices": [
     {
       "id": "qemu-aarch64",
@@ -18,31 +19,36 @@
       "id": "powkiddy-x35s",
       "folder": "powkiddy x35s",
       "arch": "arm64",
-      "enabled": false
+      "enabled": false,
+      "note": "Desligado. Volta com enabled:true."
     },
     {
       "id": "powkiddy-x35h",
       "folder": "powkiddy x35h",
       "arch": "arm64",
-      "enabled": true
+      "enabled": false,
+      "note": "Desligado em 02/12/2026 — build reduzido a x55 + qemu. Suporte completo mantido; volta com enabled:true."
     },
     {
       "id": "r35s",
       "folder": "r35s",
       "arch": "arm64",
-      "enabled": true
+      "enabled": false,
+      "note": "Desligado em 02/12/2026 — build reduzido a x55 + qemu. Suporte completo mantido; volta com enabled:true."
     },
     {
       "id": "steamdeck",
       "folder": "steamdeck",
       "arch": "x86_64",
-      "enabled": false
+      "enabled": false,
+      "note": "Desligado. Volta com enabled:true."
     },
     {
       "id": "generic-x64",
       "folder": "generic-x64",
       "arch": "x86_64",
-      "enabled": false
+      "enabled": false,
+      "note": "Desligado. Volta com enabled:true."
     }
   ]
 }
