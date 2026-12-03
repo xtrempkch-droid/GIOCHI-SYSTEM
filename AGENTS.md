@@ -6125,13 +6125,27 @@ extrai o bloco real, roda em duas raízes falsas (com as seis e sem uma) e exige
 que a contagem e o nome sejam os certos. Verificado por mutação: trocar
 `libsqlite3|` por `libsqlite3.so.0|` reprova 1 caso.
 
+#### Verificado na imagem publicada, não no código
+
+Run `47004680903`, commit `f66d311`, artefato `giochi-system-powkiddy-x55`,
+lido com `debugfs` no `rootfs.ext4`:
+
+```text
+libsqlite3.so.0    -> libsqlite3.so.0.8.6    PRESENTE   (1 390 KiB)
+libopenal.so.1     -> libopenal.so.1.22.0    PRESENTE     (794 KiB)
+libvorbis/ogg/FLAC/modplug                   PRESENTES
+/usr/bin/flac e /usr/bin/metaflac            AUSENTES   (o --disable-programs)
+```
+
+As seis somam **2,9 MiB** — medido nos arquivos do `rootfs.ext4`, não estimado.
+Os SONAMEs conferem com os que o `ldd` do port pedia, que era o ponto: ter a
+biblioteca com outro nome não resolveria nada.
+
 #### O que NÃO foi medido
 
-- **A imagem nova.** O build do CI mede o que os pacotes custam em bytes; o
-  número de 22,7 MiB do fragmento é só python3 + bwrap, e não foi atualizado
-  com olho no olho.
 - **O SuperTuxKart abrindo no aparelho** com as seis no lugar. O que está
-  provado é a presença das bibliotecas (gate) e o `ldd` do relato antes.
+  provado é a presença das bibliotecas com o SONAME certo (gate + `debugfs`) e o
+  `ldd` do relato antes.
 - **Se o SDL2_mixer ganha OGG/FLAC com essas libs.** O `sdl2_mixer.mk` só liga
   o OGG por `BR2_PACKAGE_TREMOR` — `LIBVORBIS` não é consultado por ele. Ou
   seja: a música da interface pode continuar só com WAV mesmo com a libvorbis
