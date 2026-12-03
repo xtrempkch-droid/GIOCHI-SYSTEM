@@ -356,6 +356,15 @@ done
 # pelo `S20userdata`; esta linha cobre o `/user` do rootfs — imagem antiga, ou
 # cartão sem a p3, onde `/user` fica no próprio sistema.
 mkdir -p "$TARGET_DIR/user/home"
+
+# `/user/config` também saiu de um pedido medido, e é o caso espelho do de cima:
+# o launcher atual grava em `/user/.config/giochi/` (lido no fonte deles em
+# 03/12/2026) e o `GIOCHI-APP#10` propõe `/user/config/launcher.json` para o
+# launcher novo. Duas convenções, uma pasta que ninguém cria. Criar vazia custa
+# 1 inode e evita o §12.76 na forma de pasta: o app falha ao gravar a primeira
+# configuração e o usuário vê "não foi possível salvar" sem causa aparente.
+# Não entra no LEIA-ME: não é pasta que o usuário use à mão.
+mkdir -p "$TARGET_DIR/user/config"
 cat > "$TARGET_DIR/user/LEIA-ME.txt" <<'LEIAME'
 Giochi — pastas do usuário
 ==========================
@@ -381,7 +390,7 @@ ATENÇÃO — isto NÃO é uma partição separada:
   imagem é gravada com --grow. Regravar a imagem APAGA o conteúdo daqui.
   Faça backup do que não quiser perder.
 LEIAME
-echo "post-build: /user/{games,apps,musica,ports} criados com LEIA-ME"
+echo "post-build: /user/{games,apps,musica,ports} criados com LEIA-ME (+ config e home)"
 
 # ── script de init sem +x é serviço que não sobe, em silêncio ──
 #

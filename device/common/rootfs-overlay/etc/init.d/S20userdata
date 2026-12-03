@@ -502,7 +502,7 @@ crescer_particao_dados() {
             # lista com os `mkdir` do post-build e do init — pasta do sistema que
             # entra em produção sem entrar na lista faz o cartão de 128 GB
             # parecer cheio em 702 MiB.
-            _esperado='games|apps|musica|ports|giochi-user|LEIA-ME.txt|\.config|\.giochi|home'
+            _esperado='games|apps|musica|ports|giochi-user|LEIA-ME.txt|\.config|\.giochi|home|config'
             _extra="$(ls -A "$_tmpmnt" 2>/dev/null | grep -vxE "$_esperado" | head -1)"
             umount "$_tmpmnt" 2>/dev/null
         else
@@ -876,7 +876,12 @@ fi
 # (`--bind /user/home /root` no `giochi-ports`). O `bwrap` recusa fonte de
 # bind que não exista — `Can't find source path` — e a GUI não abre. Medido no
 # X55 em 01/12/2026 (issue #10), numa partição que tinha as outras quatro.
-for pasta in games apps musica ports home; do
+#
+# `config` é do launcher (o `GIOCHI-APP#10` propõe `/user/config/launcher.json`)
+# e não do usuário — mas precisa existir antes de o app gravar a primeira
+# configuração, pela mesma razão do `home`: pasta que ninguém cria vira "não foi
+# possível salvar" sem causa aparente (§12.76).
+for pasta in games apps musica ports home config; do
     mkdir -p "$MNT/$pasta" 2>/dev/null || true
 done
 

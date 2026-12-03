@@ -82,6 +82,24 @@ test("o post-build cria /user/home — a fonte do bind do sandbox do PortMaster"
     }
 });
 
+test("o post-build cria /user/config — a pasta que o launcher grava", () => {
+    // Duas convenções convivem: o launcher de hoje grava em
+    // `/user/.config/giochi/` (lido no fonte deles em 03/12/2026) e o
+    // `GIOCHI-APP#10` propõe `/user/config/launcher.json`. Uma pasta que
+    // ninguém cria é o §12.76 na forma de diretório: o app falha ao gravar e o
+    // usuário lê "não foi possível salvar" sem causa. Custa um inode.
+    const alvo = rodarPostBuild();
+    try {
+        const st = statSync(path.join(alvo, "user", "config"));
+        assert.ok(st.isDirectory(), "/user/config não é diretório");
+        const leia = readFileSync(path.join(alvo, "user/LEIA-ME.txt"), "utf8");
+        assert.doesNotMatch(leia, /^\s*config\//m,
+            "config não é pasta que o usuário use à mão — não entra no LEIA-ME");
+    } finally {
+        rmSync(alvo, { recursive: true, force: true });
+    }
+});
+
 test("/roms é symlink para /user, e o LEIA-ME explica cada pasta", () => {
     const alvo = rodarPostBuild();
     try {

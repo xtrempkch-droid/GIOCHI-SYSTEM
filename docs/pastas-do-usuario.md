@@ -37,10 +37,13 @@ Quem gravou com `--user-fs ext4` (ou `vfat`) tem o formato escolhido no lugar;
 A p1 (`GIOCHI_BOOT`, 256 MiB, FAT) é montável em qualquer sistema — mas ela é do
 **boot** (`Image`, DTB, `extlinux.conf`): não ponha jogos lá, e não a encha.
 
-> **`/user/home` não é pasta do usuário.** É o `$HOME` do sandbox do PortMaster
-> (`--bind /user/home /root` no `giochi-ports`), criada pelo sistema no boot.
-> Não apague: sem ela o `bwrap` recusa a montagem e o cartão do PortMaster não
-> abre (issue #10).
+> **`/user/home` e `/user/config` não são pastas do usuário.** A primeira é o
+> `$HOME` do sandbox do PortMaster (`--bind /user/home /root` no `giochi-ports`),
+> e não se apaga: sem ela o `bwrap` recusa a montagem e o cartão do PortMaster
+> não abre (issue #10). A segunda é do **launcher** — ele grava configuração
+> ali (`/user/config/launcher.json`, proposto no `GIOCHI-APP#10`) e também em
+> `/user/.config/giochi/`, que é a convenção que ele usa hoje. As duas nascem
+> criadas pelo sistema para o app não falhar ao gravar a primeira configuração.
 
 ## O que cada uma espera dentro
 

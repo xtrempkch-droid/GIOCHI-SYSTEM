@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **823/823 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **827/827 + 1 skip**, 80 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 823 testes + 1 skip
+node tests/run-all.mjs                          # 827 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **823/823 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **827/827 + 1 skip**, em **80 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -6443,6 +6443,56 @@ estava limpo (`/run/giochi/` sem os arquivos).
   que se mediu é a consequência (o swap espera o vblank e o desenho cabe nele).
 - **O `--escala 0.5` ser pior que 1,0** (34,9 fps contra 36). Nenhuma das
   quatro hipóteses explica isso sozinha — é pergunta aberta, registrada.
+
+### 12.87 A pasta que o launcher vai usar, e as três perguntas do `GIOCHI-APP#10`
+
+A issue `GIOCHI-APP#10` (03/12/2026) propõe o launcher novo e **pressupõe** coisas
+desta imagem. Ler antes de responder rendeu uma correção e três respostas
+medidas — e as duas últimas são do tipo que a outra equipe não tem como medir.
+
+#### O que a issue pressupõe, e o que a imagem tem
+
+| A issue diz | Medido em `out/powkiddy-x55/rootfs.ext4` |
+| --- | --- |
+| "backend `nmcli` com fallback para `wpa_cli` / `rfkill` caso a imagem não inclua NetworkManager" | `nmcli` e `NetworkManager` **ausentes**; `wpa_cli` em `/usr/sbin` e `rfkill` em `/usr/sbin` **presentes** |
+| "`mpv --fs --input-gamepad=yes`, com fallback de aviso caso mpv não esteja presente" | `mpv` **ausente**, e continua: é GPL-2.0+ (§15). O fallback deles é o caminho certo, não um consolo |
+| "persistência em `/user/config/launcher.json`" | **a pasta não existia.** O launcher de hoje grava em `/user/.config/giochi/` |
+| "resolução 1280×720 (Powkiddy X55)" | o **modo DRM** da X55 é **720×1280** (painel retrato); quem entrega 1280×720 é a rotação. No R35S/X35H é 640×480 nativo |
+
+`wpa_cli` e `rfkill` não estão lá por acaso: `BR2_PACKAGE_WPA_SUPPLICANT_CLI=y` e
+`BR2_PACKAGE_UTIL_LINUX_RFKILL=y` estão **explícitos** no defconfig da X55 e do
+X35H. É a resposta que a issue pedia e não podia obter — "não inclui
+NetworkManager" era hipótese, e a hipótese estava certa pela metade: falta o
+daemon, mas **a CLI que eles precisam está lá**.
+
+#### A correção: `/user/config`
+
+É o §12.76 na forma de diretório, e o caso espelho do `/user/home`. Duas
+convenções convivem — `/user/.config/giochi/` (o launcher de hoje, e ele mesmo
+cria) e `/user/config/launcher.json` (o proposto) — e a segunda não tinha pasta.
+O modo de falha não é "erro de configuração": é `não foi possível salvar` **sem
+causa aparente**, na primeira vez que o usuário muda o idioma.
+
+`mkdir -p` em três lugares, como todas as outras pastas do `/user`:
+
+| Onde | Alcança |
+| --- | --- |
+| `post-build.sh` | o `/user` do rootfs — imagem antiga, ou cartão sem a p3 |
+| `S20userdata` (laço das pastas) | qualquer cartão de dados, inclusive um segundo recém-formatado |
+| a whitelist `_esperado=` do grow | sem ela, uma p3 que só tivesse `config` faria o `grow` **recusar** reformatar |
+
+Fica **fora** do `LEIA-ME.txt` de propósito: não é pasta que o usuário use à
+mão, e o LEIA-ME é sobre "onde eu ponho meus arquivos". `tests/pastas-do-usuario.test.mjs`
+prende os dois lados — a pasta existe, e o LEIA-ME **não** a cita.
+
+#### A lição
+
+A pergunta "o que a imagem tem?" chegou no repo **deles**, e o entregável é a
+medição, não o patch (§2-A). Mas uma das quatro linhas era nossa: pasta que o
+app espera e ninguém cria é defeito de imagem mesmo quando o app ainda não
+existe na versão que a usa. **Criar vazia custa um inode; descobrir depois custa
+uma sessão** — e a ordem em que se descobre é sempre a pior, com o usuário
+na frente do aparelho.
 
 
 ## 13. Aparelhos
