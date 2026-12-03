@@ -637,7 +637,7 @@ ficaram fora da contagem.
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
 | `tests/rtc-clock.test.mjs` | 23 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, a assimetria `start`/`stop`, e o `-n` do busybox com o prazo de 12 s — que um `timeout 8` cortava na janela de 10 s (§12.80) |
-| `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
+| `tests/giochi-net.test.mjs` | 18 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL), e o **gancho do relógio** (`--usb`/`--wifi` que provam a internet chamam o `S50hwclock`; os que falham não chamam, e a ordem é depois da prova) |
 | `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
 
 ## 10-A. O sistema base — acesso antes de interface
@@ -5776,12 +5776,27 @@ passou a **12 s**; no caso ruim nada muda, porque quem desiste em 10 s é o
 ele lê o prazo que chegou ao `timeout` e exige `> 10`. Verificado por mutação
 (voltar para 8 reprova com a mensagem da janela de 10 s).
 
-**Fica pendente, de propósito:** numa imagem limpa em que o Wi-Fi ainda não
-associou, `sincronizar_ntp` sai por "sem rota default" e nada tenta de novo
-quando a rede aparece. O `S40wifi` roda antes do `S50hwclock` e cobre o caso
-comum; o caso "usuário provisiona a rede depois" precisa de um gancho no
-`giochi-net` (chamar o `S50hwclock start` depois de `--usb`/`--wifi`), que ainda
-não existe.
+#### O gancho que faltava: a rede que sobe DEPOIS do `S50hwclock`
+
+Numa imagem recém-gravada o `S50hwclock` roda sem rota default, pula o NTP, e o
+aparelho fica em 2017 — com todo HTTPS falhando como "certificado" (§12.80).
+Quem provisiona a rede depois (`giochi-net --wifi`) ficava assim até o boot
+seguinte.
+
+Agora `giochi-net` chama o `S50hwclock start` **depois de provar a internet**,
+nos dois caminhos (`--usb` e `--wifi`). Três decisões, todas presas em teste:
+
+1. **depois da prova, não depois da config** — `--wifi` que grava o arquivo e
+   não associa não tem NTP para onde ir, e chamar ali gastaria os ~10 s do
+   `alarm` do busybox no meio de um comando que já falhou;
+2. **falhar no relógio não falha o comando** — a rede continua funcionando, e o
+   `S50hwclock` do próximo boot tenta de novo;
+3. **a mensagem nomeia a consequência** (`CERTIFICATE_VERIFY_FAILED ... nao e
+   CA`) quando o estado ainda é `confiavel=nao`, senão o operador procura CA.
+
+Verificado no X55 em 03/12/2026: com o relógio posto em 2017 e um arquivo
+plausível, `/etc/init.d/S50hwclock start` restaurou de 1970 (recusado pelo piso)
+e de 2026 (aplicado), e o `hwclock -r` devolveu a hora nova depois do reboot.
 
 #### O NTP é UDP de propósito, e por isso funciona com a hora errada
 

@@ -201,6 +201,12 @@ $ giochi-net --limpar                # desfaz o --usb
 | **Wi-Fi no aparelho** | `wpa_passphrase` → `/etc/wpa_supplicant.conf`, e o `S40wifi` conecta em todo boot | rádio onboard (X55) ou dongle (§12.31) |
 | **NAT no PC** | rota default e DNS para `10.55.0.1`, **provados** antes de ficar | `ip_forward` + NAT no PC (root) |
 
+Os dois caminhos, quando a internet é **provada**, chamam o
+`/etc/init.d/S50hwclock start`: é o gancho que acerta o relógio quando a rede
+aparece depois do boot. Sem ele a imagem recém-gravada fica em 2017, o NTP nunca
+é tentado de novo, e todo HTTPS falha com `CERTIFICATE_VERIFY_FAILED` — a
+mensagem que manda procurar CA quando o culpado é a hora (§12.80).
+
 **A sonda mede consequência, e diz qual camada falhou.** Três degraus, na ordem
 de fidelidade — e o `nc -z` **não** está entre eles: o `nc` do busybox 1.37 desta
 imagem não tem essa opção (`invalid option -- 'z'`), e o `&&` lia isso como "não

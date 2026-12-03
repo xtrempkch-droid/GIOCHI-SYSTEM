@@ -50,6 +50,9 @@ RESOLV="${GIOCHI_RESOLV:-/etc/resolv.conf}"
 RASCUNHO_RESOLV="${RESOLV}.giochi-antes"
 # O arquivo de rede também é sobreponível: o teste não pode escrever em /etc.
 WPA_CONF="${GIOCHI_WPA_CONF:-/etc/wpa_supplicant.conf}"
+# O init do relógio e o estado dele, pelo mesmo motivo.
+HWCLOCK_INIT="${GIOCHI_HWCLOCK_INIT:-/etc/init.d/S50hwclock}"
+RELOGIO_ESTADO="${GIOCHI_RELOGIO_ESTADO:-/run/giochi/relogio}"
 
 aviso() { echo "giochi-net: $*" >&2; }
 
@@ -250,6 +253,7 @@ usar_usb() {
 
     if baixa; then
         echo "internet: ALCANCA pelo PC ($HOST_ADDR) — provado baixando $PROBE_URL"
+        acertar_relogio || true
         echo "para desfazer: giochi-net --limpar"
         return 0
     fi
@@ -292,6 +296,36 @@ limpar_usb() {
     echo "rota default e DNS removidos (voltou ao estado de antes)"
 }
 
+# ── o relógio, agora que a rede existe ─────────────────────────────────────
+#
+# O `S50hwclock` roda no boot e, **sem rota default, pula o NTP** — que é
+# exatamente o caso da imagem recém-gravada, sem Wi-Fi provisionado (§12.80).
+# Antes desta função, quem provisionava a rede depois ficava em 2017 até o boot
+# seguinte, e o download HTTPS continuava falhando com
+# `CERTIFICATE_VERIFY_FAILED` — a mensagem que manda olhar CA quando o culpado
+# é a hora.
+#
+# A chamada acontece depois de a internet ter sido **provada**, não depois de a
+# config ter sido escrita: `--wifi` que grava o arquivo e não associa também não
+# tem NTP para onde ir.
+#
+# Falhar aqui não estraga o comando: a rede continua funcionando, e o
+# `S50hwclock` do próximo boot tenta de novo.
+acertar_relogio() {
+    [ -x "$HWCLOCK_INIT" ] || return 0
+    "$HWCLOCK_INIT" start >/dev/null 2>&1 || true
+    _fonte=$(sed -n 's/^fonte=//p' "$RELOGIO_ESTADO" 2>/dev/null | head -n 1)
+    if grep -q '^confiavel=sim$' "$RELOGIO_ESTADO" 2>/dev/null; then
+        echo "relogio: $(date -u '+%Y-%m-%dT%H:%M:%SZ') (fonte: ${_fonte:-?})"
+        return 0
+    fi
+    # O estado é a resposta que o app lê; se ainda está `confiavel=nao`, o
+    # operador precisa saber a consequência, não procurar certificado.
+    aviso "relogio continua em $(date +%Y) — com esta data o HTTPS falha com"
+    aviso "CERTIFICATE_VERIFY_FAILED (o certificado 'ainda nao e valido'), nao e CA"
+    return 1
+}
+
 # ── Wi-Fi ───────────────────────────────────────────────────────────────────
 # Grava /etc/wpa_supplicant.conf (o que o S40wifi lê no boot) e conecta agora.
 # A senha não vai para o repositório nem para o log: `wpa_passphrase` a deriva
@@ -331,7 +365,11 @@ EOF
     # A prova é a consequência, não o arquivo escrito.
     _i=0
     while [ "$_i" -lt 15 ]; do
-        tem_internet && { echo "internet: ALCANCA pelo Wi-Fi"; return 0; }
+        if tem_internet; then
+            echo "internet: ALCANCA pelo Wi-Fi"
+            acertar_relogio || true
+            return 0
+        fi
         _i=$((_i + 1))
         sleep 1
     done

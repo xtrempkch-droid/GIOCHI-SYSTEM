@@ -13,7 +13,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -100,12 +100,34 @@ printf 'network={\\n\\tssid="%s"\\n\\tpsk=0000\\n}\\n' "$1"
   const resolv = path.join(raiz, "resolv.conf");
   writeFileSync(resolv, "nameserver 192.0.2.1\n");
 
+  // O `S50hwclock` da bancada: registra a chamada e, se `relogioOk`, deixa o
+  // estado como "confiável". É a única forma de provar que o gancho CHAMA — o
+  // NTP de verdade depende de rede e não dá para fixar num teste de host.
+  const hwclock = path.join(raiz, "S50hwclock");
+  const relogioOk = true;
+  writeFileSync(
+    hwclock,
+    `#!/bin/sh
+echo "hwclock $*" >> ${log}
+${
+  relogioOk
+    ? `mkdir -p ${path.join(raiz, "run")}
+printf 'confiavel=sim\\nfonte=ntp\\nano=2026\\npiso=2026\\n' > ${path.join(raiz, "run/relogio")}`
+    : ":"
+}
+exit 0
+`,
+  );
+  chmodSync(hwclock, 0o755);
+
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     GIOCHI_RESOLV: resolv,
     GIOCHI_USB_IFACE: "usb0",
     GIOCHI_WPA_CONF: path.join(raiz, "wpa_supplicant.conf"),
+    GIOCHI_HWCLOCK_INIT: hwclock,
+    GIOCHI_RELOGIO_ESTADO: path.join(raiz, "run/relogio"),
   };
 
   return {
@@ -120,13 +142,14 @@ printf 'network={\\n\\tssid="%s"\\n\\tpsk=0000\\n}\\n' "$1"
         encoding: "utf8",
         stdio: "pipe",
       }),
+    // `spawnSync` e não `execFileSync`: no caminho de SUCESSO o `execFileSync`
+    // devolve só o stdout, e um teste que olhasse o stderr de um comando que
+    // deu certo via `stderr: ""` sempre — passando ou não. Foi assim que o
+    // caso do relógio "não acertado" reprovou por falta de dado, não por
+    // defeito (a mensagem estava lá).
     rodarErro: (args) => {
-      try {
-        const saida = execFileSync("sh", [NET, ...args], { env, encoding: "utf8", stdio: "pipe" });
-        return { status: 0, stdout: saida, stderr: "" };
-      } catch (e) {
-        return { status: e.status, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
-      }
+      const r = spawnSync("sh", [NET, ...args], { env, encoding: "utf8" });
+      return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
     },
     limpar: () => rmSync(raiz, { recursive: true, force: true }),
   };
@@ -377,4 +400,82 @@ test("sem wget a sonda cai para nc SEM -z, e sem ping bloqueado", () => {
     "o nc precisa de </dev/null (para ver EOF) e de -w (timeout)");
   assert.match(bloco, /ping -c 1 -W 3/,
     "o ping continua como último recurso — mas declarado como fraco");
+});
+
+// ── issue #21: a rede que sobe DEPOIS do S50hwclock ────────────────────────
+//
+// O `S50hwclock` roda no boot e, sem rota default, pula o NTP. Numa imagem
+// recém-gravada a rede é provisionada depois — e aí ninguém tentava o NTP de
+// novo, o aparelho ficava em 2017 e todo HTTPS falhava com
+// CERTIFICATE_VERIFY_FAILED. O gancho é a consequência: só acerta o relógio
+// quando a internet foi PROVADA.
+
+test("--usb que alcança a internet acerta o relógio na hora (issue #21)", () => {
+  const b = bancada({ online: true });
+  try {
+    const saida = b.rodar(["--usb"]);
+    assert.match(saida, /ALCANCA pelo PC/);
+    assert.match(b.chamadas(), /hwclock start/,
+      "a rede subiu e o NTP não foi tentado de novo — o aparelho fica em 2017");
+    assert.match(saida, /relogio: \d{4}-\d{2}-\d{2}T/, "o acerto tem de ser reportado");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--usb que falha NÃO mexe no relógio", () => {
+  // Sem internet não há NTP para onde ir; chamar o init ali só gastaria os
+  // ~10 s do alarme do busybox no meio de um comando que já falhou.
+  const b = bancada({ online: false });
+  try {
+    const r = b.rodarErro(["--usb"]);
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(b.chamadas(), /hwclock/, "chamou o S50hwclock sem rede");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--wifi que associa acerta o relógio; o que não associa, não", () => {
+  const ok = bancada({ online: true });
+  try {
+    ok.rodarErro(["--wifi", "MinhaRede", "segredo"]);
+    assert.match(ok.chamadas(), /hwclock start/);
+  } finally {
+    ok.limpar();
+  }
+  const ruim = bancada({ online: false });
+  try {
+    const r = ruim.rodarErro(["--wifi", "MinhaRede", "segredo"]);
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(ruim.chamadas(), /hwclock/);
+  } finally {
+    ruim.limpar();
+  }
+});
+
+test("o gancho reporta a CONSEQUÊNCIA quando o relógio continua errado", () => {
+  // Estado sem `confiavel=sim` = o NTP não acertou. A mensagem tem de nomear
+  // o efeito (HTTPS falha com CERTIFICATE_VERIFY_FAILED), senão o operador
+  // procura CA — o defeito que a issue #16 documenta.
+  const b = bancada({ online: true });
+  try {
+    // O fake escreve `confiavel=sim`; para o caso negativo, o estado é apagado
+    // depois da chamada por um `S50hwclock` que não grava nada.
+    writeFileSync(
+      path.join(b.raiz, "S50hwclock"),
+      `#!/bin/sh
+echo "hwclock $*" >> ${path.join(b.raiz, "chamadas.log")}
+exit 0
+`,
+    );
+    chmodSync(path.join(b.raiz, "S50hwclock"), 0o755);
+    const r = b.rodarErro(["--usb"]);
+    assert.equal(r.status, 0, "o comando --usb não pode falhar por causa do relógio");
+    assert.match(r.stderr, /relogio continua em/);
+    assert.match(r.stderr, /CERTIFICATE_VERIFY_FAILED/);
+    assert.match(r.stderr, /nao e CA|não é CA/);
+  } finally {
+    b.limpar();
+  }
 });
