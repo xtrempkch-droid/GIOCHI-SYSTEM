@@ -6485,6 +6485,23 @@ Fica **fora** do `LEIA-ME.txt` de propósito: não é pasta que o usuário use �
 mão, e o LEIA-ME é sobre "onde eu ponho meus arquivos". `tests/pastas-do-usuario.test.mjs`
 prende os dois lados — a pasta existe, e o LEIA-ME **não** a cita.
 
+**Verificado no artefato publicado, não no `target/`** (run `47089574954`,
+`commit=6f77ed5`, os dois aparelhos verdes). Lido com `debugfs` no
+`rootfs.ext4` que o CI gerou:
+
+```text
+   2392   40755 (2)      0      0    4096  3-Dec-2026 08:29 config
+Inode: 2392   Type: directory    Mode:  0755
+$ debugfs -R "cat /user/LEIA-ME.txt" | grep -c config
+0
+```
+
+As seis pastas (`apps config games home musica ports`) e o `LEIA-ME.txt` estão
+lá, e `config` **não** aparece no LEIA-ME — os dois lados do contrato, medidos
+na imagem que vai para o cartão. É a diferença entre "o teste passa" e "o
+arquivo saiu": o `post-build` roda no `target/`, e o que o usuário recebe é o
+ext4.
+
 #### O gate que existia para isso não pegava — e a mutação mostrou
 
 `tests/crescer-particao.test.mjs` já tinha o caso
