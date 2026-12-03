@@ -325,6 +325,15 @@ video_driver = "glcore"
 # Consequência, e é a mesma do PortMaster e dos jogos (§12.88): **cada app de
 # tela cheia gira o próprio conteúdo**. O sistema entrega a informação em
 # `/etc/giochi/rotacao`; o RetroArch não a consome.
+#
+# ## O cfg chega ao port libretro, e isso foi medido
+#
+# O port `2048` (do registry do PortMaster, core de 88 KB que só pede libc/libm)
+# chama `$raloc/retroarch` com `raloc=/usr/bin` e `raconf=""`. Ou seja: passa
+# pelo **dispatcher** `/usr/bin/retroarch`, que injeta `--appendconfig` com
+# este arquivo. Com `video_driver = "kms"` o log tinha **2** ocorrências de
+# `Couldn't find any video driver named "kms"` por execução; com `glcore`,
+# **zero** — e o jogo desenha (720x540 no buffer de 720x1280).
 
 # O resto fica no default do RetroArch; estas três linhas existem porque os
 # defaults não servem NESTE ambiente (sandbox sem tty) e não têm como ser

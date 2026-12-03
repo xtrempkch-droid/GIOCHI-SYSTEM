@@ -6795,6 +6795,28 @@ consomem `/etc/giochi/rotacao`. Cada app de tela cheia gira o próprio conteúdo
 o sistema entrega a informação. O `retroarch.cfg` do pacote **não** fixa
 `video_rotation` de propósito — fixá-lo daria a impressão de resolvido.
 
+#### O port libretro rodando: o cfg chega, e a correção do nome se mede
+
+Port `2048` do registry (core de 88 KB, só libc/libm), instalado em
+`/user/ports/2048`. O script dele chama `$raloc/retroarch` com `raloc=/usr/bin`
+e `raconf=""` — **passa pelo dispatcher**, que injeta `--appendconfig` com o
+nosso cfg:
+
+| `video_driver` no cfg | `Couldn't find any video driver named "kms"` |
+| --- | --- |
+| `kms` (antes) | **2 por execução** |
+| `glcore` (depois) | **0** |
+
+E o jogo desenha: 720x540 no buffer de 720x1280 (paisagem escalada para caber no
+retrato, como a GUI do PortMaster). O `gptokeyb` sobe junto (`-1 retroarch`), e
+o único aviso que sobra é `snd_seq_open failed` — MIDI, que esta imagem não tem.
+
+Detalhe que quase estragou a medição: para ver o log eu troquei a linha do port
+para `/user/retroarch/bin/retroarch --verbose`, e isso fura o dispatcher — o cfg
+deixa de ser injetado e o erro de driver volta. Script de port é de terceiro;
+quem quiser log usa `retroarch --verbose` **pelo dispatcher** ou olha o
+`/root/.config/retroarch/logs/`.
+
 #### `fb0/rotate` continua 0, e isso é correto
 
 `/sys/class/graphics/fb0/rotate` é o `var.rotate` do fbdev (`fbsysfs.c`), não a
