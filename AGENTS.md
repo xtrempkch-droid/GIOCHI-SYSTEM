@@ -127,6 +127,18 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
   que bootou seria trocar uma medição por uma conveniência — e este documento
   existe justamente para não fazer isso. O `validate-devices` já imprime
   `draft` para quem não constrói, que é o rótulo que o operador precisa ver.
+
+  **O que a redução comprou, medido em dois runs consecutivos (cache quente):**
+
+  | | 4 aparelhos (`46985475686`) | 2 aparelhos (`47004680903`) |
+  | --- | --- | --- |
+  | runner-min somados | **157** | **68** (−57%) |
+  | job de build mais longo | 54 min (`x35h`) | 44 min (`x55`) |
+  | workflow de ponta a ponta | 63 min | **47 min** (−16 min) |
+
+  **A leitura correta é a de runner-min, não a de relógio.** A matriz do Actions
+  roda os aparelhos **em paralelo**: quatro builds não somam quatro horas de
+  espera, somam **cota**. O ganho de parede é 16 min; o de cota é ~89 min.
 - Buildroot fixado em **2025.02** (`buildroot.version`, LTS). Subiu de 2024.02 em
   13/11/2026 para ter glibc 2.41 — ver §12.66, que também registra as duas
   armadilhas silenciosas que o upgrade trouxe.
@@ -6141,10 +6153,11 @@ que a contagem e o nome sejam os certos. Verificado por mutação: trocar
 **`ready` e `habilitado` são coisas diferentes** — e a confusão custa uma tarde.
 `ready` diz que a imagem **bootou naquele aparelho** (medição, não muda sem uma
 nova medição). `enabled` diz que ele **entra na matriz de CI agora** (operação).
-Em 02/12/2026 `r35s` e `powkiddy-x35h` saíram da matriz por tempo de build — de
-quatro para dois aparelhos, ~2 h a menos por rodada — e **continuam `ready`**,
-porque o boot deles é fato registrado (§13-B, §3). Quem quiser buildá-los usa
-`enabled: true` ou `ALLOW_DRAFT=1`/`--device` no dispatch.
+Em 02/12/2026 `r35s` e `powkiddy-x35h` saíram da matriz — de quatro para dois
+aparelhos, **157 → 68 runner-min por rodada** (medido; a tabela está no §3) — e
+**continuam `ready`**, porque o boot deles é fato registrado (§13-B, §3).
+Quem quiser buildá-los usa `enabled: true` ou `ALLOW_DRAFT=1`/`--device` no
+dispatch.
 
 **X35H e X35S são RK3566** (4× A55, Mali-G52) — não RK3326. O `AGENTS.md`
 dizia o contrário e estava errado; a fonte é o `device.conf` **medido** no
@@ -9969,10 +9982,23 @@ dela sempre prometeu.
 
 ### Matriz reduzida a dois aparelhos (02/12/2026, a pedido do dono do projeto)
 
-Quatro aparelhos × ~1 h 45 de build davam uma tarde por rodada. `r35s` e
-`powkiddy-x35h` saíram da matriz: `enabled: false` no `devices.json`, **e nada
-mais** — suporte, patches, DTS, `kernel-required.txt` e testes continuam
-inteiros, e eles voltam com `enabled: true`.
+`r35s` e `powkiddy-x35h` saíram da matriz: `enabled: false` no `devices.json`,
+**e nada mais** — suporte, patches, DTS, `kernel-required.txt` e testes
+continuam inteiros, e eles voltam com `enabled: true`.
+
+O que a redução comprou, medido em dois runs consecutivos com cache quente:
+
+| | 4 aparelhos (`46985475686`) | 2 aparelhos (`47004680903`) |
+| --- | --- | --- |
+| runner-min somados | **157** | **68** |
+| job mais longo | 54 min (`x35h`) | 44 min (`x55`) |
+| workflow inteiro | 63 min | **47 min** |
+
+**A matriz do Actions é paralela, não sequencial.** Foi o que a primeira versão
+deste parágrafo errou: escrevi "quatro aparelhos × 1 h 45 = uma tarde", e os
+quatro jobs rodavam ao mesmo tempo. O relógio cai 16 min; a **cota de runner**
+cai 89. A decisão continua certa — o argumento é cota (e a chance de um aparelho
+travado segurar a fila), não a espera.
 
 ```console
 $ node scripts/validate-devices.mjs

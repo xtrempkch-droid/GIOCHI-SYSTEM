@@ -32,9 +32,10 @@ A lista oficial é [`device/devices.json`](./device/devices.json). A pasta `qemu
 **`Estado` e `Build` são coisas diferentes.** `ready` = a imagem bootou naquele
 aparelho (medição). `habilitado` = entra na matriz de CI agora (operação). O
 `r35s` e o `powkiddy-x35h` bootaram e continuam `ready`, mas saíram da matriz em
-02/12/2026 para o build levar ~2 h a menos: quatro aparelhos × ~1 h 45 viravam
-uma tarde por rodada. Para construí-los, `enabled: true` naquele aparelho ou
-`--device <id>` no dispatch do Actions.
+02/12/2026: **157 → 68 minutos de runner por rodada**, medidos em runs
+consecutivos. A matriz do Actions roda os aparelhos **em paralelo**, então o
+ganho de relógio é de 16 min (63 → 47) — o grande é a cota, não a espera. Para
+construí-los: `enabled: true` naquele aparelho, ou `--device <id>` no dispatch.
 
 ## Estrutura do repositório
 
