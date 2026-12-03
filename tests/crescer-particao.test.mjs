@@ -896,6 +896,26 @@ test("`partx` está no fragmento comum — senão a re-leitura não tem com o qu
     assert.match(cfg, /^BR2_PACKAGE_UTIL_LINUX=y$/m,
         "partx vive dentro de `if BR2_PACKAGE_UTIL_LINUX` — sem o pai o filho " +
         "não existe no Kconfig e o olddefconfig o descarta (§12.71)");
+
+    // E no COMUM, não no fragmento do aparelho: o defeito era de CLASSE.
+    //
+    // Medido nos defconfigs: o X55 e o X35H já tinham
+    // `UTIL_LINUX`+`BINARIES`+`PARTX`; o R35S — o aparelho da issue — só tinha
+    // `BR2_TARGET_UBOOT_NEEDS_UTIL_LINUX`, que é ferramenta de HOST para gerar
+    // a imagem do U-Boot e **não instala nada no aparelho**. Foi esquecimento
+    // num aparelho só, que é a assinatura do §12.51; corrigir no fragmento
+    // daquele aparelho deixaria o próximo com o mesmo buraco.
+    const consts = readFileSync(path.join(ROOT, "config/common.fragment"), "utf8");
+    const temNoComum = /^BR2_PACKAGE_UTIL_LINUX_PARTX=y$/m.test(consts);
+    assert.ok(temNoComum, "o `partx` tem de estar no comum: a regra é de classe");
+
+    // A armadilha que faria alguém achar que está coberto sem estar.
+    const r35s = readFileSync(path.join(ROOT, "device/r35s/defconfig"), "utf8");
+    assert.match(r35s, /BR2_TARGET_UBOOT_NEEDS_UTIL_LINUX=y/,
+        "o R35S declara o needs-util-linux do U-Boot — é ele que engana");
+    assert.doesNotMatch(r35s, /^BR2_PACKAGE_UTIL_LINUX_PARTX=y$/m,
+        "se algum dia o R35S passar a declarar PARTX no defconfig, este " +
+        "comentário fica mentindo — confira de onde vem a cobertura");
 });
 
 test("INTEGRAÇÃO (issue #19): tabela JÁ no máximo e kernel com a visão velha", () => {

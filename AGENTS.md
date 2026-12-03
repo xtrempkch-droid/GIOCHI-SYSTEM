@@ -6183,12 +6183,31 @@ precisado de reboot para reler a tabela, que é o item 1 da issue.
 
 1. **faltavam três nomes na whitelist** — corrigido, com o porquê de cada um no
    próprio script (`_esperado=`, numa variável, para o teste conseguir lê-la);
-2. **`blockdev`/`partx` não existem na imagem** — `sh: partx: not found`. O
-   `reler_tabela` já os tentava, e o `|| true` transformava "não tenho a
-   ferramenta" em "nada a fazer". Entrou `BR2_PACKAGE_UTIL_LINUX_PARTX=y`
-   (subopção, ~300 KB: puxa `libblkid`/`libsmartcols`/`libuuid`) no
-   `common.fragment`. É o **§12.16 pela quinta vez** — `util-linux` sozinho
-   instala quase nada;
+2. **`blockdev`/`partx` não existiam na imagem do R35S** — `sh: partx: not
+   found`. O `reler_tabela` já os tentava, e o `|| true` transformava "não tenho
+   a ferramenta" em "nada a fazer".
+
+   **E aqui está a lição de método, porque eu quase escrevi "não existem na
+   imagem" e pararia aí:** eles **existiam** no X55 e no X35H. Medido nos
+   defconfigs:
+
+   ```text
+   r35s          (nada)                                  ← o aparelho da issue
+   powkiddy x55  UTIL_LINUX + BINARIES + PARTX + RFKILL
+   powkiddy x35h UTIL_LINUX + BINARIES + PARTX + RFKILL
+   qemu-aarch64  (nada)
+   ```
+
+   O R35S só tinha `BR2_TARGET_UBOOT_NEEDS_UTIL_LINUX`, que é a ferramenta de
+   **host** para gerar a imagem do U-Boot — não instala nada no aparelho. Ou
+   seja: não foi decisão, foi **esquecimento**, e é a mesma assinatura do §12.51
+   (panfrost/bateria/térmica `=m` num aparelho e `=y` nos outros). A diferença
+   entre os aparelhos é o que denuncia.
+
+   Por isso o símbolo foi para o `common.fragment` e não para o fragmento do
+   R35S: a regra é de **classe** — todo aparelho que roda o `S20userdata` precisa
+   da ferramenta (§12.50: cobrir a classe, não o caso). É o **§12.16 pela quinta
+   vez** — `util-linux` sozinho instala quase nada;
 3. **o retorno antecipado saía calado**, e é o mais instrutivo:
 
    ```sh
@@ -6240,8 +6259,10 @@ linha, quem vê `df` em 702 MiB não tem como saber que basta reiniciar.
 - **No aparelho.** O R35S estava com outra equipe; a correção fecha a causa nos
   três pontos que a issue mediu, e os testes executam a função real, mas o
   `df /user` de 702 MiB → 115 G no hardware continua sendo a prova final.
-- **O tamanho do `partx` na imagem.** ~300 KB é a soma das quatro bibliotecas
-  por `du` no `target/` do build antigo; não foi medido na imagem nova.
+- **O tamanho do `partx` na imagem.** ~300 KB é a estimativa pelas bibliotecas
+  que o símbolo seleciona, não medida na imagem nova. E no X55/X35H **nada
+  muda**: eles já tinham `PARTX` e `BINARIES` no defconfig, então lá o `partx` e
+  o `blockdev` já estavam na imagem — o que faltava era só o R35S.
 
 
 ## 13. Aparelhos
