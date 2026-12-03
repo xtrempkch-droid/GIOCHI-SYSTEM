@@ -31,6 +31,7 @@ porque é o que se usa para responder lá.
 | --- | --- | --- | --- |
 | `GIOCHI-APP` | PortMaster: listar os ports no launcher e oferecer como app de loja (sideload) | [`APP-ports-e-loja.md`](APP-ports-e-loja.md) | **`#2` aberta** — canônica (a `#5` foi fechada como duplicata) |
 | `GIOCHI-OS` | Contrato de entrada: documentar o controle virtual "Giochi Gamepad" na junção | [`OS-documentar-na-juncao.md`](OS-documentar-na-juncao.md) | **`#5` aberta** — canônica (a `#2`/`#3`/`#4` são duplicatas fechadas) |
+| `GIOCHI-APP` | Rotação, controle e runtimes: o que a imagem entrega desde 03/12/2026, e o que o app documenta | [`APP-rotacao-e-controle.md`](APP-rotacao-e-controle.md) | **`#12` aberta** — 03/12/2026, corpo conferido (6534 B, zero HTML) |
 | `GIOCHI-APP` | Controle virtual "Giochi Gamepad": preferir na enumeração, e o analógico tem faixa única | [`APP-enumeracao-e-analogico.md`](APP-enumeracao-e-analogico.md) | **`#6` aberta** — republicada; a `#1` original tinha sido deletada |
 | `GIOCHI-APP` | Regras de engenharia do Giochi para o app: launcher, loja e o DRM | [`REGRAS-APP.md`](REGRAS-APP.md) | **`#7` aberta** — 26/11/2026, conferida |
 | `GIOCHI-APP` | Partição de dados: `/user` agora é partição, e o app para de montar | [`APP-particao-de-dados.md`](APP-particao-de-dados.md) | **`#8` aberta** — 26/11/2026, conferida |

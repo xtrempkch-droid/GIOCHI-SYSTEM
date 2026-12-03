@@ -128,6 +128,10 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         "APP-enumeracao-e-analogico.md": /EvdevInput|vigi|enumer/i,
         "OS-documentar-na-juncao.md": /jun[çc][ãa]o|imagem/i,
         "APP-ports-e-loja.md": /portmaster|giochi-ports|\/user\/ports/i,
+        // A rotação e o controle: o corpo tem de falar de /etc/giochi/rotacao e
+        // do Giochi Gamepad — é o recorte que aquela equipe executa. Trocar por
+        // um texto genérico de "boas notícias" passaria sem isto.
+        "APP-rotacao-e-controle.md": /\/etc\/giochi\/rotacao|GIOCHI_ROTATE|Giochi Gamepad/i,
         // As regras: cada recorte tem de falar do que AQUELA equipe faz. Trocar
         // dois de lugar é o defeito de 17/11, e aqui é pior — a issue existe
         // justamente para alinhar, e alinhar com o texto errado desalinha.

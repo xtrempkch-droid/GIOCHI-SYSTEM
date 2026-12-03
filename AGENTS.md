@@ -7022,6 +7022,34 @@ internet no aparelho — isso exige NAT no PC (root) ou Wi-Fi provisionado, e n�
 havia nenhum dos dois. O que está provado é que a URL existe, que o cfg a
 entrega, e que o core no destino carrega.
 
+#### O pedido ao app ficou registrado, e a parte que importa é "documentar"
+
+Issue **`xtrempkch-droid/GIOCHI-APP#12`** aberta em 03/12/2026, corpo versionado
+em [`docs/issues-para-outros-repos/APP-rotacao-e-controle.md`](docs/issues-para-outros-repos/APP-rotacao-e-controle.md).
+Cobre as quatro frentes que mudaram o que a imagem entrega:
+
+| Assunto | O que o app tem de fazer |
+| --- | --- |
+| rotação | ler `/etc/giochi/rotacao` (ou `GIOCHI_ROTATE`) e girar o próprio conteúdo — não há rotação de hardware para FB linear no RK3566 |
+| entrada | enumerar o `Giochi Gamepad` e **ignorar** `Headphones`/`gpio-keys-vol`; não somar fontes com mapas diferentes |
+| PortMaster | `/user/apps/<slug>/` com `metadata.json kind=app` e `entrypoint` → `giochi-ports --rodar` |
+| RetroArch | `giochi-retro --status/--instalar/--cores/--menu/--controle` |
+
+O pedido tem duas partes e a segunda é a que o dono do projeto destacou: **eles
+têm de documentar cada uma no repo deles, com o commit em que foi adotada**.
+Documento sem carimbo vira ficção em duas semanas — é a mesma regra que o
+`build-info.txt` da imagem segue (§37: a tabela do README desta pasta já mentiu
+por 6 dias porque nada a obrigava a ser reconferida).
+
+Corpo conferido depois de publicado: **6534 B na issue × 6533 B no arquivo**,
+6 seções, **zero HTML**. É a verificação que o §38 prescreve — a ferramenta
+falhou de forma não determinística duas vezes neste projeto, então publicar sem
+medir não conta como publicado.
+
+`tests/issues-vizinhos.test.mjs` (6 casos) passou a exigir que esse arquivo
+exista, fale de `/etc/giochi/rotacao` ou do `Giochi Gamepad` (trocar o corpo por
+um genérico reprova), não tenha HTML e não comece com H1.
+
 #### O que NÃO foi provado
 
 - **Um botão apertado com o jogo aberto.** A prova de que o jogador 1 é o pad
