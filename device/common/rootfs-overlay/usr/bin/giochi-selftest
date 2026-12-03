@@ -164,6 +164,26 @@ else
     fail "não achei o rootfs em /proc/mounts"
 fi
 
+# A ferramenta que relê a tabela de partições SEM reboot (issue #19).
+#
+# O `S20userdata` cresce a p3 no primeiro boot. Se o kernel não reler a tabela,
+# o filesystem fica do tamanho antigo até a próxima arrancada — e a falta de
+# `partx` transformava isso em "nada a fazer", em silêncio. A pergunta que
+# importa é a consequência: dá para crescer o /user neste boot?
+_RELER=""
+for _t in partx partprobe blockdev; do
+    command -v "$_t" >/dev/null 2>&1 && { _RELER="$_t"; break; }
+done
+if [ -n "$_RELER" ]; then
+    pass "reler tabela de partições: $_RELER (o /user cresce sem reboot)"
+else
+    # Não é FAIL: o /user cresce de qualquer jeito, só precisa de uma
+    # arrancada a mais. Mas o custo tem de estar dito — sem isso o operador vê
+    # o `df` em 702 MiB e não sabe que basta reiniciar.
+    warn "sem partx/partprobe/blockdev — crescer o /user exige reiniciar"
+    say "        é o que a mensagem do S20userdata passa a dizer (issue #19)"
+fi
+
 # ── display / DRM ────────────────────────────────────────────
 # Esta é a cadeia que mais falha, e onde o sintoma (tela preta) não diz nada
 # sobre a causa. Por isso cada elo é verificado separadamente.

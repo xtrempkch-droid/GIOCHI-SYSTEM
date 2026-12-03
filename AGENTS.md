@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **811/811 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **812/812 + 1 skip**, 79 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 811 testes + 1 skip
+node tests/run-all.mjs                          # 812 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **811/811 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **812/812 + 1 skip**, em **79 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -6229,6 +6229,12 @@ Mutações verificadas: tirar as três pastas da whitelist → **2 fail**; tirar
 o teste novo era necessário: sem ele, o pedido de re-leitura com a tabela já
 cheia não tinha cobertura nenhuma.
 
+E o `partx` ganhou as duas pontas: um caso exige `BR2_PACKAGE_UTIL_LINUX_PARTX=y`
+**e** o pai `BR2_PACKAGE_UTIL_LINUX=y` no fragmento (§12.71 — o filho não existe
+no Kconfig sem o pai), e o `giochi-selftest` passou a reportar a **consequência**
+("o /user cresce sem reboot" × "crescer o /user exige reiniciar"). Sem essa
+linha, quem vê `df` em 702 MiB não tem como saber que basta reiniciar.
+
 #### O que NÃO foi medido
 
 - **No aparelho.** O R35S estava com outra equipe; a correção fecha a causa nos
@@ -10136,7 +10142,7 @@ Verificado por mutação (ligar o `r35s` só no JSON reprova nomeando a linha).
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 811/811 + 1 skip
+node tests/run-all.mjs          # 812/812 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 

@@ -880,6 +880,24 @@ test("INTEGRAÇÃO (issue #8): kernel não releu a tabela → NÃO formata com o
     }
 });
 
+test("`partx` está no fragmento comum — senão a re-leitura não tem com o quê", () => {
+    // Medido no R35S em 02/12/2026 (issue #19):
+    //   $ blockdev --rereadpt /dev/mmcblk1  ->  sh: blockdev: not found
+    //   $ partx -u /dev/mmcblk1             ->  sh: partx: not found
+    //
+    // O `reler_tabela` do script já os tentava; o `|| true` transformava "não
+    // tenho a ferramenta" em "nada a fazer". O símbolo é SUBOPÇÃO —
+    // `BR2_PACKAGE_UTIL_LINUX=y` sozinho instala quase nada (§12.16 pela quinta
+    // vez: amixer, mkfs.vfat, resize2fs, depmod, agora partx).
+    const cfg = readFileSync(path.join(ROOT, "config/common.fragment"), "utf8");
+    assert.match(cfg, /^BR2_PACKAGE_UTIL_LINUX_PARTX=y$/m,
+        "sem BR2_PACKAGE_UTIL_LINUX_PARTX=y a imagem não tem partx, e o " +
+        "crescimento do /user passa a exigir reboot em TODO boot");
+    assert.match(cfg, /^BR2_PACKAGE_UTIL_LINUX=y$/m,
+        "partx vive dentro de `if BR2_PACKAGE_UTIL_LINUX` — sem o pai o filho " +
+        "não existe no Kconfig e o olddefconfig o descarta (§12.71)");
+});
+
 test("INTEGRAÇÃO (issue #19): tabela JÁ no máximo e kernel com a visão velha", () => {
     // O estado exato do R35S em 02/12/2026: alguém (ou a arrancada anterior) já
     // gravou o MBR no tamanho certo, e o kernel continua vendo 704 MiB.
