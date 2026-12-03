@@ -10450,7 +10450,7 @@ chutada.
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 823/823 + 1 skip
+node tests/run-all.mjs          # 827/827 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 
@@ -10469,3 +10469,79 @@ giochi-ports --rodar mythos                 # tem de abrir, e o log diz qual nam
 com build rodando **cancela** o build. Nesta sessão isso aconteceu quatro vezes,
 e cada uma custou ~1 h de parede. Documentação e teste não disparam build —
 `docs/**` e `tests/**` estão fora do filtro de `paths`.
+
+## 51. Handoff: 03/12/2026 — a #20 medida no R35S, e a matriz com dois aparelhos
+
+Sessão de fechamento: as issues #18 e #19 corrigidas, a #20 medida (e mantida
+aberta), a matriz reduzida a dois aparelhos e a release consertada. O estado real
+está abaixo, medido — não deduzido.
+
+### O que está fechado, e o que provou cada um
+
+| Issue | Causa medida | Onde mora |
+| --- | --- | --- |
+| #18 `libsqlite3.so.0` e `libopenal.so.1` ausentes | eram **seis** bibliotecas, não duas; `flac` trazia binários GPL | `config/portmaster.fragment` + `--disable-programs` no override (§12.84) |
+| #19 `/user` em 702 MiB num cartão de 128 GB | a whitelist do grow não conhecia `.config`/`.giochi`/`home`, e o `return 0` calado estava no ramo "nada a fazer" | `S20userdata` + `BR2_PACKAGE_UTIL_LINUX_PARTX` (§12.85) |
+| (sem issue) release não publicava | `idbloader.img` colidia entre aparelhos | comprimir só a `-sd.img` (§12.83) |
+
+**A #20 continua aberta, e é de propósito.** O aparelho dela é a X55; a bancada
+tem o R35S. O que a medição fez foi retirar três hipóteses com prova (§12.86).
+
+### O contrato de entrada, do lado do sistema
+
+`S52gamepad` publica **um** device com 17 botões fixos e 4 eixos normalizados, e
+o `giochi-init` exporta o `SDL_GAMECONTROLLERCONFIG` (conteúdo, não `_FILE` —
+medido: a variável de caminho é ignorada). A convenção do projeto é
+**`A = BTN_EAST`**, o oposto do mapa automático do SDL2 (`a:b0` = `BTN_SOUTH`).
+Foi essa diferença que fez o `neon-drift` frear com o A no R35S — corrigido no
+repo deles (`GIOCHI-GAMES#1`).
+
+### A matriz, medida em dois runs consecutivos
+
+```text
+4 aparelhos:  157 runner-min,  63 min de parede
+2 aparelhos:   68 runner-min,  47 min de parede
+```
+
+A matriz do Actions é **paralela**, então o ganho de parede é menor que o de
+minutos de runner. `r35s` e `powkiddy-x35h` continuam `ready` (o boot deles é
+fato) e saem da matriz por `enabled: false` (§13).
+
+### O estado verificado desta rodada
+
+```text
+suíte              827/827 + 1 skip, 80 arquivos
+CI (6f77ed5)       Validate OK · Build x55 OK · Build qemu-aarch64 OK
+artefato           giochi-system-powkiddy-x55, 172 MB
+/user no ext4      apps config games home musica ports + LEIA-ME.txt   (debugfs)
+LEIA-ME cita config?  0 linhas — os dois lados do contrato
+release            tag `imagens`, 23 assets de 9f9f7cb
+```
+
+### O que fazer na próxima sessão
+
+```bash
+node tests/run-all.mjs
+gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open   # só a #20
+```
+
+**A #20 fecha com uma execução de 5 minutos na X55** (ela não estava ligada):
+
+```sh
+bash scripts/kmsdrm-flip-probe.sh powkiddy-x55 --run
+```
+
+O que se procura: se o `swap` com `--draws 0` passar dos **16,12 ms** medidos no
+R35S, o custo é por pixel (rotação do painel 720x1280); se for igual e o `draw`
+já crescer com poucos draws, é a GPU (G52 × G31) — e aí o próximo passo é um
+`glFinish` explícito antes do swap.
+
+### O que NÃO foi provado
+
+- **Nada foi medido na X55 nesta sessão.** Todos os números de aparelho são do
+  R35S (`giochi-system-r35s-`, `enx0247494f4348`).
+- **A #18 no aparelho:** as seis bibliotecas estão na imagem publicada
+  (`debugfs`), mas nenhum jogo que as use foi aberto.
+- **A #19 num cartão de 128 GB de verdade:** as três correções foram exercitadas
+  em bancada e o caminho do aparelho foi medido na X55 em 01/12 (§48), antes
+  desta rodada.
