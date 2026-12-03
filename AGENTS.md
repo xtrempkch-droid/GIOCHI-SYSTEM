@@ -6254,11 +6254,37 @@ no Kconfig sem o pai), e o `giochi-selftest` passou a reportar a **consequência
 ("o /user cresce sem reboot" × "crescer o /user exige reiniciar"). Sem essa
 linha, quem vê `df` em 702 MiB não tem como saber que basta reiniciar.
 
+#### Verificado na imagem publicada (run `47020450993`, commit `18394db`)
+
+```console
+$ debugfs -R "stat /usr/sbin/partx" rootfs.ext4
+Inode: 4010   Type: regular    Mode: 0755   Size: 137080     ← partx está lá
+$ debugfs -R "cat /etc/init.d/S20userdata" rootfs.ext4 | grep -c _esperado
+1                                                            ← whitelist nova
+$ ... | grep -c _kernel_velho
+3
+$ debugfs -R "stat /sbin/blockdev" rootfs.ext4
+Inode: ...     ← e este vinha do `BINARIES` do defconfig do X55, não do comum
+```
+
+Detalhe que confirma a medição dos defconfigs: o **`blockdev` vinha do X55**, não
+do `common.fragment` — ele está em `/sbin` (instalado por `UTIL_LINUX_BINARIES`,
+que o X55 e o X35H já declaravam), enquanto o `partx` do comum saiu em
+`/usr/sbin`. Duas origens diferentes, dois caminhos diferentes, e é por isso que
+o `reler_tabela` tenta `partx`, `/usr/sbin/partx` e `/sbin/partx`.
+
+O **`blockdev` no X55 já estava** — o que faltava no R35S era o `partx`, e é ele
+que o `reler_tabela` tenta primeiro.
+
 #### O que NÃO foi medido
 
 - **No aparelho.** O R35S estava com outra equipe; a correção fecha a causa nos
   três pontos que a issue mediu, e os testes executam a função real, mas o
   `df /user` de 702 MiB → 115 G no hardware continua sendo a prova final.
+- **O `blockdev` no R35S.** Ele vem de `UTIL_LINUX_BINARIES`, que o R35S **não**
+  declara — o R35S ganha só o `partx` do comum. Não é problema (o `partx -u`
+  resolve, e é o primeiro que o script tenta), mas é um fato a lembrar se algum
+  dia alguém quiser o `blockdev` lá.
 - **O tamanho do `partx` na imagem.** ~300 KB é a estimativa pelas bibliotecas
   que o símbolo seleciona, não medida na imagem nova. E no X55/X35H **nada
   muda**: eles já tinham `PARTX` e `BINARIES` no defconfig, então lá o `partx` e
