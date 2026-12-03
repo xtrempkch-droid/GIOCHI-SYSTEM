@@ -298,9 +298,23 @@ ROT_HELPER="$REPO_DIR/scripts/rotacao.mjs"
 ROT_DTB_FILE=""
 if [ -d "$BINARIES_DIR" ]; then
     if [ -n "${GIOCHI_DEVICE_JSON:-}" ] && [ -r "$GIOCHI_DEVICE_JSON" ]; then
+        # Um gate que não roda é o defeito do §12.59/1: se o `node` sumisse, a
+        # comparação e o contrato sumiriam junto, e o build ficaria verde.
+        command -v node >/dev/null 2>&1 || {
+            echo "post-build: ERRO — sem node não dá para ler a rotação do DTB," >&2
+            echo "            e /etc/giochi/rotacao é o contrato da interface (§12.88)." >&2
+            exit 1
+        }
         _nome_dtb=$(node "$ROT_HELPER" dtb-nome "$GIOCHI_DEVICE_JSON" 2>/dev/null || true)
-        if [ -n "$_nome_dtb" ] && [ -f "$BINARIES_DIR/$_nome_dtb" ]; then
-            ROT_DTB_FILE="$BINARIES_DIR/$_nome_dtb"
+        if [ -n "$_nome_dtb" ]; then
+            if [ -f "$BINARIES_DIR/$_nome_dtb" ]; then
+                ROT_DTB_FILE="$BINARIES_DIR/$_nome_dtb"
+            else
+                echo "post-build: ERRO — o device.json declara o DTB '$_nome_dtb' e ele" >&2
+                echo "            não está em $BINARIES_DIR; sem ele não há como conferir" >&2
+                echo "            a rotação nem gravar /etc/giochi/rotacao (§12.88)." >&2
+                exit 1
+            fi
         fi
     fi
     if [ -z "$ROT_DTB_FILE" ]; then

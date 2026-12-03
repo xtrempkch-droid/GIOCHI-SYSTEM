@@ -331,7 +331,7 @@ function blocoPostBuild() {
   return texto.slice(ini, fim);
 }
 
-function rodaBlocoPostBuild({ declarada = 270, dtb = 270 } = {}) {
+function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false } = {}) {
   const sh = shBin();
   if (!sh) return null;
 
@@ -349,7 +349,7 @@ function rodaBlocoPostBuild({ declarada = 270, dtb = 270 } = {}) {
       artifacts: ["Image", "teste.dtb"],
     }),
   );
-  writeFileSync(path.join(images, "teste.dtb"), dtbComPainel(dtb));
+  if (!dtbFaltando) writeFileSync(path.join(images, "teste.dtb"), dtbComPainel(dtb));
 
   const q = (p) => `'${p}'`;
   const script =
@@ -388,4 +388,18 @@ test("post-build: divergência entre DTB e device.json FALHA o build", (t) => {
   assert.notEqual(r.status, 0, "aceitou uma declaração que não casa com o DTB");
   assert.match(r.stderr, /a rotação do DTB não bate com a declaração/);
   assert.equal(r.contrato, null, "não pode gravar contrato quando as duas divergem");
+});
+
+test("post-build: DTB declarado que não existe FALHA em vez de pular o contrato", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  // Sem esta guarda o bloco caía no laço de reserva, não achava nada e saía
+  // com 0 — build verde, imagem sem `/etc/giochi/rotacao`. É a classe do
+  // §12.59/1: o gate existe e não roda.
+  const r = rodaBlocoPostBuild({ declarada: 270, dtbFaltando: true });
+  assert.notEqual(r.status, 0, "pulou o contrato em silêncio");
+  assert.match(r.stderr, /declara o DTB 'teste\.dtb'/);
+  assert.equal(r.contrato, null);
 });

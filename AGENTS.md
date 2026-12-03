@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **846/846 + 1 skip**, 81 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **847/847 + 1 skip**, 81 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 846 testes + 1 skip
+node tests/run-all.mjs                          # 847 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **846/846 + 1 skip**, em **81 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **847/847 + 1 skip**, em **81 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -610,7 +610,7 @@ ficaram fora da contagem.
 | `tests/defconfig-gate.test.mjs` | 4 | o `defconfig` do aparelho passa pelo `assert-config`: símbolo pedido não pode sumir em silêncio, e pacote que depende de fragmento não pode morar no defconfig |
 | `tests/fdt.test.mjs` | 11 | parse de DTB, gpio-keys, adc-joystick, `buttons.map`, truncado/ inválido |
 | `tests/cmdline.test.mjs` | 12 | cmdline da X55 idêntica à que bootou, console sem baud, `fbconRotate:0` ≠ ausente, `video=`, recusa de campo desconhecido |
-| `tests/rotacao-dt.test.mjs` | 13 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
+| `tests/rotacao-dt.test.mjs` | 14 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**, e DTB declarado que não existe **falha** em vez de pular o contrato em silêncio); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
 | `tests/device-x35h.test.mjs` | 10 | identidade do aparelho: DTS próprio, ST7703 e não HX8394, sem rádio, patches existem, DTS herda o da X55, 16 botões sem `BTN_MODE` |
 | `tests/buttons-map.test.mjs` | 6 | mapa parseável, sem duplicata, 16 obrigatórios, exatamente 1 `OPCIONAL` (o `BTN_MODE`) |
 | `tests/prepare-config.test.mjs` | 8 | caminho com espaço recusado, fragmentos anexados, senha |
@@ -6635,7 +6635,7 @@ na forma de precedência: duas fontes, e a que ninguém lembra que existe ganha.
 | cmdline | `fbcon=rotate:3` | **não carrega rotação** |
 | `S01splash` | lia `/proc/cmdline` | lê `panel@*/rotation` do DT e usa o complemento (`(360-N)%360`): 270→90 |
 | `gerar-splash.mjs` | `fbconRotate` | `panel.rotation` (o splash é gerado antes de o kernel compilar) |
-| `post-build.sh` | — | confere o DTB contra `panel.rotation` e **falha o build** se divergir; grava `/etc/giochi/rotacao` |
+| `post-build.sh` | — | confere o DTB contra `panel.rotation` e **falha o build** se divergir; grava `/etc/giochi/rotacao`. Falha também quando não há `node` ou quando o DTB declarado no `artifacts` não está em `BINARIES_DIR` — gate que não roda é o §12.59/1 |
 | `giochi-init` | — | exporta `GIOCHI_ROTATE` (0/90/270) para o launcher, se o usuário não tiver o arquivo dele |
 | `giochi-selftest` | deduzia do modo 720x1280 | compara `fbcon/rotate` com o DT, avisa divergência e explica que `fb0/rotate` não é a rotação do console |
 
