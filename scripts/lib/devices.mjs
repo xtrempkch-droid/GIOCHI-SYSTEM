@@ -358,20 +358,26 @@ export async function validateDevice(device) {
     }
   }
 
-  // panel: resolução NATIVA do painel, em pixels. É o que o gerador de
-  // bootsplash usa.
+  // panel: resolução NATIVA do painel, em pixels, e a rotação declarada.
   //
-  // Por que precisa estar declarado, e não ser lido do painel: o `psplash` NÃO
-  // escala nem centraliza a imagem — ele desenha em (0,0) do framebuffer. Uma
-  // imagem de 640x480 numa tela de 720x1280 aparece no canto, com o resto preto,
-  // o que é pior que não ter splash. E a resolução nativa de um painel MIPI-DSI
-  // NÃO é parâmetro de build (§12.23): ela vem do driver, então tem de ser
-  // declarada aqui, onde o build consegue lê-la.
+  // Por que a resolução precisa estar declarada, e não ser lida do painel: o
+  // `psplash` NÃO escala nem centraliza a imagem — ele desenha em (0,0) do
+  // framebuffer. Uma imagem de 640x480 numa tela de 720x1280 aparece no canto,
+  // com o resto preto, o que é pior que não ter splash. E a resolução nativa de
+  // um painel MIPI-DSI NÃO é parâmetro de build (§12.23): ela vem do driver,
+  // então tem de ser declarada aqui, onde o build consegue lê-la.
+  //
+  // `rotation` é em GRAUS NO SENTIDO ANTI-HORÁRIO (0, 90, 180 ou 270) — a MESMA
+  // convenção e os mesmos valores da propriedade `rotation` do device tree.
+  // Não é uma segunda fonte que decide a rotação do sistema: é a declaração que
+  // o build usa para gerar o splash (o psplash precisa do tamanho lógico ANTES
+  // de o kernel ser compilado), e o `post-build.sh` CONFERE contra o DTB
+  // compilado — divergir falha o build (§12.88).
   if (device.panel !== undefined) {
     if (typeof device.panel !== "object" || Array.isArray(device.panel)) {
-      errors.push("panel deve ser objeto { width, height }.");
+      errors.push("panel deve ser objeto { width, height, rotation? }.");
     } else {
-      const { width, height } = device.panel;
+      const { width, height, rotation } = device.panel;
       for (const [nome, valor] of [["width", width], ["height", height]]) {
         if (!Number.isInteger(valor) || valor < 64 || valor > 8192) {
           errors.push(
@@ -383,6 +389,19 @@ export async function validateDevice(device) {
       // altura seria quase sempre erro de digitação (640 no lugar de 480).
       if (Number.isInteger(width) && width === height) {
         errors.push("panel.width e panel.height iguais — conferir a resolução.");
+      }
+      if (rotation !== undefined && ![0, 90, 180, 270].includes(rotation)) {
+        errors.push(
+          `panel.rotation deve ser 0, 90, 180 ou 270 (graus anti-horários, como no DT); recebido: ${JSON.stringify(rotation)}.`,
+        );
+      }
+      // Campo com nome quase certo é o erro que não aparece em lugar nenhum:
+      // `rotate` no lugar de `rotation` seria lido como ausente e a tela sairia
+      // deitada. A lista é curta de propósito.
+      for (const chave of Object.keys(device.panel)) {
+        if (!["width", "height", "rotation"].includes(chave)) {
+          errors.push(`panel: campo desconhecido "${chave}".`);
+        }
       }
     }
   }

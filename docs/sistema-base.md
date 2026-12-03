@@ -255,7 +255,7 @@ boot seguinte (`CONFIG_RTC_HCTOSYS=y`). Desde 02/12/2026 ele também **acerta**:
 | Fonte | Quando | Depende de |
 | --- | --- | --- |
 | `/user/.giochi/relogio` | sempre, se a data for plausível (piso do build) e mais nova que a do sistema | nada — é o único caminho **sem rede** |
-| `ntpd -q -p pool.ntp.org` | quando não deu, e há rota default | `CONFIG_NTPD` no busybox; UDP, não TLS |
+| `ntpd -q -n -p pool.ntp.org` | quando não deu, e há rota default | `CONFIG_NTPD` no busybox; `-n` porque sem ele o busybox daemoniza e o `-q` devolve 0 antes de acertar; UDP, não TLS |
 | o RTC | o que o kernel já leu | hardware |
 
 **Por que isso virou issue (#16):** medido no aparelho, `date` mostrando
@@ -419,7 +419,8 @@ segundo servidor SSH.
 | --- | --- | --- |
 | Wi-Fi/BT | `defconfig` do aparelho | X55 tem (`wpa_supplicant`, `bluez`); X35H não |
 | Painel | `linux.fragment` + patch | HX8394 na X55, ST7703 na X35H |
-| Console/rotação | `kernelCmdline` no `device.json` | `ttyS2,1500000n8` + `fbconRotate` |
+| Console | `kernelCmdline` no `device.json` | `ttyS2,1500000n8` |
+| Rotação do painel | DTB (`rotation`) + `panel.rotation` no `device.json` | 270° na X55 — ver [`rotacao.md`](rotacao.md) |
 | Log no cartão | marcador `/etc/giochi/boot-log` | X35H sim; X55 não (tem console) |
 | Controles | `buttons.map` | 16 botões no X35H, 16+1 opcional na X55 |
 

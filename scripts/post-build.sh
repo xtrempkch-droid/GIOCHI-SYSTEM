@@ -45,11 +45,18 @@
 set -eu
 
 TARGET_DIR="${TARGET_DIR:-${1:-}}"
+# O Buildroot chama o post-build com TARGET_DIR e BINARIES_DIR como $1 e $2.
+# `BINARIES_DIR` também pode vir do ambiente; o fallback deriva do TARGET_DIR
+# (`<O>/target` → `<O>/images`) para quem roda o script à mão.
+BINARIES_DIR="${BINARIES_DIR:-${2:-}}"
 # O .c do verificador mora ao lado deste script: device/common/verificador/.
 POST_BUILD_DIR="$(cd "$(dirname "$0")/.." && pwd)/device/common"
 if [ -z "$TARGET_DIR" ]; then
     echo "post-build: TARGET_DIR não definido" >&2
     exit 1
+fi
+if [ -z "$BINARIES_DIR" ]; then
+    BINARIES_DIR="$(dirname "$TARGET_DIR")/images"
 fi
 
 # ── verificador de assinatura da loja ───────────────────────
@@ -268,6 +275,81 @@ if [ -n "${GIOCHI_BUILD_INFO_LINHAS:-}" ]; then
     # Sem a senha: este arquivo vai para o cartão, e o `out/build-info.txt`
     # registra que ela existe sem registrá-la.
     echo "post-build: /etc/giochi/build-info.txt gravado"
+fi
+
+# ── rotação do painel: o DTB é a fonte, e a declaração é CONFERIDA ──
+#
+# O painel declara `rotation = <N>` (graus anti-horários) no device tree. O
+# kernel entrega essa propriedade ao fbcon (`fbcon_rotate_hint`) e ao userspace
+# (propriedade "panel orientation" do conector DRM). O `fbcon=rotate:N` da
+# cmdline foi REMOVIDO em 03/12/2026: era uma segunda fonte que mascarava o DT
+# (§12.88, issue #22).
+#
+# O `gerar-splash.mjs` roda ANTES de o kernel compilar, então ele lê a
+# declaração `panel.rotation` do device.json. Aqui, com o DTB pronto, as duas
+# são comparadas — divergir falha o build, em vez de gerar um splash girado
+# errado ou um `/etc/giochi/rotacao` que mente.
+#
+# E o valor do DTB vira `/etc/giochi/rotacao`, o contrato estável para o
+# userspace: um app não precisa saber ler device tree nem falar DRM ioctl.
+REPO_DIR="$(cd "$POST_BUILD_DIR/../.." && pwd)"
+ROT_HELPER="$REPO_DIR/scripts/rotacao.mjs"
+
+ROT_DTB_FILE=""
+if [ -d "$BINARIES_DIR" ]; then
+    if [ -n "${GIOCHI_DEVICE_JSON:-}" ] && [ -r "$GIOCHI_DEVICE_JSON" ]; then
+        _nome_dtb=$(node "$ROT_HELPER" dtb-nome "$GIOCHI_DEVICE_JSON" 2>/dev/null || true)
+        if [ -n "$_nome_dtb" ] && [ -f "$BINARIES_DIR/$_nome_dtb" ]; then
+            ROT_DTB_FILE="$BINARIES_DIR/$_nome_dtb"
+        fi
+    fi
+    if [ -z "$ROT_DTB_FILE" ]; then
+        # Fallback para build sem device.json (à mão): o primeiro .dtb que o
+        # helper consegue ler. O NOME do DTB não é regra geral — o R35S usa
+        # `rk3326-gameconsole-r36s-giochi.dtb`.
+        for _dtb in "$BINARIES_DIR"/*.dtb; do
+            [ -f "$_dtb" ] || continue
+            if node "$ROT_HELPER" dtb "$_dtb" >/dev/null 2>&1; then
+                ROT_DTB_FILE="$_dtb"
+                break
+            fi
+        done
+    fi
+fi
+
+if [ -n "$ROT_DTB_FILE" ]; then
+    if ! ROT_DTB=$(node "$ROT_HELPER" dtb "$ROT_DTB_FILE"); then
+        echo "post-build: ERRO — não consegui ler a rotação do DTB:" >&2
+        echo "            $ROT_DTB_FILE" >&2
+        exit 1
+    fi
+
+    if [ -n "${GIOCHI_DEVICE_JSON:-}" ] && [ -r "$GIOCHI_DEVICE_JSON" ]; then
+        if ! ROT_DECL=$(node "$ROT_HELPER" declarada "$GIOCHI_DEVICE_JSON"); then
+            echo "post-build: ERRO — panel.rotation inválida em:" >&2
+            echo "            $GIOCHI_DEVICE_JSON" >&2
+            exit 1
+        fi
+        if [ "$ROT_DTB" != "$ROT_DECL" ]; then
+            echo "post-build: ERRO — a rotação do DTB não bate com a declaração:" >&2
+            echo "            DTB  ($ROT_DTB_FILE): ${ROT_DTB}°" >&2
+            echo "            device.json (panel.rotation): ${ROT_DECL}°" >&2
+            echo >&2
+            echo "            O DTB é a fonte da verdade; a declaração só existe" >&2
+            echo "            porque o gerador do splash roda antes do kernel. Se as" >&2
+            echo "            duas divergem, o splash sai girado errado — corrija a" >&2
+            echo "            declaração ou o DTS, nunca silencie (§12.88)." >&2
+            exit 1
+        fi
+    fi
+
+    mkdir -p "$TARGET_DIR/etc/giochi"
+    {
+        echo "graus=$ROT_DTB"
+        echo "fbcon=$((ROT_DTB / 90))"
+        echo "origem=dtb"
+    } >"$TARGET_DIR/etc/giochi/rotacao"
+    echo "post-build: /etc/giochi/rotacao — ${ROT_DTB}° do DTB (fbcon $((ROT_DTB / 90)))"
 fi
 
 # ── /etc/os-release: o nome da distro é o que terceiros leem ──

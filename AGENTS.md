@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **827/827 + 1 skip**, 80 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **845/845 + 1 skip**, 81 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 827 testes + 1 skip
+node tests/run-all.mjs                          # 845 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **827/827 + 1 skip**, em **80 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **845/845 + 1 skip**, em **81 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -604,12 +604,13 @@ ficaram fora da contagem.
 
 | Arquivo | Testes | Cobre |
 | --- | --- | --- |
-| `tests/devices.test.mjs` | 16 | índice, schema, pastas com espaço, matriz, draft habilitado, `allowDraft` por id vs `all`, mensagem de recusa, e a tabela do §13 do AGENTS batendo com o `enabled` de cada aparelho (`ready` ≠ `habilitado`) |
+| `tests/devices.test.mjs` | 17 | índice, schema, pastas com espaço, matriz, draft habilitado, `allowDraft` por id vs `all`, mensagem de recusa, e a tabela do §13 do AGENTS batendo com o `enabled` de cada aparelho (`ready` ≠ `habilitado`) |
 | `tests/assert-config.test.mjs` | 12 | símbolo que sobrevive, desaparece, cai `=y`→`=m`, pedido-desligado-veio-ligado, `allow-drop`, aspas |
 | `tests/busybox-config.test.mjs` | 7 | o terceiro Kconfig da árvore, que não tinha gate nenhum: applet que existe, applet renomeado (§12.16) e applet impossível (`depends on`) |
 | `tests/defconfig-gate.test.mjs` | 4 | o `defconfig` do aparelho passa pelo `assert-config`: símbolo pedido não pode sumir em silêncio, e pacote que depende de fragmento não pode morar no defconfig |
 | `tests/fdt.test.mjs` | 11 | parse de DTB, gpio-keys, adc-joystick, `buttons.map`, truncado/ inválido |
 | `tests/cmdline.test.mjs` | 12 | cmdline da X55 idêntica à que bootou, console sem baud, `fbconRotate:0` ≠ ausente, `video=`, recusa de campo desconhecido |
+| `tests/rotacao-dt.test.mjs` | 13 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
 | `tests/device-x35h.test.mjs` | 10 | identidade do aparelho: DTS próprio, ST7703 e não HX8394, sem rádio, patches existem, DTS herda o da X55, 16 botões sem `BTN_MODE` |
 | `tests/buttons-map.test.mjs` | 6 | mapa parseável, sem duplicata, 16 obrigatórios, exatamente 1 `OPCIONAL` (o `BTN_MODE`) |
 | `tests/prepare-config.test.mjs` | 8 | caminho com espaço recusado, fragmentos anexados, senha |
@@ -627,7 +628,7 @@ ficaram fora da contagem.
 | `tests/serial-login-path.test.mjs` | 3 | o caminho de recuperação de login do `serial-push-blob.py` (`str`/`bytes`), executado com um `serial` falso — o caminho que só roda quando o console NÃO está no shell |
 | `tests/help-sentinels.test.mjs` | 4 | nenhum script fatia `--help` por número de linha (a classe que quebrou em 2 de 13) |
 | `tests/bootlog-dmesg-spam.test.mjs` | 4 | o `awk` REAL do `giochi-bootlog` sobre 300 repetições do charger: agrupa, conta, e **preserva** as duas linhas de `fbcon` que estavam no meio |
-| `tests/hardware-x55.test.mjs` | 5 | o que o X55 desmentiu: `model`×`compatible` normalizados, `present=0` ≠ 0%, fbcon ausente ≠ `CONFIG_ROTATION` desligado, sem `dropbear` no status, `giochi-usb` sem role-switch |
+| `tests/hardware-x55.test.mjs` | 6 | o que o X55 desmentiu: `model`×`compatible` normalizados, `present=0` ≠ 0%, fbcon ausente ≠ `CONFIG_ROTATION` desligado, sem `dropbear` no status, `giochi-usb` sem role-switch |
 | `tests/panel-diag.test.mjs` | 17 | a tela que não acende: driver de painel reconhecido nos três nomes (hx8394/st7703/generic-dsi), veredito pela **consequência** (`fb0` + conector) e não pelo nome, o caminho por SSH analisando, `--iface` chegando ao `ssh` como **um** argumento, e o formato real do `giochi-boot.log` |
 | `tests/issues-vizinhos.test.mjs` | 6 | o material que só pode ser colado à mão: corpo inteiro, sem HTML, sem H1, cada arquivo falando do que **aquela** equipe tem de fazer (trocar dois de lugar reprova), título que não é o do `GAMES #2` e que casa com o próprio corpo, e o pedido do PortMaster autossuficiente (§35) |
 | `tests/gamepad-virtual.test.mjs` | 12 | o contrato de entrada: GUID recalculado por `crc16` do nome (não literal copiado), `a:b1`, sem `EVIOCGRAB`, e a guarda do `HOST_DIR` no post-build |
@@ -635,7 +636,7 @@ ficaram fora da contagem.
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
-| `tests/rtc-clock.test.mjs` | 20 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, e a assimetria `start`/`stop` |
+| `tests/rtc-clock.test.mjs` | 22 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, e a assimetria `start`/`stop` |
 | `tests/giochi-net.test.mjs` | 14 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), e as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL) |
 | `tests/retroarch-runtime.test.mjs` | 12 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), e o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED |
 
@@ -5693,12 +5694,12 @@ memória, não relógio.
 | Ordem | Fonte | Depende de | `fonte=` |
 | --- | --- | --- | --- |
 | 1 | `/user/.giochi/relogio` | **nada** — nem rede, nem RTC | `arquivo` |
-| 2 | `ntpd -q -p pool.ntp.org` | rota default (UDP, **não** TLS) | `ntp` |
+| 2 | `ntpd -q -n -p pool.ntp.org` | rota default (UDP, **não** TLS) | `ntp` |
 | 3 | o RTC | hardware | `rtc` |
 
 A ordem é por **custo de espera**, não por qualidade: o arquivo é instantâneo, o
-NTP custa até **8 s** de boot (`timeout 8` em volta do `ntpd -q`, que sai assim
-que acerta), o RTC já foi lido pelo kernel antes do userspace.
+NTP custa até **8 s** de boot (`timeout 8` em volta do `ntpd -q -n`, que sai
+assim que acerta), o RTC já foi lido pelo kernel antes do userspace.
 
 O NTP só roda quando `ip route` mostra `default` — sem rota ele nem tenta, e o
 log diz isso. É o que impede 8 s de espera em todo boot de aparelho offline, que
@@ -5723,6 +5724,35 @@ certa ali) além de gravar o RTC.
    do aparelho são applets do busybox, então o formato importa — e é o tipo de
    coisa que funciona no desktop (coreutils aceita `T`) e falha no alvo (§12.20,
    §12.72).
+
+#### O `-n` do busybox: sem ele o `-q` não significa nada (issue #21)
+
+Medido no aparelho em 03/12/2026, com o relógio posto em 2017:
+
+```console
+# ntpd -q -p pool.ntp.org; echo "saiu com $?"; date -u
+saiu com 0
+Sat Aug  5 09:09:00 UTC 2017        ← ainda 2017, imediatamente depois
+# sleep 15; date -u
+Thu Dec  3 18:03:34 UTC 2026        ← o filho acertou, escondido
+```
+
+O `ntpd` do **busybox** sem `-n` **daemoniza**: devolve 0 na hora e acerta num
+filho. A checagem `relogio_plausivel` do `S50hwclock` rodava nessa janela, via
+2017 e concluía "implausível" — enquanto o filho acertava e o estado ficava
+`confiavel=nao`. Com `-n` o processo fica em primeiro plano e o `-q` só sai
+DEPOIS de escrever a hora; aí a checagem mede o resultado, não a intenção.
+
+O `-g` não existe neste busybox (`ntpd [-dnqNw] [-S PROG] [-p PEER]...`), então
+não há atalho. O teste `SEM -n o MESMO fake daemoniza e a checagem vê 2017`
+prende a regressão: a única diferença entre os dois casos é o `-n`.
+
+**Fica pendente, de propósito:** numa imagem limpa em que o Wi-Fi ainda não
+associou, `sincronizar_ntp` sai por "sem rota default" e nada tenta de novo
+quando a rede aparece. O `S40wifi` roda antes do `S50hwclock` e cobre o caso
+comum; o caso "usuário provisiona a rede depois" precisa de um gancho no
+`giochi-net` (chamar o `S50hwclock start` depois de `--usb`/`--wifi`), que ainda
+não existe.
 
 #### O NTP é UDP de propósito, e por isso funciona com a hora errada
 
@@ -6533,6 +6563,97 @@ app espera e ninguém cria é defeito de imagem mesmo quando o app ainda não
 existe na versão que a usa. **Criar vazia custa um inode; descobrir depois custa
 uma sessão** — e a ordem em que se descobre é sempre a pior, com o usuário
 na frente do aparelho.
+
+
+### 12.88 A rotação estava em três lugares, e o DTB não era nenhum deles (issue #22)
+
+Medido na X55 em 03/12/2026 (`main-6f77ed5`):
+
+```console
+$ cat /sys/class/graphics/fb0/rotate        -> 0
+$ cat /sys/class/graphics/fbcon/rotate      -> 3
+$ od -An -tx1 /proc/device-tree/dsi@fe060000/panel@0/rotation
+ 00 00 01 0e                                -> 270 (big-endian)
+$ cat /sys/class/drm/card0-DSI-1/modes      -> 720x1280
+$ cat /proc/cmdline                         -> ... fbcon=rotate:3
+```
+
+O console estava girado e o `fb0/rotate` dizia 0. E o que estava na cmdline
+(`fbcon=rotate:3`) era uma **segunda fonte**, cópia manual do que o DT já dizia.
+
+#### O caminho que o kernel já faz, e que ninguém usava
+
+1. `panel-himax-hx8394` lê `rotation` do nó do painel
+   (`of_drm_get_panel_orientation`, em `drm_panel.c`);
+2. o `panel_bridge` entrega isso ao conector:
+   `drm_connector_set_orientation_from_panel` → propriedade
+   **"panel orientation"** (`Left Side Up` para 270°);
+3. o `drm_fb_helper` (`drm_setup_crtcs_fb`) chama `drm_client_rotation()`. Ela
+   **só** aceita 0/180 (o TODO do próprio fonte diz que 90/270 depende de
+   tiling), então devolve `false`; o `sw_rotations` fica 90 e o
+   `fbcon_rotate_hint` vira `FB_ROTATE_CCW` (3);
+4. o fbcon, quando assume (`DEFERRED_TAKEOVER`), usa o hint.
+
+Ou seja: **o `fbcon=rotate:3` era redundante**. O DT já era a fonte, e a
+cmdline era a cópia que vencia — mudar o DT sozinho não mudava nada. É o §12.1
+na forma de precedência: duas fontes, e a que ninguém lembra que existe ganha.
+
+#### O que mudou (03/12/2026)
+
+| Peça | Antes | Depois |
+| --- | --- | --- |
+| `device.json` | `kernelCmdline.fbconRotate: 3` | `panel.rotation: 270` (graus anti-horários, como o DT) |
+| cmdline | `fbcon=rotate:3` | **não carrega rotação** |
+| `S01splash` | lia `/proc/cmdline` | lê `panel@*/rotation` do DT e usa o complemento (`(360-N)%360`): 270→90 |
+| `gerar-splash.mjs` | `fbconRotate` | `panel.rotation` (o splash é gerado antes de o kernel compilar) |
+| `post-build.sh` | — | confere o DTB contra `panel.rotation` e **falha o build** se divergir; grava `/etc/giochi/rotacao` |
+| `giochi-init` | — | exporta `GIOCHI_ROTATE` (0/90/270) para o launcher, se o usuário não tiver o arquivo dele |
+| `giochi-selftest` | deduzia do modo 720x1280 | compara `fbcon/rotate` com o DT, avisa divergência e explica que `fb0/rotate` não é a rotação do console |
+
+O contrato para os apps é **um arquivo** que o build gerou do DTB:
+
+```text
+/etc/giochi/rotacao
+graus=270
+fbcon=3
+origem=dtb
+```
+
+(`/proc/device-tree/.../rotation` e a propriedade DRM "panel orientation"
+continuam valendo; o arquivo é o caminho barato para quem não fala ioctl.)
+
+#### Rotação em hardware: não existe para o caso que interessa
+
+Lido em `rockchip_drm_vop2.c`/`rockchip_vop2_reg.c` (6.12): no RK3566 só os
+planos **Cluster** (OVERLAY, **AFBC**) expõem `ROTATE_90|270`; os primários
+(`Smart`/`Esmart`) aceitam apenas `REFLECT_Y`. Um framebuffer linear XRGB —
+que é o que SDL/KMSDRM, PortMaster e a engine usam — **não gira no scanout**.
+
+Consequência, e é o que a issue #22 pede para documentar: cada cliente de tela
+cheia precisa girar sozinho. O sistema entrega a informação (DT → conector →
+`/etc/giochi/rotacao`), não o giro. Launcher, jogos e PortMaster são do
+`GIOCHI-APP`/`GIOCHI-GAMES`/engine — o pedido dos jogos está em
+`GIOCHI-ENGINE#11`, e o launcher já tem o caminho via `GIOCHI_ROTATE`.
+
+#### `fb0/rotate` continua 0, e isso é correto
+
+`/sys/class/graphics/fb0/rotate` é o `var.rotate` do fbdev (`fbsysfs.c`), não a
+rotação do console. O emulador DRM do fbdev (`drm_fb_helper`) deixa `var.rotate
+= 0` (`drm_fb_helper.c:1208`); quem gira é a camada `fbcon`, e ela expõe o
+resultado em `/sys/class/graphics/fbcon/rotate`. Remover o arquivo exigiria
+mexer no ABI do fbdev; a decisão é **documentar e testar**, não fingir que ele
+reflete. Quem escolhe `fb0/rotate` desenha em retrato num painel usado em
+paisagem, e o sintoma é "o desenho existe e está deitado".
+
+#### O que NÃO foi medido
+
+- **A imagem com o `fbcon=rotate:3` removido ainda não rodou no aparelho.** O
+  caminho do kernel foi lido no fonte 6.12 e o DTB compilado do X55 confere
+  (`out/powkiddy-x55/rk3566-powkiddy-x55.dtb` → 270); a prova final é o boot.
+- **O launcher com `GIOCHI_ROTATE`** — a variável é do app, e o código dele a lê
+  primeiro. O teste prova que o init a exporta; a tela, não.
+- **O CI com os dois aparelhos** — a matriz está reduzida a X55 + QEMU, e o
+  build com estas mudanças ainda não rodou lá.
 
 
 ## 13. Aparelhos
@@ -10450,7 +10571,7 @@ chutada.
 ### O que fazer na próxima sessão
 
 ```bash
-node tests/run-all.mjs          # 827/827 + 1 skip
+node tests/run-all.mjs          # 845/845 + 1 skip
 gh issue list --repo xtrempkch-droid/GIOCHI-SYSTEM --state open
 ```
 
@@ -10510,7 +10631,7 @@ fato) e saem da matriz por `enabled: false` (§13).
 ### O estado verificado desta rodada
 
 ```text
-suíte              827/827 + 1 skip, 80 arquivos
+suíte              845/845 + 1 skip, 81 arquivos
 CI (6f77ed5)       Validate OK · Build x55 OK · Build qemu-aarch64 OK
 artefato           giochi-system-powkiddy-x55, 172 MB
 /user no ext4      apps config games home musica ports + LEIA-ME.txt   (debugfs)

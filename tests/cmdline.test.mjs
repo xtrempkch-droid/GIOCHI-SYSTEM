@@ -15,9 +15,14 @@ import { buildKernelCmdline, validateCmdlineSpec } from "../scripts/lib/cmdline.
 const PARTUUID = "47494f43-02";
 
 // Valor que estava cravado no script e que bootou na X55 em hardware real.
+//
+// O `fbcon=rotate:3` SAIU em 03/12/2026 (§12.88, issue #22): a rotação vem da
+// propriedade `rotation` do painel no DTB. O kernel a entrega ao fbcon por
+// `fbcon_rotate_hint` e ao userspace pela propriedade "panel orientation" do
+// conector. Uma segunda fonte na cmdline mascarava o DT.
 const X55_ESPERADO =
   "root=PARTUUID=47494f43-02 rootwait rw rootfstype=ext4 " +
-  "console=ttyS2,1500000n8 earlycon=uart8250,mmio32,0xfe660000 fbcon=rotate:3";
+  "console=ttyS2,1500000n8 earlycon=uart8250,mmio32,0xfe660000";
 
 test("a cmdline da X55 é idêntica à que bootou em hardware", async () => {
   const device = await loadDevice("powkiddy-x55");
@@ -68,14 +73,28 @@ test("baud explícito sai em 8N1", () => {
   assert.match(line, /console=ttyS2,115200n8/);
 });
 
-test("fbconRotate:0 é respeitado e não confundido com ausência", () => {
-  const comZero = buildKernelCmdline(
-    { console: "ttyS2", fbconRotate: 0 },
-    { partuuid: PARTUUID },
+test("a rotação NÃO entra na cmdline: o DTB é a fonte (§12.88)", async () => {
+  // O `fbcon=rotate:` era uma segunda fonte e a que vencia: mudar o DTB sozinho
+  // não mudava a tela. O campo saiu do schema de propósito — se alguém tentar
+  // voltar, o builder recusa em vez de mascarar o DT de novo.
+  assert.match(
+    validateCmdlineSpec({ console: "ttyS2", fbconRotate: 3 }).join("\n"),
+    /desconhecido/,
+    "fbconRotate voltou ao schema: a rotação tem de vir do DTB",
   );
-  const semCampo = buildKernelCmdline({ console: "ttyS2" }, { partuuid: PARTUUID });
-  assert.match(comZero, /fbcon=rotate:0/);
-  assert.doesNotMatch(semCampo, /fbcon=rotate/);
+  const linha = buildKernelCmdline({ console: "ttyS2" }, { partuuid: PARTUUID });
+  assert.doesNotMatch(linha, /fbcon=rotate/);
+
+  // Nenhum device desta árvore declara o campo. O X55 tem `rotation = <270>` no
+  // DTB; o X35H tem `<0>`; o R35S não tem (painel paisagem).
+  for (const id of ["powkiddy-x55", "powkiddy-x35h", "r35s", "qemu-aarch64"]) {
+    const device = await loadDevice(id);
+    assert.equal(
+      device.kernelCmdline?.fbconRotate,
+      undefined,
+      `${id} voltou a declarar fbconRotate na cmdline`,
+    );
+  }
 });
 
 test("video= é passado adiante para saídas com mode setting", () => {
@@ -104,7 +123,6 @@ test("validação rejeita os erros que já custaram tempo neste projeto", async 
     [{ console: "tty S2" }, /console/],
     [{ console: "ttyS2", baud: 1500000.5 }, /baud/],
     [{ console: "ttyS2", earlycon: "0xfe660000" }, /earlycon/],
-    [{ console: "ttyS2", fbconRotate: 4 }, /fbconRotate/],
     [{ console: "ttyS2", video: "HDMI-A-1:800x600 @60" }, /video/],
     [{ console: "ttyS2", rotate: 3 }, /desconhecido/],
   ];

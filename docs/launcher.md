@@ -10,7 +10,7 @@ deixam o build verde com a tela sem texto.
 | Item | Estado | Fonte |
 | --- | --- | --- |
 | `/dev/dri/card0` + render node | **OK** | medido no X55: `panfrost` + `rockchip-drm`, `card0-DSI-1: connected 720x1280` |
-| console na orientação certa | **OK** | medido: `160x45` com `fbcon=rotate:3` (X55) |
+| console na orientação certa | **OK** | medido: `160x45` com `fbcon=rotate=3` (X55); desde 03/12/2026 o valor vem do `rotation` do DTB, não da cmdline (§12.88) |
 | SDL2 com KMSDRM compilado | **OK** | `BR2_PACKAGE_SDL2_KMSDRM=y` + `SDL2_OPENGLES=y` (o KMSDRM exige o segundo, senão é descartado em silêncio) |
 | Mesa com panfrost + GLES | **OK** | `BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST=y`, `SWRAST` como fallback |
 | **KMSDRM "real" (não dummy)** | **relatado pelo usuário** | ainda não registrado em log de `giochi-selftest`; quando houver, colar aqui |

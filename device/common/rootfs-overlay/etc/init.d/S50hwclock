@@ -27,8 +27,8 @@
 #   1. **O arquivo da sessão anterior** (`/user/.giochi/relogio`), gravado no
 #      desligamento. Não depende de rede nem de privilégio, e sobrevive a
 #      regravar a imagem porque mora na partição de dados.
-#   2. **NTP**, quando há rede (`ntpd -q -p pool.ntp.org`). É UDP, não depende
-#      de TLS: funciona justamente quando o relógio está errado.
+#   2. **NTP**, quando há rede (`ntpd -q -n -p pool.ntp.org`). É UDP, não
+#      depende de TLS: funciona justamente quando o relógio está errado.
 #   3. **O RTC**, que o próprio kernel já leu.
 #
 # ## Por que no `stop` e não no `start` (a gravação)
@@ -125,6 +125,26 @@ restaurar_do_arquivo() {
 # `ntpd -q` é sincronização única e sai: não é daemon. `timeout` porque sem ele
 # uma rede que engole UDP prende o boot; e o sinal de "há rede" é a rota
 # default, que é barata e não depende de DNS.
+#
+# ## O `-n` NÃO é cosmético (issue #21, medido em 03/12/2026)
+#
+# O `ntpd` do BUSYBOX, sem `-n`, **daemoniza**: devolve 0 na hora e acerta a
+# hora num filho, depois. Medido no aparelho com o relógio posto em 2017:
+#
+#   # ntpd -q -p pool.ntp.org; echo "saiu com $?"; date -u
+#   saiu com 0
+#   Sat Aug  5 09:09:00 UTC 2017        ← ainda 2017, imediatamente depois
+#   # sleep 15; date -u
+#   Thu Dec  3 18:03:34 UTC 2026        ← o filho acertou, escondido
+#
+# A checagem `relogio_plausivel` logo abaixo rodava nessa janela, via 2017 e
+# concluía "implausível" — enquanto o filho acertava em segundo plano e o
+# estado ficava `confiavel=nao`. Com `-n` o processo fica em PRIMEIRO PLANO e
+# o `-q` só sai DEPOIS de escrever a hora; aí a checagem mede o resultado.
+#
+# O `-g` não existe neste busybox — a usage é
+# `ntpd [-dnqNw] [-S PROG] [-p PEER]...` —, então não há atalho: `-n` é o que
+# muda o comportamento.
 sincronizar_ntp() {
     command -v ntpd >/dev/null 2>&1 || {
         log "sem ntpd na imagem (CONFIG_NTPD no common.busybox.fragment)"
@@ -138,7 +158,7 @@ sincronizar_ntp() {
         log "sem rota default — NTP não roda (o arquivo e o RTC continuam valendo)"
         return 1
     }
-    if timeout "$NTP_TENTATIVAS" ntpd -q -p "$NTP_SERVIDOR" >/dev/null 2>&1; then
+    if timeout "$NTP_TENTATIVAS" ntpd -q -n -p "$NTP_SERVIDOR" >/dev/null 2>&1; then
         relogio_plausivel || { log "ntpd disse ok e o ano continua implausível"; return 1; }
         log "relógio acertado por NTP ($NTP_SERVIDOR): $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
         FONTE="ntp"

@@ -307,8 +307,19 @@ test("o splash do X55 é gerado em paisagem para rotação nativa pelo psplash",
     assert.equal(png.largura, 1280);
     assert.equal(png.altura, 720);
     const script = readFileSync(S01, "utf8");
-    assert.match(script, /fbcon=rotate:3\) PSPLASH_ANGLE=90/,
-      "a rotação confirmada no X55 é anti-horária em 90° no psplash");
+    // A rotação vem do DTB (`panel@0/rotation = <270>`), não da cmdline — o
+    // `fbcon=rotate:3` foi removido em 03/12/2026 (§12.88). O psplash recebe o
+    // complemento em graus anti-horários: 270° no DT → 90° no psplash.
+    assert.match(script, /rotacao_do_dt\(\)/, "S01splash tem de ler a rotação do DT");
+    assert.match(script, /\/proc\/device-tree\/\*\/panel\*\/rotation/,
+      "o caminho é o do nó do painel no DTB");
+    assert.match(script, /PSPLASH_ANGLE=\$\(\( \(360 - ROT_DT\) % 360 \)\)/,
+      "o psplash recebe o complemento da rotação do painel (270 → 90)");
+    // Só o CÓDIGO: o cabeçalho cita `fbcon=rotate:` para explicar por que ele
+    // saiu. A pergunta é se o script ainda LÊ a cmdline.
+    const codigo = script.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    assert.doesNotMatch(codigo, /fbcon=rotate:|cat\s+\/proc\/cmdline/,
+      "a cmdline não é mais fonte de rotação: ela mascarava o DT");
     assert.match(script, /psplash -n -a "\$PSPLASH_ANGLE"/,
       "a rotação do psplash precisa abranger texto e barra");
   } finally {

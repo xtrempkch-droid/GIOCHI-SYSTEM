@@ -271,7 +271,17 @@ test("o bloco do build-info vem ANTES do `exit 0` do inittab", () => {
 // bloqueando a escrita de 2017, o aparelho ficava em 2017 para sempre.
 
 /** Bancada com `date`/`ntpd`/`ip`/`timeout` instrumentados. */
-function montaRelogio({ anoFalso = "2017", arquivo = null, ntpOk = true, comRota = true } = {}) {
+function montaRelogio({
+  anoFalso = "2017",
+  arquivo = null,
+  ntpOk = true,
+  comRota = true,
+  // O `ntpd` do BUSYBOX daemoniza SEM `-n`: devolve 0 na hora e acerta num
+  // filho. O fake reproduz isso — só acerta na hora quando recebe `-n`.
+  ntpdDaemoniza = false,
+  // Copia do script com o `-n` removido, para provar que a correção importa.
+  semN = false,
+} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "relogio-"));
   mkdirSync(path.join(dir, "etc/giochi"), { recursive: true });
   mkdirSync(path.join(dir, "bin"), { recursive: true });
@@ -304,7 +314,18 @@ cat "${relogio}"
 
   writeFileSync(
     path.join(dir, "bin/ntpd"),
-    `#!/bin/sh
+    ntpdDaemoniza
+      ? `#!/bin/sh
+echo "ntpd $*" >>"${chamadas}"
+[ "${ntpOk ? "1" : "0"}" = "1" ] || exit 1
+case " $* " in
+  *" -n "*) printf '2026-12-02 18:05:00' >"${relogio}"; exit 0 ;;
+esac
+# Sem -n: daemoniza. O filho acerta DEPOIS de o pai sair com 0.
+( sleep 0.3; printf '2026-12-02 18:05:00' >"${relogio}" ) >/dev/null 2>&1 &
+exit 0
+`
+      : `#!/bin/sh
 echo "ntpd $*" >>"${chamadas}"
 [ "${ntpOk ? "1" : "0"}" = "1" ] && printf '2026-12-02 18:05:00' >"${relogio}" && exit 0
 exit 1
@@ -328,10 +349,14 @@ exit 0
   const caixa = path.join(dir, "caixa");
   if (arquivo !== null) writeFileSync(path.join(caixa, "relogio"), arquivo + "\n");
 
-  const texto = readFileSync(SCRIPT, "utf8")
+  let texto = readFileSync(SCRIPT, "utf8")
     .replace(/\/etc\/giochi\/build-info\.txt/g, path.join(dir, "etc/giochi/build-info.txt"))
     .replace(/\/sys\/class\/rtc\/rtc0/g, path.join(dir, "sys/class/rtc/rtc0"))
     .replace(/\/dev\/rtc0/g, path.join(dir, "dev/rtc0"));
+  // `replaceAll`: o cabeçalho do script TAMBÉM cita `ntpd -q -n -p`, e um
+  // `replace` simples acertaria o comentário e deixaria a chamada intacta —
+  // o teste passaria sem testar a regressão. (Aconteceu na primeira versão.)
+  if (semN) texto = texto.replaceAll("ntpd -q -n -p", "ntpd -q -p");
   const destino = path.join(dir, "S50hwclock");
   writeFileSync(destino, texto);
   chmodSync(destino, 0o755);
@@ -364,7 +389,10 @@ test("o start ACRESCENTA o NTP ao applet do busybox, e ele é opt-in no fragment
   const frag = readFileSync(path.join(ROOT, "config/common.busybox.fragment"), "utf8");
   assert.match(frag, /^CONFIG_NTPD=y$/m, "o applet ntpd tem de estar ligado no fragmento comum");
   const texto = ler();
-  assert.match(texto, /ntpd -q -p/, "o start usa sincronização única (`-q`), não daemon");
+  // `-q` = sincronização única; `-n` = primeiro plano, para o `-q` só sair
+  // DEPOIS de acertar. Sem `-n` o busybox daemoniza e devolve 0 antes de
+  // escrever a hora (issue #21, medido no aparelho em 03/12/2026).
+  assert.match(texto, /ntpd -q -n -p/, "o start usa `-q -n`: sem `-n` o ntpd daemoniza");
 });
 
 test("start restaura do arquivo quando o RTC está velho, e prova a mudança", () => {
@@ -387,9 +415,45 @@ test("sem arquivo e sem RTC bom, o start tenta NTP — e ele é quem acerta", ()
   const c = montaRelogio({ anoFalso: "2017" });
   try {
     const saida = c.roda("start");
-    assert.match(c.chamadas(), /ntpd -q -p pool\.ntp\.org/, `saída: ${saida}`);
+    assert.match(c.chamadas(), /ntpd -q -n -p pool\.ntp\.org/, `saída: ${saida}`);
     assert.match(saida, /acertado por NTP/);
     assert.match(c.agora(), /^2026-12-02 18:05:00/);
+  } finally {
+    c.limpar();
+  }
+});
+
+// ── issue #21: o `ntpd` do busybox daemoniza sem `-n` ──────────────────────
+//
+// Medido no aparelho em 03/12/2026:
+//
+//   # ntpd -q -p pool.ntp.org; echo "saiu com $?"; date -u
+//   saiu com 0
+//   Sat Aug  5 09:09:00 UTC 2017        ← ainda 2017, imediatamente depois
+//   # sleep 15; date -u
+//   Thu Dec  3 18:03:34 UTC 2026        ← o filho acertou, escondido
+//
+// A checagem `relogio_plausivel` rodava na janela e concluía "implausível".
+
+test("com o ntpd que daemoniza sem -n, o script acerta porque passa -n", () => {
+  const c = montaRelogio({ anoFalso: "2017", ntpdDaemoniza: true });
+  try {
+    const saida = c.roda("start");
+    assert.match(c.chamadas(), /ntpd -q -n -p pool\.ntp\.org/, `chamadas: ${c.chamadas()}`);
+    assert.match(saida, /acertado por NTP/, `saída: ${saida}`);
+    assert.match(c.agora(), /^2026-12-02 18:05:00/);
+  } finally {
+    c.limpar();
+  }
+});
+
+test("SEM -n o MESMO fake daemoniza e a checagem vê 2017 — a regressão", () => {
+  // Prova que o teste acima não é decorativo: a única diferença é o `-n`.
+  const c = montaRelogio({ anoFalso: "2017", ntpdDaemoniza: true, semN: true });
+  try {
+    const saida = c.roda("start");
+    assert.match(saida, /ntpd disse ok e o ano continua implausível/, `saída: ${saida}`);
+    assert.match(c.agora(), /^2017-/, "o filho do fake ainda não acertou quando a checagem roda");
   } finally {
     c.limpar();
   }

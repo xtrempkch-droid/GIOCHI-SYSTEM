@@ -411,8 +411,12 @@ echo "  p3:      PARTUUID=$PARTUUID_P3 (monta em /user)"
 #   console=ttyS2,1500000n8      UART do console da X55 é ttyS2 a 1500000
 #   earlycon=uart8250,mmio32,..  saída desde o início do kernel; sem ela, uma
 #                                falha antes do console subir é silêncio total
-#   fbcon=rotate:3               o painel da X55 é montado a 270°
 #   rootwait rw                  cartão SD enumera depois do rootfs
+#
+# A ROTAÇÃO não está nesta lista de propósito: ela vem da propriedade `rotation`
+# do nó do painel no DTB, que o kernel entrega ao fbcon (`fbcon_rotate_hint`) e
+# ao userspace (propriedade "panel orientation" do conector). O `fbcon=rotate:`
+# era uma segunda fonte e mascarava o DT (§12.88, issue #22).
 if ! KERNEL_CMDLINE="$(node "$ROOT/scripts/device-info.mjs" "$DEVICE_ID" cmdline --partuuid "$PARTUUID_P2")"; then
   echo "ERRO: $DEVICE_ID não tem kernelCmdline válido em device.json." >&2
   echo "Sem ele não há console no cartão — e o cartão 'boota' sem ninguém ver." >&2

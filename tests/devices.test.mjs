@@ -236,3 +236,36 @@ test("o caminho do repositório é utilizado como raiz", () => {
     );
   }
 });
+
+test("panel.rotation só aceita 0/90/180/270 — graus anti-horários, como no DT", async () => {
+  // A propriedade do DT é em graus ANTI-HORÁRIOS; o fbcon usa 0..3. Guardar a
+  // conversão no schema evitaria o erro de pôr `3` aqui esperando "270°".
+  const base = await loadDevice("qemu-aarch64");
+  const valido = await validateDevice({
+    ...base,
+    panel: { width: 720, height: 1280, rotation: 270 },
+  });
+  assert.deepEqual(valido, [], `o caso do X55 foi recusado: ${valido.join("; ")}`);
+
+  for (const rotation of [45, 360, -90, "270"]) {
+    const erros = await validateDevice({
+      ...base,
+      panel: { width: 720, height: 1280, rotation },
+    });
+    assert.ok(
+      erros.some((erro) => erro.includes("panel.rotation")),
+      `aceitou panel.rotation=${JSON.stringify(rotation)}`,
+    );
+  }
+
+  // `rotate` (sem o `ion`) é o erro de digitação que passaria como ausente e a
+  // tela sairia deitada — o schema recusa o campo desconhecido.
+  const typo = await validateDevice({
+    ...base,
+    panel: { width: 720, height: 1280, rotate: 270 },
+  });
+  assert.ok(
+    typo.some((erro) => erro.includes('campo desconhecido "rotate"')),
+    `aceitou panel.rotate: ${typo.join("; ")}`,
+  );
+});

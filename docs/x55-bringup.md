@@ -74,13 +74,18 @@ root=PARTUUID=47494f43-02 rootwait rw rootfstype=ext4 \
 console=ttyS2,1500000n8 earlycon=uart8250,mmio32,0xfe660000 fbcon=rotate:3
 ```
 
+> **Atualização (03/12/2026):** o `fbcon=rotate:3` **saiu** da cmdline — era uma
+> segunda fonte que mascarava o device tree. A rotação vem da propriedade
+> `rotation` do nó do painel; o resto da linha continua igual (§12.88, issue
+> #22). O texto acima fica como registro do que bootou na época.
+
 Cada parâmetro tem motivo medido:
 
 | Parâmetro | Por quê |
 | --- | --- |
 | `console=ttyS2,1500000n8` | a UART do console é ttyS2 a **1500000**, não 115200 |
 | `earlycon=uart8250,mmio32,0xfe660000` | saída desde o começo; sem ela, falha antes do console é silêncio total |
-| `fbcon=rotate:3` | o painel é montado a 270°; sem isso o console aparece deitado |
+| `fbcon=rotate:3` | o painel é montado a 270°; sem isso o console aparece deitado. **Saiu em 03/12/2026**: a rotação vem da propriedade `rotation` do painel no DTB (§12.88). O restante da linha continua igual |
 | `rootwait` | cartão SD enumera depois do rootfs |
 
 ## Diagnóstico do aparelho (`giochi-selftest`)

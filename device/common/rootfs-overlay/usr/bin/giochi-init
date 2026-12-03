@@ -110,6 +110,37 @@ fi
 CONFIG_DIR="${GIOCHI_CONFIG_DIR:-/user/.config/giochi}"
 SETUP_FLAG="$CONFIG_DIR/controller-setup"
 BRIGHTNESS_FILE="$CONFIG_DIR/brightness"
+ROTATION_FILE="$CONFIG_DIR/rotation"
+# Caminho configurável pela mesma razão do GIOCHI_CONFIG_DIR: o teste precisa
+# de uma raiz falsa, e o aparelho usa o arquivo que o post-build gerou do DTB.
+ROTACAO_SISTEMA="${GIOCHI_ROTACAO_FILE:-/etc/giochi/rotacao}"
+
+# ── a rotação do painel, do DTB para o launcher ──────────────
+#
+# O `giochi-init` inicia o launcher com um ambiente limpo, e o launcher lê a
+# rotação nesta ordem: `GIOCHI_ROTATE` → arquivo do usuário → `fbcon/rotate` →
+# `/proc/cmdline` → dedução pelo formato.
+#
+# Com o launcher no ar, o fbcon **não** assume (`DEFERRED_TAKEOVER` + ele é a
+# interface), então `fbcon/rotate` fica 0; e o `fbcon=rotate:` da cmdline foi
+# removido em 03/12/2026 (§12.88, issue #22) porque mascarava o DT. Sem esta
+# exportação o launcher cairia na dedução pelo formato — que acerta no X55 de
+# hoje e erra em qualquer painel retrato montado ao contrário.
+#
+# `/etc/giochi/rotacao` é gerado pelo post-build a partir do DTB, que é a fonte
+# (§12.88). `:-` preserva um `GIOCHI_ROTATE` já definido; e se o usuário tiver
+# o próprio arquivo, ele vence — o launcher relê o arquivo vivo.
+if [ ! -r "$ROTATION_FILE" ] && [ -r "$ROTACAO_SISTEMA" ]; then
+    _graus="$(sed -n 's/^graus=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1)"
+    # 180° não é expressável no `GIOCHI_ROTATE` do launcher (o app recusa e cai
+    # para a dedução, de propósito). 0/90/270 são os casos que ele desenha.
+    case "$_graus" in
+        0|90|270)
+            GIOCHI_ROTATE="${GIOCHI_ROTATE:-$_graus}"
+            export GIOCHI_ROTATE
+            ;;
+    esac
+fi
 
 # Quantas vezes o launcher pode cair antes de desistirmos. Sem isso, um launcher
 # quebrado entra em laço de reinício e a tela pisca sem parar — pior que uma

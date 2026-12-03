@@ -22,7 +22,16 @@
 //   Ou seja: resolução de painel se muda no DTS/driver do painel, não aqui.
 //   `video=` serve para saídas que suportam mode setting de verdade (HDMI,
 //   VGA, virtio-gpu do QEMU). Para um aparelho com painel de 800x600, o que
-//   este campo precisa declarar é o resto (console, earlycon, rotação).
+//   este campo precisa declarar é o resto (console, earlycon).
+//
+// SOBRE ROTAÇÃO, medido no X55 em 03/12/2026 (§12.88, issue #22):
+//
+//   A rotação NÃO entra na cmdline. O painel a declara no device tree
+//   (`rotation = <270>`, em graus anti-horários); o kernel a entrega ao fbcon
+//   por `fbcon_rotate_hint` e ao userspace pela propriedade "panel orientation"
+//   do conector DRM. O `fbcon=rotate:N` que existia aqui era uma SEGUNDA fonte,
+//   e a que vencia: mudar o DT sozinho não mudava a tela, e o `fb0/rotate`
+//   continuava dizendo 0. Ver `docs/rotacao.md`.
 
 // `ttyS2` tem maiúscula: o nome é do driver (8250), não uma escolha nossa.
 const CONSOLE_RE = /^[a-z][a-z0-9]*$/i;
@@ -64,14 +73,6 @@ export function validateCmdlineSpec(spec) {
     );
   }
 
-  if (spec.fbconRotate !== undefined) {
-    // 0..3 = 0°, 90°, 180°, 270° no sentido anti-horário (definição do fbcon).
-    require(
-      Number.isInteger(spec.fbconRotate) && spec.fbconRotate >= 0 && spec.fbconRotate <= 3,
-      "kernelCmdline.fbconRotate deve ser inteiro de 0 a 3.",
-    );
-  }
-
   if (spec.video !== undefined) {
     require(
       typeof spec.video === "string" && /^[\w.:@-]+$/.test(spec.video) && !spec.video.includes(" "),
@@ -90,7 +91,6 @@ export function validateCmdlineSpec(spec) {
     "console",
     "baud",
     "earlycon",
-    "fbconRotate",
     "video",
     "extra",
     "rootfstype",
@@ -141,7 +141,6 @@ export function buildKernelCmdline(spec, { partuuid } = {}) {
     spec.baud ? `console=${spec.console},${spec.baud}n8` : `console=${spec.console}`,
   );
   if (spec.earlycon) parts.push(`earlycon=${spec.earlycon}`);
-  if (spec.fbconRotate !== undefined) parts.push(`fbcon=rotate:${spec.fbconRotate}`);
   if (spec.video) parts.push(`video=${spec.video}`);
   if (spec.extra) parts.push(spec.extra.trim());
 

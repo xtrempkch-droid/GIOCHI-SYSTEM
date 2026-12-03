@@ -194,6 +194,8 @@ let altura = 0;
 let saida = "";
 let barraSaida = "";
 let deviceId = "";
+// Graus anti-horários, a mesma convenção da propriedade `rotation` do DT.
+let rotacaoGraus = 0;
 
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 1) {
@@ -202,6 +204,7 @@ for (let i = 0; i < argv.length; i += 1) {
   else if (a === "--altura") altura = Number(argv[++i]);
   else if (a === "--out") saida = resolve(argv[++i] ?? "");
   else if (a === "--bar-out") barraSaida = resolve(argv[++i] ?? "");
+  else if (a === "--rotation") rotacaoGraus = Number(argv[++i]);
   else if (a === "--device") deviceId = argv[++i] ?? "";
   else if (a === "-h" || a === "--help") {
     console.log(readFileSync(fileURLToPath(import.meta.url), "utf8")
@@ -213,11 +216,11 @@ for (let i = 0; i < argv.length; i += 1) {
   }
 }
 
-let rotacao = 0;
-
-// A resolução vem do device.json quando --device é usado: a mesma fonte da
-// verdade que gera a cmdline e o DTB. Um número digitado à mão aqui divergiria
-// do painel em silêncio.
+// A resolução e a rotação vêm do device.json quando --device é usado. A
+// rotação é a MESMA declaração da propriedade `rotation` do DT (graus
+// anti-horários), e o post-build confere uma contra a outra no DTB compilado —
+// divergir falha o build (§12.88). Um número digitado à mão aqui divergiria do
+// painel em silêncio.
 if (deviceId) {
   const indice = JSON.parse(readFileSync(resolve(ROOT, "device/devices.json"), "utf8"));
   const lista = indice.devices ?? indice;
@@ -239,11 +242,13 @@ if (deviceId) {
   }
   largura = painel.width;
   altura = painel.height;
-  rotacao = meta.kernelCmdline?.fbconRotate ?? 0;
-  if (!Number.isInteger(rotacao) || rotacao < 0 || rotacao > 3) {
-    console.error(`ERRO: ${deviceId} declara fbconRotate inválido: ${rotacao}`);
-    process.exit(2);
-  }
+  rotacaoGraus = painel.rotation ?? 0;
+}
+if (![0, 90, 180, 270].includes(rotacaoGraus)) {
+  console.error(
+    `ERRO: rotação inválida: ${rotacaoGraus} (use 0, 90, 180 ou 270, graus anti-horários como no DT)`,
+  );
+  process.exit(2);
 }
 
 if (!largura || !altura) {
@@ -275,7 +280,7 @@ function linhaDaBarra(altura) {
 // ---------------------------------------------------------------------------
 // psplash aplica a rotação ao desenho inteiro com `-a`; para rotações de 90°
 // ou 270°, a imagem de entrada precisa estar em orientação paisagem.
-const canvasLogico = rotacao % 2 === 0
+const canvasLogico = rotacaoGraus % 180 === 0
   ? novoCanvas(largura, altura, FUNDO)
   : novoCanvas(altura, largura, FUNDO);
 
@@ -350,7 +355,7 @@ if (barraSaida) {
 
 console.log(`splash: ${saida}`);
 console.log(`  painel: ${largura}x${altura}; imagem lógica: ${canvasLogico.largura}x${canvasLogico.altura}`);
-console.log(`  rotação fbcon: ${rotacao}; aplicada pelo psplash ao desenho completo`);
+console.log(`  rotação do painel: ${rotacaoGraus}° (panel.rotation, conferida contra o DTB no post-build)`);
 console.log(
   `  logo: escala ${geo.escala}, ${geo.larguraTotal}px de largura, em y=${geo.textoY}`,
 );

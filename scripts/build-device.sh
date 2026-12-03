@@ -1048,6 +1048,14 @@ GIOCHI_BUILD_INFO_LINHAS="$(printf '%s\n' \
   "built_at_utc=$BUILD_AT_UTC")"
 export GIOCHI_BUILD_INFO_LINHAS
 
+# O post-build também confere a rotação declarada (`panel.rotation`) contra a
+# propriedade `rotation` do DTB compilado, e grava /etc/giochi/rotacao a partir
+# do DTB (§12.88). Sem saber QUAL aparelho, ele não acha o device.json.
+GIOCHI_DEVICE_ID="$DEVICE_ID"
+export GIOCHI_DEVICE_ID
+GIOCHI_DEVICE_JSON="$DEVICE_DIR/device.json"
+export GIOCHI_DEVICE_JSON
+
 # O post-build grava /etc/os-release a partir do nosso release + estes dois.
 # Export, e não argumento: o Buildroot chama o post-build com só TARGET_DIR e
 # BINARIES_DIR (a mesma armadilha do §12.48).
@@ -1103,9 +1111,13 @@ fi
 # do hook entram cruas numa linha de make (§12.6), e a pasta do aparelho tem
 # espaço no nome em vários casos.
 #
-# A resolução vem de `panel { width, height }` e `kernelCmdline.fbconRotate` no
-# device.json, validados pelo schema. Rotações de 90° geram o desenho em
-# paisagem; `S01splash` passa o ângulo ao psplash, que rotaciona tudo.
+# A resolução e a rotação vêm de `panel { width, height, rotation }` no
+# device.json, validadas pelo schema. `rotation` é em graus anti-horários, a
+# MESMA convenção do DT; o post-build CONFERE a declaração contra o DTB
+# compilado e falha se divergirem (§12.88) — o gerador roda antes do kernel, e
+# é o único momento em que a declaração é a única fonte disponível. Rotações de
+# 90°/270° geram o desenho em paisagem; `S01splash` lê o DTB e passa o ângulo
+# ao psplash, que rotaciona tudo.
 # ---------------------------------------------------------------
 SPLASH_DIR="$WORK_DIR/psplash"
 SPLASH_PNG="$SPLASH_DIR/splash.png"

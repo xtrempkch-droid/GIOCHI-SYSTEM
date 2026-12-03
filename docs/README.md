@@ -20,6 +20,11 @@
 - [O launcher: o que o sistema entrega](launcher.md) — SDL2/KMSDRM, stack de texto
   (as duas armadilhas: `SDL2_TTF` é pacote à parte e `DEJAVU=y` sem família instala
   zero fontes), e o que falta para a interface subir.
+- [Rotação de tela](rotacao.md) — o **DTB é a fonte** (`panel@0/rotation`), o
+  `fbcon=rotate:` da cmdline saiu (§12.88, issue #22), e o contrato para os apps
+  é `/etc/giochi/rotacao` + a propriedade "panel orientation" do conector DRM.
+  Inclui a armadilha do `fb0/rotate` e o limite do VOP2 (sem 90/270 em plano
+  linear).
 - [O sistema base](sistema-base.md) — o que **todo** aparelho tem e por quê:
   SSH por cabo USB (RNDIS + DHCP), OpenSSH, e as ferramentas de diagnóstico.
   Leia antes de criar um aparelho novo.

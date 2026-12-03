@@ -417,3 +417,46 @@ test("antes de lançar, o init confere quem segura o /dev/dri/card0", async () =
   assert.match(bloco, /\/proc\/\[0-9\]\*\/fd\/\*/);
   assert.doesNotMatch(bloco, /\bps\b/);
 });
+
+test("o init exporta a rotação do DTB para o launcher (§12.88)", async () => {
+  // Com o launcher no ar o fbcon NÃO assume (DEFERRED_TAKEOVER), então
+  // `fbcon/rotate` fica 0; e o `fbcon=rotate:` da cmdline saiu. Sem o
+  // `GIOCHI_ROTATE`, o launcher dependeria de deduzir o formato — que acerta
+  // no X55 de hoje e erra num painel retrato montado ao contrário.
+  const dir = await montaRaiz({
+    comLauncher: true,
+    corpoLauncher:
+      '#!/bin/sh\nprintf "%s" "${GIOCHI_ROTATE:-vazio}" >"$(dirname "$0")/rot.txt"\nexit 0\n',
+  });
+  const rotacao = path.join(dir, "rotacao");
+  await writeFile(rotacao, "graus=270\nfbcon=3\norigem=dtb\n");
+
+  await roda(dir, 4000, { GIOCHI_ROTACAO_FILE: rotacao });
+
+  const lida = (
+    await readFile(path.join(dir, "opt/giochi/apps/launcher/bin/rot.txt"), "utf8")
+  ).trim();
+  assert.equal(lida, "270", "o launcher recebeu GIOCHI_ROTATE errado");
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("o arquivo de rotação do USUÁRIO vence o do sistema", async () => {
+  // O launcher lê `GIOCHI_ROTATE` antes do arquivo do usuário; se o init
+  // exportasse sempre, a escolha do usuário seria ignorada no arranque.
+  const dir = await montaRaiz({
+    comLauncher: true,
+    corpoLauncher:
+      '#!/bin/sh\nprintf "%s" "${GIOCHI_ROTATE:-vazio}" >"$(dirname "$0")/rot.txt"\nexit 0\n',
+  });
+  const rotacao = path.join(dir, "rotacao");
+  await writeFile(rotacao, "graus=270\nfbcon=3\norigem=dtb\n");
+  await writeFile(path.join(dir, ".config/giochi/rotation"), "0\n");
+
+  await roda(dir, 4000, { GIOCHI_ROTACAO_FILE: rotacao });
+
+  const lida = (
+    await readFile(path.join(dir, "opt/giochi/apps/launcher/bin/rot.txt"), "utf8")
+  ).trim();
+  assert.equal(lida, "vazio", "o init sobrescreveu a escolha do usuário");
+  await rm(dir, { recursive: true, force: true });
+});

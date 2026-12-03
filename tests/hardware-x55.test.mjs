@@ -155,6 +155,7 @@ test("o aviso de rotação distingue fbcon ausente de rotação desligada", () =
 dmesg() { echo "[    1.1] Console: switching to colour frame buffer device 160x45"; }
 pass() { echo "PASS $*"; }
 warn() { echo "WARN $*"; }
+say() { echo "SAY $*"; }
 pidof() { ${launcherRodando ? "return 0" : "return 1"}; }
 ${b}
 `;

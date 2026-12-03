@@ -62,17 +62,36 @@ case "$1" in
             exit 0
         }
 
-        # fbcon=rotate:N usa rotação horária; o ângulo do psplash é anti-horário.
-        # A X55 (rotate:3) foi medida no aparelho com psplash -a 90.
-        PSPLASH_ANGLE=0
-        for _arg in $(cat /proc/cmdline 2>/dev/null); do
-            case "$_arg" in
-                fbcon=rotate:0) PSPLASH_ANGLE=0 ;;
-                fbcon=rotate:1) PSPLASH_ANGLE=270 ;;
-                fbcon=rotate:2) PSPLASH_ANGLE=180 ;;
-                fbcon=rotate:3) PSPLASH_ANGLE=90 ;;
-            esac
-        done
+        # A rotação vem do DTB — a propriedade `rotation` do nó do painel, em
+        # graus anti-horários. É a MESMA que o kernel entrega ao fbcon
+        # (`fbcon_rotate_hint`) e ao userspace (propriedade "panel orientation"
+        # do conector DRM). A cmdline `fbcon=rotate:` era uma segunda fonte, e
+        # era ela que vencia: mudar o DT sozinho não mudava a tela (§12.88).
+        #
+        # A propriedade é um u32 BIG-ENDIAN. `od -tu4` usaria a endianness da
+        # CPU — num ARM little-endian isso devolveria 0x0e010000. Lemos os
+        # quatro bytes em hexa e convertemos no shell.
+        rotacao_do_dt() {
+            for _f in /proc/device-tree/*/panel*/rotation; do
+                [ -r "$_f" ] || continue
+                _hex=$(od -An -tx1 -N4 "$_f" 2>/dev/null | tr -d ' \n')
+                case "$_hex" in
+                    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+                        _g=$((0x$_hex))
+                        case "$_g" in
+                            0|90|180|270) printf '%s' "$_g"; return 0 ;;
+                        esac
+                        ;;
+                esac
+            done
+            return 1
+        }
+
+        # O psplash gira o desenho no sentido anti-horário; o painel está
+        # girado no mesmo sentido, então a imagem precisa do complemento.
+        # X55: DT 270 → psplash 90, medido no aparelho (§12.88).
+        ROT_DT=$(rotacao_do_dt) || ROT_DT=0
+        PSPLASH_ANGLE=$(( (360 - ROT_DT) % 360 ))
 
         # `-n`: não daemoniza, para este script poder esperar o desenho inicial.
         # O `&` é do shell: o processo fica filho do init e sobrevive ao script.

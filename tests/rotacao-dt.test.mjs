@@ -1,0 +1,391 @@
+#!/usr/bin/env node
+// Testes do contrato de rotação: o DTB é a fonte (§12.88, issue #22).
+//
+// Medido no X55 em 03/12/2026:
+//
+//   /proc/device-tree/dsi@fe060000/panel@0/rotation  ->  00 00 01 0e (270)
+//   /sys/class/graphics/fbcon/rotate                 ->  3
+//   /sys/class/graphics/fb0/rotate                   ->  0   ← NÃO é a rotação
+//
+// O `fbcon=rotate:3` da cmdline foi removido: era uma segunda fonte, e a que
+// vencia. O kernel já entrega a propriedade do DT ao fbcon
+// (`fbcon_rotate_hint`) e ao userspace (`panel orientation` do conector DRM).
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { ROOT, loadDevice } from "../scripts/lib/devices.mjs";
+import { ambientePosix, shBin } from "./lib/posix.mjs";
+import { buildFdt, dtbComPainel, u32Prop } from "./lib/fdt-fixture.mjs";
+
+const ROTACAO = path.join(ROOT, "scripts/rotacao.mjs");
+const S01 = path.join(ROOT, "device/common/rootfs-overlay/etc/init.d/S01splash");
+const SELFTEST = path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-selftest");
+const POST_BUILD = path.join(ROOT, "scripts/post-build.sh");
+
+function rodaRotacao(...args) {
+  return spawnSync(process.execPath, [ROTACAO, ...args], { encoding: "utf8" });
+}
+
+function tmp(prefixo) {
+  return mkdtempSync(path.join(tmpdir(), prefixo));
+}
+
+// ── a declaração no device.json e a fonte no DTB ───────────────────────────
+
+test("o X55 declara rotation=270 e NÃO usa fbcon=rotate na cmdline", async () => {
+  const device = await loadDevice("powkiddy-x55");
+  assert.equal(device.panel.rotation, 270, "o DTB medido no aparelho diz 270");
+  assert.equal(
+    device.kernelCmdline?.fbconRotate,
+    undefined,
+    "a rotação não pode voltar para a cmdline: ela mascarava o DT",
+  );
+});
+
+test("o X35H declara painel paisagem (rotation 0/ausente) e também sem cmdline", async () => {
+  const device = await loadDevice("powkiddy-x35h");
+  assert.ok(
+    device.panel.rotation === undefined || device.panel.rotation === 0,
+    `X35H tem painel 640x480 natural; rotation=${device.panel.rotation}`,
+  );
+  assert.equal(device.kernelCmdline?.fbconRotate, undefined);
+});
+
+test("o DTB compilado do X55 confirma a declaração (quando o artefato existe)", async (t) => {
+  // Os artefatos de `out/` não são versionados; no CI eles não existem. O gate
+  // que RODA sempre é o post-build, que compara os dois no build de verdade.
+  const dtb = path.join(ROOT, "out/powkiddy-x55/rk3566-powkiddy-x55.dtb");
+  if (!existsSync(dtb)) {
+    t.skip("out/powkiddy-x55/*.dtb não existe nesta máquina — confira no build");
+    return;
+  }
+  const r = rodaRotacao("dtb", dtb);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "270");
+});
+
+// ── o leitor do DTB (u32 BIG-ENDIAN) ───────────────────────────────────────
+
+test("rotacao.mjs lê rotation em big-endian e recusa valor inválido", () => {
+  const dir = tmp("rotacao-dtb-");
+  try {
+    const arquivo = path.join(dir, "aparelho.dtb");
+
+    for (const graus of [0, 90, 180, 270]) {
+      writeFileSync(arquivo, dtbComPainel(graus));
+      const r = rodaRotacao("dtb", arquivo);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), String(graus), `não leu ${graus}°`);
+    }
+
+    // Sem a propriedade: 0, não erro. Um painel paisagem não precisa declará-la.
+    writeFileSync(arquivo, dtbComPainel(0, { semRotation: true }));
+    assert.equal(rodaRotacao("dtb", arquivo).stdout.trim(), "0");
+
+    // 45° não é rotação de DRM (só 0/90/180/270); falhar alto é o certo.
+    writeFileSync(
+      arquivo,
+      buildFdt({
+        name: "",
+        props: [],
+        children: [{ name: "panel@0", props: [["rotation", u32Prop(45)]] }],
+      }),
+    );
+    const invalido = rodaRotacao("dtb", arquivo);
+    assert.equal(invalido.status, 2);
+    assert.match(invalido.stderr, /rotation inválido/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rotacao.mjs confere a declaração e acha o nome do DTB", () => {
+  const dir = tmp("rotacao-decl-");
+  try {
+    const json = path.join(dir, "device.json");
+    writeFileSync(
+      json,
+      JSON.stringify({
+        panel: { width: 720, height: 1280, rotation: 270 },
+        artifacts: ["Image", "rk3566-powkiddy-x55.dtb", "dtbs/*.dtb"],
+      }),
+    );
+    assert.equal(rodaRotacao("declarada", json).stdout.trim(), "270");
+    assert.equal(rodaRotacao("dtb-nome", json).stdout.trim(), "rk3566-powkiddy-x55.dtb");
+
+    writeFileSync(json, JSON.stringify({ panel: { width: 720, height: 1280, rotation: 45 } }));
+    const invalida = rodaRotacao("declarada", json);
+    assert.equal(invalida.status, 2);
+    assert.match(invalida.stderr, /panel\.rotation/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── S01splash: DT (graus anti-horários) → psplash (complemento) ────────────
+
+function blocoRotacaoS01() {
+  const texto = readFileSync(S01, "utf8");
+  const ini = texto.indexOf("rotacao_do_dt()");
+  const fim = texto.indexOf("PSPLASH_ANGLE=$(( (360 - ROT_DT) % 360 ))", ini);
+  assert.ok(ini > 0, "S01splash não tem mais rotacao_do_dt()");
+  assert.ok(fim > ini, "S01splash não tem mais o cálculo do PSPLASH_ANGLE");
+  return texto.slice(ini, fim + "PSPLASH_ANGLE=$(( (360 - ROT_DT) % 360 ))".length);
+}
+
+test("S01splash traduz 270° do DT em 90° no psplash (e o resto)", (t) => {
+  const sh = shBin();
+  if (!sh) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  const dir = tmp("rotacao-s01-");
+  try {
+    const bloco = blocoRotacaoS01();
+    const casos = [
+      [0, 0],
+      [90, 270],
+      [180, 180],
+      [270, 90], // o caso medido no X55: painel 270°, psplash -a 90
+    ];
+    for (const [graus, esperado] of casos) {
+      const dt = path.join(dir, `dt-${graus}`);
+      const painel = path.join(dt, "dsi@fe060000", "panel@0");
+      mkdirSync(painel, { recursive: true });
+      writeFileSync(path.join(painel, "rotation"), u32Prop(graus));
+
+      const script =
+        bloco.replaceAll("/proc/device-tree", dt) +
+        '\nprintf "%s %s\\n" "$ROT_DT" "$PSPLASH_ANGLE"\n';
+      const r = spawnSync(sh, ["-c", script], { encoding: "utf8", env: ambientePosix() });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), `${graus} ${esperado}`, `DT ${graus}°`);
+    }
+
+    // Sem nó de painel (R35S/X35S hoje): psplash 0, sem erro.
+    const script =
+      bloco.replaceAll("/proc/device-tree", path.join(dir, "sem-dt")) +
+      '\nprintf "%s %s\\n" "$ROT_DT" "$PSPLASH_ANGLE"\n';
+    const semDt = spawnSync(sh, ["-c", script], { encoding: "utf8", env: ambientePosix() });
+    assert.equal(semDt.status, 0, semDt.stderr);
+    assert.equal(semDt.stdout.trim(), "0 0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("o psplash recebe o ângulo calculado, e a cmdline não é mais fonte", () => {
+  const texto = readFileSync(S01, "utf8");
+  assert.match(texto, /psplash -n -a "\$PSPLASH_ANGLE"/);
+  // Compara só o CÓDIGO: o cabeçalho cita `fbcon=rotate:` para explicar por que
+  // ele saiu. A pergunta é se o script ainda LÊ a cmdline, não se a menciona.
+  const codigo = texto
+    .split("\n")
+    .filter((linha) => !/^\s*#/.test(linha))
+    .join("\n");
+  assert.doesNotMatch(
+    codigo,
+    /fbcon=rotate:|cat\s+\/proc\/cmdline/,
+    "a cmdline voltou a ser fonte de rotação: ela mascarava o DTB",
+  );
+});
+
+// ── post-build: a declaração é CONFERIDA contra o DTB ──────────────────────
+
+test("o post-build compara DTB × device.json e grava o contrato §12.88", () => {
+  const texto = readFileSync(POST_BUILD, "utf8");
+  assert.match(texto, /scripts\/rotacao\.mjs/, "tem de usar o leitor de DTB");
+  assert.match(texto, /dtb-nome/, "tem de achar o DTB que o aparelho declara");
+  assert.match(texto, /declarada/, "tem de ler panel.rotation");
+  assert.match(texto, /a rotação do DTB não bate com a declaração/, "divergir tem de falhar");
+  assert.match(texto, /\/etc\/giochi\/rotacao/, "o contrato para os apps tem de ser gravado");
+
+  // §12.49: bloco independente não pode ficar depois de um `exit 0` de outro.
+  const posRotacao = texto.indexOf("/etc/giochi/rotacao");
+  const posExit = texto.indexOf('echo "post-build: inittab já chama giochi-init"');
+  assert.ok(posRotacao > 0 && posExit > 0, "marcadores do post-build sumiram");
+  assert.ok(
+    posRotacao < posExit,
+    "o bloco da rotação ficou depois do early-exit do inittab: em build retomado não roda",
+  );
+});
+
+// ── giochi-selftest: o resultado, comparado com a fonte ────────────────────
+
+function rodaBlocoSelftest({ rotDt = null, rotate = 3, modo = "720x1280", rotArq = null } = {}) {
+  const sh = shBin();
+  if (!sh) return null;
+
+  const dir = tmp("rotacao-selftest-");
+  const p = (relativo) => path.join(dir, relativo);
+
+  mkdirSync(p("vtconsole/vtcon0"), { recursive: true });
+  writeFileSync(p("vtconsole/vtcon0/name"), "(M) frame buffer device\n");
+  mkdirSync(p("graphics/fbcon"), { recursive: true });
+  writeFileSync(p("graphics/fbcon/rotate"), `${rotate}\n`);
+  mkdirSync(p("graphics/fb0"), { recursive: true });
+  writeFileSync(p("graphics/fb0/virtual_size"), "720,1280\n");
+  writeFileSync(p("graphics/fb0/rotate"), "0\n");
+  mkdirSync(p("drm/card0-DSI-1"), { recursive: true });
+  writeFileSync(p("drm/card0-DSI-1/modes"), `${modo}\n`);
+
+  if (rotDt !== null) {
+    const painel = p("dt/dsi@fe060000/panel@0");
+    mkdirSync(painel, { recursive: true });
+    writeFileSync(path.join(painel, "rotation"), u32Prop(rotDt));
+  }
+  if (rotArq !== null) {
+    mkdirSync(p("etc-giochi"), { recursive: true });
+    writeFileSync(p("etc-giochi/rotacao"), `graus=${rotArq}\nfbcon=${rotArq / 90}\norigem=dtb\n`);
+  }
+
+  const texto = readFileSync(SELFTEST, "utf8");
+  const ini = texto.indexOf("FBCON_ROT=");
+  const marcador = texto.indexOf("CONFIG_FRAMEBUFFER_CONSOLE_ROTATION desligado");
+  const fim = texto.indexOf("\nfi", marcador) + 3;
+  assert.ok(ini > 0 && marcador > ini && fim > marcador, "o bloco de rotação do selftest sumiu");
+
+  const bloco = texto
+    .slice(ini, fim)
+    .replaceAll("/sys/class/vtconsole", p("vtconsole"))
+    .replaceAll("/sys/class/graphics/fb0", p("graphics/fb0"))
+    .replaceAll("/sys/class/graphics/fbcon", p("graphics/fbcon"))
+    .replaceAll("/sys/class/drm", p("drm"))
+    .replaceAll("/proc/device-tree", p("dt"))
+    .replaceAll("/etc/giochi/rotacao", p("etc-giochi/rotacao"));
+
+  const script = `
+dmesg() { echo "[    1.1] Console: switching to colour frame buffer device 160x45"; }
+pass() { echo "PASS $*"; }
+warn() { echo "WARN $*"; }
+say() { echo "SAY $*"; }
+pidof() { return 1; }
+${bloco}
+`;
+  const r = spawnSync(sh, ["-c", script], { encoding: "utf8", env: ambientePosix() });
+  rmSync(dir, { recursive: true, force: true });
+  return `${r.stdout ?? ""}${r.stderr ?? ""}`;
+}
+
+test("o selftest compara fbcon/rotate com a rotação do DTB", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+
+  const ok = rodaBlocoSelftest({ rotDt: 270, rotate: 3 });
+  assert.match(ok, /PASS rotação do painel \(DTB\): 270° → fbcon 3/, `saída: ${ok}`);
+
+  const divergente = rodaBlocoSelftest({ rotDt: 270, rotate: 0 });
+  assert.match(
+    divergente,
+    /WARN rotação do painel \(DTB\) 270° pede fbcon 3, mas fbcon\/rotate=0/,
+    `saída: ${divergente}`,
+  );
+
+  const paisagem = rodaBlocoSelftest({ rotDt: 0, rotate: 0, modo: "640x480" });
+  assert.match(paisagem, /PASS rotação do painel \(DTB\): 0° → fbcon 0/, `saída: ${paisagem}`);
+
+  // `/etc/giochi/rotacao` é gerado do DTB; se não casar, é build velho.
+  // O caminho na saída é o da bancada (o script foi copiado com sed), então a
+  // asserção olha o texto que importa — os dois valores — e não o prefixo.
+  const velho = rodaBlocoSelftest({ rotDt: 270, rotate: 3, rotArq: 90 });
+  assert.match(velho, /WARN .*rotacao diz 90° e o DTB diz 270°/, `saída: ${velho}`);
+});
+
+test("sem DT, o selftest mantém o critério antigo (modo do conector)", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  const semDt = rodaBlocoSelftest({ rotDt: null, rotate: 0, modo: "720x1280" });
+  assert.match(semDt, /WARN console sem rotação/, `saída: ${semDt}`);
+});
+
+test("o selftest explica a armadilha do fb0/rotate", () => {
+  const texto = readFileSync(SELFTEST, "utf8");
+  // A issue #22 mediu `fb0/rotate=0` com o console girado em 3. O selftest tem
+  // de dizer que ele NÃO é a rotação do console, senão o próximo app escolhe o
+  // arquivo errado de novo.
+  assert.match(texto, /fb0\/rotate=\$FB0_ROT é o var do fbdev \(NÃO é a rotação do console\)/);
+  assert.match(texto, /panel orientation/);
+});
+
+// ── o bloco do post-build, executado de verdade ────────────────────────────
+//
+// Texto sozinho não prova que o gate morde. Este teste extrai o bloco do
+// `post-build.sh`, aponta para um TARGET/BINARIES sintéticos e um DTB de
+// verdade (construído), e confere os dois desfechos: casa → grava o contrato;
+// diverge → falha o build.
+
+function blocoPostBuild() {
+  const texto = readFileSync(POST_BUILD, "utf8");
+  const ini = texto.indexOf("# ── rotação do painel");
+  const marca = texto.indexOf('echo "post-build: /etc/giochi/rotacao — ', ini);
+  const fim = texto.indexOf("\nfi", marca) + 3;
+  assert.ok(ini > 0 && marca > ini && fim > marca, "o bloco da rotação sumiu do post-build");
+  return texto.slice(ini, fim);
+}
+
+function rodaBlocoPostBuild({ declarada = 270, dtb = 270 } = {}) {
+  const sh = shBin();
+  if (!sh) return null;
+
+  const dir = tmp("rotacao-postbuild-");
+  const target = path.join(dir, "target");
+  const images = path.join(dir, "images");
+  mkdirSync(target, { recursive: true });
+  mkdirSync(images, { recursive: true });
+
+  const deviceJson = path.join(dir, "device.json");
+  writeFileSync(
+    deviceJson,
+    JSON.stringify({
+      panel: { width: 720, height: 1280, rotation: declarada },
+      artifacts: ["Image", "teste.dtb"],
+    }),
+  );
+  writeFileSync(path.join(images, "teste.dtb"), dtbComPainel(dtb));
+
+  const q = (p) => `'${p}'`;
+  const script =
+    `set -eu\n` +
+    `TARGET_DIR=${q(target)}\n` +
+    `BINARIES_DIR=${q(images)}\n` +
+    `GIOCHI_DEVICE_JSON=${q(deviceJson)}\n` +
+    `POST_BUILD_DIR=${q(path.join(ROOT, "device/common"))}\n` +
+    blocoPostBuild();
+
+  const r = spawnSync(sh, ["-c", script], { encoding: "utf8", env: ambientePosix() });
+  const contrato = path.join(target, "etc/giochi/rotacao");
+  const lido = existsSync(contrato) ? readFileSync(contrato, "utf8") : null;
+  rmSync(dir, { recursive: true, force: true });
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", contrato: lido };
+}
+
+test("post-build: DTB e declaração iguais gravam /etc/giochi/rotacao", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  const r = rodaBlocoPostBuild({ declarada: 270, dtb: 270 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.contrato ?? "", /^graus=270$/m);
+  assert.match(r.contrato ?? "", /^fbcon=3$/m);
+  assert.match(r.contrato ?? "", /^origem=dtb$/m);
+});
+
+test("post-build: divergência entre DTB e device.json FALHA o build", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  const r = rodaBlocoPostBuild({ declarada: 90, dtb: 270 });
+  assert.notEqual(r.status, 0, "aceitou uma declaração que não casa com o DTB");
+  assert.match(r.stderr, /a rotação do DTB não bate com a declaração/);
+  assert.equal(r.contrato, null, "não pode gravar contrato quando as duas divergem");
+});

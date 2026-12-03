@@ -278,15 +278,41 @@ done
 [ -n "$BL" ] && pass "backlight: $BL" || warn "sem backlight em /sys/class/backlight"
 
 # Orientação do console. O painel pode ser retrato (720x1280) enquanto o
-# aparelho é usado em paisagem; sem rotação o texto sai deitado. E o parâmetro
-# `fbcon=rotate:N` da linha de comando é IGNORADO EM SILÊNCIO quando o kernel não
-# tem CONFIG_FRAMEBUFFER_CONSOLE_ROTATION — o kernel nem avisa. Por isso o teste
-# olha o resultado, não a intenção.
+# aparelho é usado em paisagem; sem rotação o texto sai deitado.
+#
+# A FONTE DA VERDADE é o DTB: a propriedade `rotation` do nó do painel, em graus
+# anti-horários. O kernel a entrega ao fbcon por `fbcon_rotate_hint` (0..3) e ao
+# userspace pela propriedade "panel orientation" do conector DRM. O
+# `fbcon=rotate:N` da cmdline foi removido (§12.88) — ele era uma segunda fonte
+# que mascarava o DT, e o `fb0/rotate` (var do fbdev) nunca refletiu nada disso.
+#
+# O teste continua olhando o RESULTADO (`fbcon/rotate` e geometria), não a
+# intenção: `CONFIG_FRAMEBUFFER_CONSOLE_ROTATION` desligado faz o kernel ignorar
+# a rotação em silêncio.
 FBCON_ROT=$(cat /sys/class/graphics/fbcon/rotate 2>/dev/null || echo "")
 FB_SIZE=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo "")
+FB0_ROT=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null || echo "")
 MODE_FIRST=$(ls /sys/class/drm/*/modes 2>/dev/null | head -n 1)
 DRM_MODE=""
 [ -n "$MODE_FIRST" ] && DRM_MODE=$(head -n 1 "$MODE_FIRST" 2>/dev/null)
+
+# A rotação declarada no DTB (u32 BIG-ENDIAN; ler com a endianness da CPU daria
+# 0x0e010000 em vez de 270). Sem nó de painel, fica vazio e o teste cai no
+# critério antigo (o modo do conector).
+ROT_DT=""
+for _f in /proc/device-tree/*/panel*/rotation; do
+    [ -r "$_f" ] || continue
+    _hex=$(od -An -tx1 -N4 "$_f" 2>/dev/null | tr -d ' \n')
+    case "$_hex" in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+            _g=$((0x$_hex))
+            case "$_g" in 0|90|180|270) ROT_DT="$_g" ;; esac
+            ;;
+    esac
+    [ -n "$ROT_DT" ] && break
+done
+# O arquivo que o post-build gera a partir do DTB — é o contrato para os apps.
+ROT_ARQ=$(sed -n 's/^graus=//p' /etc/giochi/rotacao 2>/dev/null | head -n 1)
 
 # Quem de fato pegou o console. MEDIDO NO X55 (08/11/2026): com
 # CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y — ligado de propósito para não
@@ -320,23 +346,65 @@ if [ -n "$FBCON_ROT" ]; then
     GEOM=$(dmesg 2>/dev/null | sed -n 's/.*frame buffer device \([0-9]*x[0-9]*\).*/\1/p' | head -n 1)
     if [ "$FBCON_ATIVO" -eq 0 ] && [ "$LAUNCHER_RODANDO" -eq 1 ]; then
         pass "console de texto fora da tela — o launcher é a interface (esperado)"
+        # O console não está na tela, mas a rotação continua sendo um fato do
+        # aparelho — é ela que o launcher e os apps precisam. Mostrar aqui evita
+        # que o operador conclua que "não há rotação" só porque o fbcon não subiu.
+        # `if` e não `[ ] && say`: com o DT ausente, o `&&` deixaria o bloco
+        # terminando com status 1 — e quem executa o bloco (o teste) veria falha.
+        if [ -n "$ROT_DT" ]; then
+            say "        rotação do painel (DTB): ${ROT_DT}° → ${ROT_ARQ:+arquivo /etc/giochi/rotacao; }'panel orientation' do DRM (o launcher recebe GIOCHI_ROTATE)"
+        fi
     elif [ "$FBCON_ATIVO" -eq 0 ]; then
         warn "console de texto NÃO está na tela e NÃO há launcher rodando — nada desenha: o fbcon não assumiu (DEFERRED_TAKEOVER espera alguém escrever em /dev/tty0), e o giochi-init faz esse empurrão quando não há launcher"
     else
-        case "$DRM_MODE" in
-            720x1280)
-                case "$FBCON_ROT" in
-                    0) warn "console sem rotação (rotate=$FBCON_ROT${GEOM:+, $GEOM}) — painel é retrato, texto sai deitado" ;;
-                    *) pass "console rotacionado (rotate=$FBCON_ROT${GEOM:+, $GEOM}) para painel retrato" ;;
-                esac
-                ;;
-            *)
-                pass "console rotate=$FBCON_ROT${GEOM:+, $GEOM} (painel ${DRM_MODE:-?})"
-                ;;
-        esac
+        if [ -n "$ROT_DT" ]; then
+            # O DTB é a fonte: `fbcon` usa o complemento? Não — o kernel mapeia
+            # `rotation` (graus anti-horários) para FB_ROTATE_* e o valor
+            # numérico coincide: 0→0, 90→1, 180→2, 270→3 (drm_client_rotation
+            # → drm_setup_crtcs_fb). Divergir é override ou cmdline antiga.
+            ROT_ESPERADA=$((ROT_DT / 90))
+            if [ "$FBCON_ROT" = "$ROT_ESPERADA" ]; then
+                pass "rotação do painel (DTB): ${ROT_DT}° → fbcon $FBCON_ROT${GEOM:+, $GEOM} (aplicado)"
+            else
+                warn "rotação do painel (DTB) ${ROT_DT}° pede fbcon $ROT_ESPERADA, mas fbcon/rotate=$FBCON_ROT — alguma cmdline `fbcon=rotate:` ou override sobrou (§12.88)"
+            fi
+            if [ -n "$ROT_ARQ" ] && [ "$ROT_ARQ" != "$ROT_DT" ]; then
+                warn "/etc/giochi/rotacao diz ${ROT_ARQ}° e o DTB diz ${ROT_DT}° — arquivo de build velho"
+            fi
+            # Painel retrato com `rotation = <0>` no DT é configuração, não
+            # sintoma: o sistema faz o que o DT manda e a tela sai deitada. É a
+            # única forma de o teste pegar um DTS errado agora que a cmdline
+            # não carrega mais a rotação.
+            case "$DRM_MODE" in
+                720x1280)
+                    [ "$ROT_DT" = "0" ] && warn "painel retrato (720x1280) com rotation=0 no DTB — o DTB é a fonte e ele manda não girar: texto e apps saem deitados"
+                    ;;
+            esac
+        else
+            case "$DRM_MODE" in
+                720x1280)
+                    case "$FBCON_ROT" in
+                        0) warn "console sem rotação (rotate=$FBCON_ROT${GEOM:+, $GEOM}) — painel é retrato, texto sai deitado" ;;
+                        *) pass "console rotacionado (rotate=$FBCON_ROT${GEOM:+, $GEOM}) para painel retrato" ;;
+                    esac
+                    ;;
+                *)
+                    pass "console rotate=$FBCON_ROT${GEOM:+, $GEOM} (painel ${DRM_MODE:-?})"
+                    ;;
+            esac
+        fi
     fi
 else
     warn "sem /sys/class/graphics/fbcon/rotate — CONFIG_FRAMEBUFFER_CONSOLE_ROTATION desligado?"
+fi
+
+# `fb0/rotate` NÃO é a rotação do console — é o `var.rotate` do fbdev, que o
+# emulador do DRM deixa em 0 porque não faz rotação em hardware. A issue #22
+# mediu `fb0/rotate=0` com o console girado em 3; quem escolhe o arquivo errado
+# desenha em retrato num painel usado em paisagem. O contrato é o DTB →
+# /etc/giochi/rotacao + "panel orientation" do conector DRM.
+if [ -n "$FB0_ROT" ] && [ -n "$FBCON_ROT" ] && [ "$FB0_ROT" != "$FBCON_ROT" ]; then
+    say "        fb0/rotate=$FB0_ROT é o var do fbdev (NÃO é a rotação do console); o contrato é /etc/giochi/rotacao + 'panel orientation' do DRM"
 fi
 
 # Ferramenta de teste de botões: só existe se evtest estiver na imagem.
