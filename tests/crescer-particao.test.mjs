@@ -684,11 +684,18 @@ test("a whitelist do grow cobre toda pasta que o SISTEMA cria no /user", async (
     const criadas = [...new Set(
         [...blocoUser.matchAll(/\/user\/([A-Za-z0-9_.-]+)/g)].map((x) => x[1]),
     )];
+
+    // ALTERNATIVA INTEIRA, não substring. A primeira versão usava
+    // `lista.includes(pasta)`, e `\.config` satisfazia a pergunta por `config`
+    // — o gate passava com `config` fora da lista, que é exactamente o defeito
+    // que ele existe para pegar. Verificado por mutação: sem esta correção,
+    // remover `|config` do `_esperado=` deixava 34/34 verdes.
+    const alternativas = lista.split("|").map((a) => a.replace(/\\\./g, "."));
     for (const pasta of criadas) {
         if (pasta === "user") continue;
-        assert.ok(lista.includes(pasta),
+        assert.ok(alternativas.includes(pasta),
             `o post-build cria /user/${pasta} e a whitelist do grow não a conhece ` +
-            `(whitelist: ${lista})`);
+            `(alternativas: ${alternativas.join(", ")})`);
     }
 });
 

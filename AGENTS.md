@@ -6485,6 +6485,29 @@ Fica **fora** do `LEIA-ME.txt` de propósito: não é pasta que o usuário use �
 mão, e o LEIA-ME é sobre "onde eu ponho meus arquivos". `tests/pastas-do-usuario.test.mjs`
 prende os dois lados — a pasta existe, e o LEIA-ME **não** a cita.
 
+#### O gate que existia para isso não pegava — e a mutação mostrou
+
+`tests/crescer-particao.test.mjs` já tinha o caso
+*"a whitelist do grow cobre toda pasta que o SISTEMA cria no /user"*, escrito na
+issue #19 exactamente para esta classe. Ele **passou** com `config` fora da
+whitelist.
+
+A causa é a de sempre: a verificação era `lista.includes(pasta)`, e a lista
+contém a alternativa `\.config` — que **inclui a substring** `config`. Ou seja,
+`config` era considerada presente porque `.config` estava lá. O gate respondeu
+"sim" para uma pergunta que ninguém fez.
+
+Corrigido para comparar **alternativa inteira**: `lista.split("|")` e o
+`\.config` desescapado vira `.config`, que não é `config`. Verificado por
+mutação nos dois sentidos — com `|config` na lista dá 34/34, sem ele dá
+33/1 falhando com o nome da pasta.
+
+É a §12.34/§12.37 outra vez, e vale registar porque o gate era **novo**: escrito
+na mesma semana, na issue anterior, e já continha o defeito que ele existia para
+apanhar. Substring é a forma mais fácil de escrever um teste de pertinência, e é
+a que menos distingue — o `\\.` da regex transforma `.config` em algo que
+*satisfaz* `config` na cabeça de quem lê e no `includes()` do JavaScript.
+
 #### A lição
 
 A pergunta "o que a imagem tem?" chegou no repo **deles**, e o entregável é a
