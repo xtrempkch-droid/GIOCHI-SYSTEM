@@ -10279,6 +10279,23 @@ Duas decisões que ficam registradas:
 tabela do §13 tem de bater com o `enabled` de cada aparelho, nos dois sentidos.
 Verificado por mutação (ligar o `r35s` só no JSON reprova nomeando a linha).
 
+### Issue #20 (KMSDRM): o instrumento pronto, a medição pendente
+
+`scripts/kmsdrm-flip-probe.{c,sh}` existe, compila para ARM aarch64 e todas as
+`NEEDED` estão no `target/`. O que falta é **rodar**, e isso precisa do X55 com o
+launcher parado:
+
+```bash
+bash scripts/kmsdrm-flip-probe.sh powkiddy-x55 --run              # swap interval padrão
+bash scripts/kmsdrm-flip-probe.sh powkiddy-x55 --run --sem-vsync   # o A/B que decide
+bash scripts/kmsdrm-flip-probe.sh powkiddy-x55 --run --draws 0     # o teto
+```
+
+O mapa número → hipótese está em [`docs/kmsdrm-flip.md`](docs/kmsdrm-flip.md) §6.
+Sem o par `--run` e `--run --sem-vsync` no mesmo aparelho, a issue continua
+aberta — e é de propósito: o que ela pede é a separação, não uma correção
+chutada.
+
 ### O que fazer na próxima sessão
 
 ```bash
