@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **873/873 + 1 skip**, 83 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **878/878 + 1 skip**, 83 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 873 testes + 1 skip
+node tests/run-all.mjs                          # 878 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **873/873 + 1 skip**, em **83 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **878/878 + 1 skip**, em **83 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -637,7 +637,7 @@ ficaram fora da contagem.
 | `tests/gamepad-virtual.test.mjs` | 9 | o controle VIRTUAL: layout canônico igual nos três aparelhos, mapa que troca A/B é traduzido, faixa de eixo normalizada com inversão, `CONFIG_INPUT_UINPUT` no fragmento **e** no gate, GUID do DB casa com o `id` do daemon, `a:b1` e não o automático `b0`, e sem `EVIOCGRAB` (§29) |
 | `tests/portmaster.test.mjs` | 7 | a avaliação do PortMaster: veredito **app de loja** (não imagem), a distinção MIT-da-GUI × GPL-2.0/LGPL-do-payload, os tamanhos medidos, medido ≠ estimado, o gancho `mod_<CFW>.txt`, a invariante de que python3 de alvo só mora no fragmento **opt-in**, e nada do pacote no overlay (§32) |
 | `tests/portmaster-runtime.test.mjs` | 27 | o runtime do PortMaster na imagem: os **seis** símbolos do python3 com o motivo de cada um (`PYEXPAT` e `XZ` só apareceram rodando), `bz2` fora com a justificativa, o desenho do sandbox item por item (`--ro-bind`, `--bind /user`, `--unshare-all`, `--share-net`, `--die-with-parent`), a recusa em rodar sem isolamento, o aviso de `/roms` ausente, o wiring no `build-device.sh` **na chamada** do prepare-config, o `OS_NAME`/symlink no post-build, o encaminhamento de sinal ao `bwrap`, o PID de auto-cura do marcador, a fonte do `$HOME` garantida antes de liberar o DRM com fallback `--tmpfs /root` e `--status` reportando a pasta (§12.76), a troca do `gamecontrollerdb.txt`, o `--rodar` que não marca console livre quando o DRM já está livre, a checagem de símbolo contra o Kconfig real (§33-§35), e a **escalada de namespace** da issue #17: o `port_precisa_mount` lendo o script do port, a recusa em rodar sem isolamento nenhum, as quatro proteções que sobrevivem na escalada (§12.82), e as **seis bibliotecas** que os ports assumem com o consumidor de cada uma + o `flac` sem `--disable-programs` (§12.84) |
-| `tests/giochi-retro.test.mjs` | 14 | o runtime de ports: `--status` que nomeia a consequência, `--controle` que descobre o índice pelo **sysfs** e escreve enums do SDL (`a = 0`, nunca código evdev), idempotência do bloco (e o `input_player1_*` órfão removido), recusa sem pad virtual, `--log` agrupado, `--instalar` conferindo sha256, o `SDL_GAMECONTROLLERCONFIG` reexportado para quem chama por SSH, o core achado nos DOIS layouts do PortMaster (medido: `/ports/2048/2048/…so.aarch64`), e o `jsN` ≠ índice do SDL (`js2` → `1`) |
+| `tests/giochi-retro.test.mjs` | 18 | o runtime de ports: `--status` que nomeia a consequência, `--controle` que descobre o índice pelo **sysfs** e escreve enums do SDL (`a = 0`, nunca código evdev), idempotência do bloco (e o `input_player1_*` órfão removido), recusa sem pad virtual, `--log` agrupado, `--instalar` conferindo sha256, o `SDL_GAMECONTROLLERCONFIG` reexportado para quem chama por SSH, o core achado nos DOIS layouts do PortMaster (medido: `/ports/2048/2048/…so.aarch64`), o `jsN` ≠ índice do SDL (`js2` → `1`), as TRÊS causas do Core Downloader vazio (URL aarch64 em branco, cores fora de `/user`, `ozone` sem assets), e `--cores`/`--menu` sem duplicar chave |
 | `tests/rtc-clock.test.mjs` | 23 | o relógio da issue #16 (§12.80): as **três fontes** na ordem de custo (arquivo → NTP → RTC), o piso do build aplicado também ao arquivo (senão ele congela um ano errado para sempre), a recusa em gravar 1970 no RTC, `date -s` no formato que o busybox aceita (sem `T`), o estado `/run/giochi/relogio` com `confiavel=`/`fonte=`/`ano=`/`piso=`, a assimetria `start`/`stop`, e o `-n` do busybox com o prazo de 12 s — que um `timeout 8` cortava na janela de 10 s (§12.80) |
 | `tests/giochi-net.test.mjs` | 18 | a saída para a internet (§12.79 e issue #15): `--status` com e sem rede ("não é o PortMaster estar quebrado"), `--usb` que aponta e PROVA, `--usb` que falha e DESFAZ (rota removida e `resolv.conf` restaurado), link sem endereço recusado antes de mexer na rota, `--wifi` chamando `wpa_passphrase`, o veredito nomeando a camada (`sem-rota` × `dns` × `conexao`), a invariante de que o código **não usa `nc -z`** (o busybox 1.37 não tem), as invariantes de `giochi-ports` (avisa sem bloquear) e do `selftest` (WARN, nunca FAIL), e o **gancho do relógio** (`--usb`/`--wifi` que provam a internet chamam o `S50hwclock`; os que falham não chamam, e a ordem é depois da prova) |
 | `tests/retroarch-runtime.test.mjs` | 13 | o runtime dos ports libretro (§12.77): o dispatcher em `/usr/bin/retroarch` no caminho que os ports chamam por absoluto, `+x` e **não ELF** (GPL fora da imagem), execução de um runtime falso com argumentos e exit propagados, mensagem + 127 sem runtime, `--status` com e sem runtime, **nenhuma configuração pedindo `RETROARCH`** (só código, não comentário), o `retroarch-build.sh` com fonte+hash, as 13 flags do perfil KMSDRM, `PKG_CONF_PATH` e a conferência de NEEDED, e **`video_driver = glcore`** com `kms`/`kmsdrm` proibidos + a medição de que `video_rotation` não gira (§12.88) |
@@ -6923,11 +6923,114 @@ $ giochi-retro --rodar 2048
 Sem `Cannot open video driver`, sem órfão (`timeout` mata e o processo some), e
 `--status` fecha em `estado: pronto`.
 
+#### Causa 5 — quem segura o `card0` não é nomeado em lugar nenhum
+
+A mensagem do RetroArch quando perde a corrida pelo DRM é
+`[ERROR] [KMS] Error when switching mode`, que aponta para o **modo de vídeo**.
+Medido: um RetroArch órfão de uma execução anterior segurava o device, e a
+execução seguinte parecia driver quebrado. O `--rodar` agora lê
+`/proc/*/fd → card0` **antes** de lançar — a mesma pergunta de consequência do
+`esperar_drm_livre` do `giochi-init` (§12.78) e do `aparelho.sh` do app — e
+nomeia os PIDs.
+
+E `130`/`143` deixaram de despejar a cauda do log: quem encerrou foi alguém
+(`timeout`, Ctrl-C), e um aviso a cada interrupção ensina a ignorar a cauda
+(§12.45). O código de saída continua sendo devolvido.
+
+#### `out/src` do RetroArch é a §12.47 outra vez
+
+Trocar de layout (container × `--local`, ou de aparelho) invalida a árvore de
+objetos: os `.d` do `obj-unix` guardam o caminho **absoluto** do header, e o
+`make` morre com
+
+```text
+make: Sem regra para processar o alvo
+      '/cache/work/r35s/build/host/.../sysroot/usr/include/SDL2/SDL.h'
+```
+
+A mensagem acusa um header de **SDL**, não o layout. Medido em 03/12/2026 num
+`--local` do X55 sobre uma árvore configurada no container para o r35s. Agora o
+script compara as raízes `<...>/build/host` que aparecem nos `.d` com o prefixo
+esperado e limpa **só** `obj-unix` — o fonte (6 MB por versão) fica.
+
+#### A revisão do pacote subiu para `-r3`, e o motivo é o nome
+
+O `r2` publicado tinha `video_driver = "kms"`, o nome que **não existe** neste
+build. Corrigir o arquivo por dentro mantendo o `-r2` daria dois pacotes
+diferentes com o mesmo nome e hash publicado — a mesma classe do
+`buildroot.sha256`. `r3` = o cfg com `glcore`, e o `--status` do `giochi-retro`
+foi justamente o que pegou: instalando o `r2`, ele respondeu
+`driver de vídeo 'kms' NÃO existe neste build (use glcore)` e saiu ≠ 0.
+
+#### Causa 6 — o Core Downloader não baixa NADA, e não é a rede
+
+Pergunta do dono do projeto em 03/12/2026. Medido no `config.def.h` do fonte
+1.22.2 (linhas 1855-1864) e confirmado com `strings` no binário:
+
+```c
+#elif defined(__linux__)
+#if defined(__x86_64__)   ... "http://buildbot.libretro.com/nightly/linux/x86_64/latest/"
+#elif defined(__i386__)   ... ".../linux/x86/latest/"
+#elif defined(__arm__) && __ARM_ARCH == 7 && defined(__ARM_PCS_VFP)
+                          ... ".../linux/armhf/latest/"
+#else
+#define DEFAULT_BUILDBOT_SERVER_URL ""      ← aarch64 cai aqui
+```
+
+**Em Linux aarch64 o default é string vazia.** O binário sai com UMA ocorrência
+de `buildbot.libretro.com` — a de *assets*, não a de cores. O Core Downloader
+abre a lista e não tem para onde ir, **mesmo com internet boa**. O sintoma
+("lista vazia") não distingue isso de "aparelho sem rede", que é a conclusão
+natural e errada.
+
+E o servidor **tem** os cores. Medido:
+
+```text
+https://buildbot.libretro.com/nightly/linux/aarch64/latest/2048_libretro.so.zip -> 200
+https://buildbot.libretro.com/nightly/linux/arm64/latest/                       -> 404
+```
+
+O path é `aarch64`, não `arm64`. O `config/retroarch-build.sh` passou a gerar
+`core_updater_buildbot_url` no cfg do pacote (`-r4`), e o `giochi-retro
+--status` **reprova** quando a chave está vazia — com o conserto na mensagem.
+
+Eram três causas empilhadas, cada uma com conserto diferente, e o `--status`
+agora as separa:
+
+| Causa | Sintoma | Conserto |
+| --- | --- | --- |
+| `core_updater_buildbot_url` vazio | lista vazia, sem erro | `giochi-retro --cores` |
+| sem rota default no aparelho | nada baixa, de servidor nenhum | `giochi-net --wifi`/`--usb` |
+| cores em `~/.config` (rootfs) | baixa e some ao regravar a imagem | idem `--cores` |
+
+E `menu_driver = "ozone"` sem `assets/` (que o tarball não leva, 30 MB) dá tela
+cinza — o `rgui` usa a fonte embutida e é o padrão agora.
+
+#### Como isso foi provado sem NAT no PC
+
+O PC não tem `sudo` sem senha, então não deu para dar internet ao aparelho.
+O que foi medido, e o que **não** foi:
+
+| Verificação | Como | Resultado |
+| --- | --- | --- |
+| o buildbot serve aarch64 | `curl` do PC | `200`, `.so` ELF aarch64 de 31 KB |
+| o mecanismo `URL do cfg → diretório do cfg` | PC servindo o `.so` real em `10.55.0.1:8099`, aparelho com `wget` lendo as DUAS chaves do `retroarch.cfg` | download OK em `/user/retroarch/cores` |
+| o core baixado roda | `giochi-retro --rodar /user/retroarch/cores/2048_libretro.so` | `Loading dynamic libretro core`, `Geometry: 376x464`, `Renderer: Mali-G52 r1 (Panfrost)` |
+
+O que **não** foi medido: o download feito **pelo menu do RetroArch** com
+internet no aparelho — isso exige NAT no PC (root) ou Wi-Fi provisionado, e não
+havia nenhum dos dois. O que está provado é que a URL existe, que o cfg a
+entrega, e que o core no destino carrega.
+
 #### O que NÃO foi provado
 
 - **Um botão apertado com o jogo aberto.** A prova de que o jogador 1 é o pad
   certo é a ordem da enumeração no log + o índice no cfg; a captura de evento
   exigiria alguém com o aparelho na mão.
+- **O `--instalar` com o pacote vindo da loja.** Foi exercitado com o `.tar.gz`
+  real do `retroarch-build.sh` (r3), com o `.sha256` ao lado e com um hash
+  trocado de propósito (recusa, exit 1, runtime intacto) — mas não pelo caminho
+  do app.
 - **O `--instalar` com um pacote real publicado.** O caminho foi exercitado com
   um pacote sintético e sha256 trocado; o tarball do `retroarch-build.sh` foi
   instalado à mão nesta rodada.

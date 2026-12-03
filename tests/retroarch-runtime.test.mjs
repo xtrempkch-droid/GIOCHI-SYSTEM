@@ -337,3 +337,22 @@ test("o cfg NÃO promete rotação: `video_rotation` não gira no glcore", () =>
   assert.match(t, /rot=1 vs rot=3: 0,0% de diferença/,
     "a medição de que 90° e 270° dão a mesma imagem tem de estar no script");
 });
+
+test("o build do RetroArch limpa os objetos quando o layout muda", () => {
+  // Medido em 03/12/2026: a árvore foi configurada no container num build do
+  // r35s, e um `--local` para o powkiddy-x55 morreu com
+  //   make: Sem regra para processar o alvo '/cache/work/r35s/.../SDL2/SDL.h'
+  // — os `.d` do obj-unix guardam o caminho ABSOLUTO do header, e a mensagem
+  // acusa o SDL em vez do layout (§12.40/§12.47).
+  const t = readFileSync(BUILD, "utf8");
+  assert.match(t, /obj-unix/, "tem de olhar a árvore de objetos");
+  assert.match(t, /build\/host/, "o prefixo esperado é o do host/ do work");
+  assert.match(t, /rm -rf "\$RA_SRC_DIR\/obj-unix"/, "e jogar fora só os objetos");
+  // A guarda tem de estar ANTES dos dois caminhos (container e --local), senão
+  // o ramo que ela não cobre é justamente o que falhou.
+  const iGuarda = t.indexOf("obj-unix");
+  const iContainer = t.indexOf('if [ "$LOCAL" -eq 0 ]; then');
+  const iLocal = t.indexOf('echo "modo --local');
+  assert.ok(iGuarda < iContainer && iGuarda < iLocal,
+    "a guarda roda antes de escolher container ou --local");
+});

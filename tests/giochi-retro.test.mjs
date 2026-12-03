@@ -32,7 +32,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -79,7 +79,30 @@ function bancada({ padsSemVirtual = false, cfgExtra = "", comRuntime = true, aBt
     chmodSync(path.join(ra, "bin/retroarch"), 0o755);
   }
 
-  const linhas = ['input_driver = "sdl2"', 'video_driver = "glcore"', cfgExtra].filter(Boolean);
+  // O cfg de uma instalação BOA: as quatro chaves que o `--status` cobra
+  // (cores em /user, URL do buildbot, menu sem assets) e o driver de vídeo.
+  // Sem elas o status reprova — e é isso que os casos de defeito exercitam.
+  // `cfgExtra` SUBSTITUI: se fosse acrescentado, o `sed | head -n 1` do script
+  // leria a primeira ocorrência e o teste mediria a chave boa — passando no
+  // caso que existe para reprovar.
+  const base = [
+    'input_driver = "sdl2"',
+    'input_joypad_driver = "sdl2"',
+    'video_driver = "glcore"',
+    `libretro_directory = "${path.join(ra, "cores")}"`,
+    'core_updater_buildbot_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"',
+    'menu_driver = "rgui"',
+  ];
+  const trocadas = cfgExtra
+    ? cfgExtra
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => l.split("=")[0].trim())
+    : [];
+  const linhas = [
+    ...base.filter((l) => !trocadas.includes(l.split("=")[0].trim())),
+    cfgExtra,
+  ].filter(Boolean);
   if (aBtn !== null) linhas.push(`input_player1_a_btn = "${aBtn}"`);
   writeFileSync(path.join(ra, "bin/retroarch.cfg"), linhas.join("\n") + "\n");
 
@@ -110,6 +133,7 @@ function bancada({ padsSemVirtual = false, cfgExtra = "", comRuntime = true, aBt
         encoding: "utf8",
       }),
     cfgTexto: () => readFileSync(cfg, "utf8"),
+    env: () => env,
     limpar: () => rmSync(raiz, { recursive: true, force: true }),
   };
 }
@@ -390,6 +414,141 @@ test("--status separa o nó (jsN) do índice do SDL", () => {
     assert.match(st, /pad 'Giochi Gamepad' em js2/, st);
     assert.match(st, /índice do SDL: 1/, st);
     assert.match(st, /estado: pronto/, st);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--rodar NOMEIA quem segura o card0 antes de tentar", () => {
+  // Medido em 03/12/2026: um RetroArch órfão segurava o card0, e a execução
+  // seguinte falhou com `[ERROR] [KMS] Error when switching mode` — que aponta
+  // para o modo de vídeo, não para o processo. O aviso tem de vir ANTES, com o
+  // PID, e o script continua (o DRM pode estar com o launcher de propósito).
+  const b = bancada();
+  try {
+    // `GIOCHI_PROC_DIR` deixa o teste apontar um /proc sintético; o holder é a
+    // bancada com um fd simbólico para /dev/dri/card0.
+    const procdir = path.join(b.raiz, "proc");
+    const pid = path.join(procdir, "4242", "fd");
+    mkdirSync(pid, { recursive: true });
+    symlinkSync("/dev/dri/card0", path.join(pid, "7"));
+    writeFileSync(path.join(procdir, "4242", "cmdline"), "retroarch\0");
+    mkdirSync(path.join(procdir, "self", "fd"), { recursive: true });
+
+    const r = spawnSync("sh", [RETRO, "--rodar", "/tmp/x.so"], {
+      env: { ...b.env(), GIOCHI_PROC_DIR: procdir },
+      encoding: "utf8",
+    });
+    assert.match(r.stderr, /card0 já está aberto por: 4242/, r.stderr);
+    assert.match(r.stderr, /Error when switching mode/, "e a consequência, não o código");
+
+    // Sem ninguém segurando, não pode haver aviso: um WARN sempre-verde ensina
+    // o operador a ignorar o bloco (§12.34).
+    const limpo = path.join(b.raiz, "proc-limpo");
+    mkdirSync(path.join(limpo, "self", "fd"), { recursive: true });
+    const r2 = spawnSync("sh", [RETRO, "--rodar", "/tmp/x.so"], {
+      env: { ...b.env(), GIOCHI_PROC_DIR: limpo },
+      encoding: "utf8",
+    });
+    assert.doesNotMatch(r2.stderr, /já está aberto/, r2.stderr);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--rodar não trata SIGTERM como falha, e devolve o código", () => {
+  // `timeout 25 giochi-retro --rodar ...` é o uso normal num handheld sem
+  // interface para fechar o jogo. Despejar 15 linhas de log a cada Ctrl-C
+  // ensina o operador a ignorar a cauda — §12.45 aplicado ao log.
+  const b = bancada();
+  try {
+    writeFileSync(b.raiz + "/shim", "#!/bin/sh\nexit 143\n");
+    chmodSync(b.raiz + "/shim", 0o755);
+    const r = b.rodar(["--rodar", "/tmp/x.so"]);
+    assert.equal(r.status, 143, "o código de saída é preservado");
+    assert.doesNotMatch(r.stderr, /saiu com 143/, "sem 'saiu com 143' no stderr");
+
+    writeFileSync(b.raiz + "/shim", "#!/bin/sh\nexit 7\n");
+    chmodSync(b.raiz + "/shim", 0o755);
+    const r2 = b.rodar(["--rodar", "/tmp/x.so"]);
+    assert.equal(r2.status, 7);
+    assert.match(r2.stderr, /saiu com 7/, "falha de verdade continua falando");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--status nomeia as TRÊS causas do Core Downloader vazio", () => {
+  // Medido no X55 em 03/12/2026: a lista de cores vem vazia por três motivos
+  // diferentes, e cada um manda consertar outra coisa. O mais caro é o
+  // primeiro: o binário aarch64 do RetroArch 1.22.2 sai com
+  // `DEFAULT_BUILDBOT_SERVER_URL ""` (o `#else` de `__linux__` no
+  // config.def.h), e o servidor TEM `linux/aarch64` — verificado, responde
+  // 200. Sem URL, nem internet resolve.
+
+  // (1) sem URL, com cores em /user: FAIL nomeando o servidor
+  {
+    const b = bancada({ cfgExtra: 'core_updater_buildbot_url = ""' });
+    try {
+      const r = b.rodar(["--status"]);
+      assert.equal(r.status, 1, "sem URL é problema, não aviso");
+      assert.match(r.stderr, /Core Downloader SEM servidor/, r.stderr);
+      assert.match(r.stderr, /giochi-retro --cores/, "e o comando que conserta");
+      assert.match(r.stderr, /linux\/aarch64, medido/,
+        "com a medição: o servidor tem o path, o binário é que não sabe");
+    } finally { b.limpar(); }
+  }
+
+  // (2) cores fora do runtime: FAIL — o core some quando a imagem é regravada
+  {
+    const b = bancada({ cfgExtra: 'libretro_directory = "~/.config/retroarch/cores"' });
+    try {
+      const r = b.rodar(["--status"]);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /somem ao regravar/, r.stderr);
+    } finally { b.limpar(); }
+  }
+
+  // (3) menu ozone sem assets: FAIL — a tela sai cinza
+  {
+    const b = bancada();
+    try {
+      writeFileSync(b.cfg, b.cfgTexto().replace(/^menu_driver = "rgui"$/m, 'menu_driver = "ozone"'));
+      const r = b.rodar(["--status"]);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /tela sai cinza/, r.stderr);
+      assert.match(r.stderr, /--menu rgui/, "e a saída");
+    } finally { b.limpar(); }
+  }
+});
+
+test("--cores e --menu escrevem as chaves sem duplicar", () => {
+  const b = bancada();
+  try {
+    assert.equal(b.rodar(["--cores"]).status, 0);
+    const cfg = b.cfgTexto();
+    // Idempotente: rodar de novo não pode deixar duas linhas da mesma chave
+    // (o RetroArch leria a última, mas o arquivo viraria histórico ilegível).
+    assert.equal(b.rodar(["--cores"]).status, 0);
+    const c2 = b.cfgTexto();
+    for (const chave of [
+      "libretro_directory",
+      "libretro_info_path",
+      "core_assets_directory",
+      "assets_directory",
+      "core_updater_buildbot_url",
+    ]) {
+      assert.equal(
+        (c2.match(new RegExp(`^${chave} *=`, "gm")) ?? []).length,
+        1,
+        `${chave} duplicada`,
+      );
+    }
+    assert.match(c2, /^libretro_directory = ".*\/cores"$/m);
+    // `ozone` sem assets é recusado; `rgui` sempre passa.
+    assert.equal(b.rodar(["--menu", "ozone"]).status, 1);
+    assert.equal(b.rodar(["--menu", "rgui"]).status, 0);
+    assert.match(b.cfgTexto(), /^menu_driver = "rgui"$/m);
   } finally {
     b.limpar();
   }

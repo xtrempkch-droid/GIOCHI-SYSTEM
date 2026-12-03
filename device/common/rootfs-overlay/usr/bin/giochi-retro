@@ -9,6 +9,8 @@
 #   giochi-retro --log             # o log da última execução
 #   giochi-retro --log --seguir    # acompanha (tail -f)
 #   giochi-retro --instalar <arquivo.tar.gz>
+#   giochi-retro --cores           # cores em /user e a URL do Core Downloader
+#   giochi-retro --menu [rgui|ozone]  # rgui funciona sem assets (o padrão)
 #   giochi-retro --rodar <core.so|nome>  # roda pelo dispatcher, com log
 # giochi-system:help:end
 #
@@ -256,6 +258,58 @@ aplicar_controle() {
     return 0
 }
 
+# ── cores, assets e menu ────────────────────────────────────────────────────
+#
+# `definir_chave` troca uma chave no cfg sem duplicar: sem isso, rodar duas
+# vezes deixaria duas linhas e o RetroArch leria a última — funcionaria, mas o
+# arquivo viraria um histórico ilegível (o mesmo argumento do bloco de controle).
+definir_chave() {
+    _arq="$1"; _chave="$2"; _valor="$3"
+    grep -v "^${_chave} *=" "$_arq" >"$_arq.novo" 2>/dev/null || : >"$_arq.novo"
+    printf '%s = "%s"\n' "$_chave" "$_valor" >>"$_arq.novo"
+    mv -f "$_arq.novo" "$_arq"
+}
+
+# A URL do buildbot para Linux aarch64. Medido em 03/12/2026:
+#   https://buildbot.libretro.com/nightly/linux/aarch64/latest/2048_libretro.so.zip -> 200
+#   https://buildbot.libretro.com/nightly/linux/arm64/latest/                        -> 404
+# O path é `aarch64`, e o binário NÃO traz essa URL compilada — o `config.def.h`
+# do 1.22.2 cai no `#else` de `__linux__` e define `""`.
+BUILDBOT_AARCH64="https://buildbot.libretro.com/nightly/linux/aarch64/latest/"
+
+aplicar_cores() {
+    [ -f "$RA_CFG" ] || { aviso "cfg ausente: $RA_CFG (rode --instalar)"; return 1; }
+    _url="${1:-$BUILDBOT_AARCH64}"
+    mkdir -p "$RA_DIR/cores" "$RA_DIR/downloads" "$RA_DIR/assets" 2>/dev/null ||         { aviso "não consegui criar as pastas em $RA_DIR"; return 1; }
+    definir_chave "$RA_CFG" libretro_directory   "$RA_DIR/cores"
+    definir_chave "$RA_CFG" libretro_info_path   "$RA_DIR/cores"
+    definir_chave "$RA_CFG" core_assets_directory "$RA_DIR/downloads"
+    definir_chave "$RA_CFG" assets_directory     "$RA_DIR/assets"
+    definir_chave "$RA_CFG" core_updater_buildbot_url "$_url"
+    ok "cores em $RA_DIR/cores, atualizações de $BUILDBOT_AARCH64"
+    echo "       (o download ainda precisa de rede: 'giochi-net --wifi' ou '--usb')"
+    return 0
+}
+
+# `ozone` e `xmb` desenham com as imagens de assets/, que o pacote não leva: sem
+# elas a tela sai cinza e o menu não é navegável. `rgui` usa a fonte embutida.
+aplicar_menu() {
+    _m="${1:-rgui}"
+    [ -f "$RA_CFG" ] || { aviso "cfg ausente: $RA_CFG (rode --instalar)"; return 1; }
+    case "$_m" in
+        rgui|ozone|xmb|glui) ;;
+        *) aviso "menu '$_m' desconhecido (rgui|ozone|xmb|glui)"; return 2 ;;
+    esac
+    if [ "$_m" != "rgui" ] && [ -z "$(ls -A "$RA_DIR/assets" 2>/dev/null)" ]; then
+        aviso "'$_m' precisa de assets em $RA_DIR/assets — sem eles a tela sai cinza"
+        aviso "copie os assets (30 MB) ou use --menu rgui"
+        return 1
+    fi
+    definir_chave "$RA_CFG" menu_driver "$_m"
+    ok "menu: $_m"
+    return 0
+}
+
 # ── status ──────────────────────────────────────────────────────────────────
 mostrar_status() {
     _falhas=0
@@ -333,6 +387,63 @@ mostrar_status() {
         aviso "dispatcher ausente em $SHIM — port libretro não acha o runtime"
         _falhas=$((_falhas + 1))
     fi
+
+    # ── o Core Downloader: três perguntas, três causas diferentes ───────────
+    #
+    # Ele falha de três jeitos que se parecem ("a lista vem vazia"), e cada um
+    # manda consertar outra coisa. Medido no X55 em 03/12/2026:
+    #
+    #   1. sem rota default no aparelho      → nada baixa, de servidor nenhum
+    #   2. `core_updater_buildbot_url` vazio → o binário aarch64 não tem URL
+    #      compilada (`config.def.h`: o `#else` de `__linux__` é `""`), e o
+    #      servidor TEM `linux/aarch64` — medido, responde 200
+    #   3. `libretro_directory` em `~/.config` → baixa para o rootfs e some
+    #      quando a imagem é regravada
+    _url=$(sed -n 's/^core_updater_buildbot_url *= *"\(.*\)"/\1/p' "$RA_CFG" 2>/dev/null | head -n 1)
+    _dir=$(sed -n 's/^libretro_directory *= *"\(.*\)"/\1/p' "$RA_CFG" 2>/dev/null | head -n 1)
+    # A pergunta é "os cores moram na partição de DADOS?", e o runtime está
+    # nela: o prefixo certo é `$RA_DIR`. Comparar com `/user` literal deixaria
+    # passar um `RA_DIR` que apontasse para o rootfs.
+    case "$_dir" in
+        "$RA_DIR"/*) ok "cores em $_dir (na partição de dados)" ;;
+        "")          echo "       cores: o cfg não declara libretro_directory" ;;
+        *)           aviso "cores em '$_dir' — fora de $RA_DIR, somem ao regravar a imagem"
+                     echo "       corrija com: giochi-retro --cores"
+                     _falhas=$((_falhas + 1)) ;;
+    esac
+    if [ -z "$_url" ]; then
+        # FAIL, e não aviso: sem URL o download não acontece nem com internet.
+        # O default compilado do aarch64 é vazio; quem instala um pacote antigo
+        # (r3 ou anterior) cai exatamente aqui.
+        # Conserto em `aviso` também: quem redireciona o stderr para um log
+        # perderia a linha, e mensagem de falha sem a saída é meia mensagem.
+        aviso "Core Downloader SEM servidor: core_updater_buildbot_url vazio"
+        aviso "  o binário aarch64 não traz URL compilada (o servidor tem"
+        aviso "  linux/aarch64, medido); corrija com: giochi-retro --cores"
+        _falhas=$((_falhas + 1))
+    else
+        ok "Core Downloader: $_url"
+    fi
+    # Rede: a pergunta é de consequência (sai pacote?), e o conserto é outro.
+    if ip route 2>/dev/null | grep -q '^default'; then
+        ok "rede: há rota default"
+    else
+        echo "       rede: SEM rota default — o Core Downloader não baixa nada"
+        echo "             (não é o RetroArch: 'giochi-net --wifi' ou '--usb')"
+    fi
+    # Menu sem assets: o `ozone`/`xmb` desenha com as imagens de assets/, que o
+    # pacote não leva. O sintoma é tela cinza, não erro.
+    _menu=$(sed -n 's/^menu_driver *= *"\(.*\)"/\1/p' "$RA_CFG" 2>/dev/null | head -n 1)
+    case "$_menu" in
+        ozone|xmb)
+            _ast=$(sed -n 's/^assets_directory *= *"\(.*\)"/\1/p' "$RA_CFG" 2>/dev/null | head -n 1)
+            _ast=${_ast:-/user/retroarch/assets}
+            if [ ! -d "$_ast" ] || [ -z "$(ls -A "$_ast" 2>/dev/null)" ]; then
+                aviso "menu '$_menu' sem assets em $_ast — a tela sai cinza"
+                aviso "  use 'giochi-retro --menu rgui' (fonte embutida)"
+                _falhas=$((_falhas + 1))
+            fi ;;
+    esac
 
     echo
     if [ "$_falhas" -eq 0 ]; then
@@ -439,6 +550,34 @@ rodar() {
             done ;;
     esac
     mkdir -p "$CAIXA" 2>/dev/null || true
+
+    # O DRM é exclusivo, e a mensagem que o RetroArch dá quando perde a corrida
+    # é `[ERROR] [KMS] Error when switching mode` — que aponta para o modo de
+    # vídeo, não para quem está segurando o device. Medido em 03/12/2026: um
+    # RetroArch órfão de uma execução anterior segurava o card0, e a execução
+    # seguinte falhou como se o driver estivesse quebrado.
+    #
+    # A pergunta é de consequência (quem tem fd em card0?), a mesma do
+    # `esperar_drm_livre` do `giochi-init` (§12.78) e a mesma que o
+    # `aparelho.sh` do app usa antes de capturar o quadro.
+    _donos=""
+    for _p in "${GIOCHI_PROC_DIR:-/proc}"/[0-9]*; do
+        # `##*/` e não `#/proc/`: a raiz é sobreponível no teste, e um prefixo
+        # fixo deixaria o PID como caminho inteiro na mensagem.
+        _q=${_p##*/}
+        [ "$_q" = "$$" ] && continue
+        for _f in "$_p"/fd/*; do
+            case "$(readlink "$_f" 2>/dev/null)" in
+                *dri/card0) _donos="$_donos $_q"; break ;;
+            esac
+        done
+    done
+    if [ -n "$_donos" ]; then
+        aviso "o card0 já está aberto por:$_donos"
+        aviso "o DRM é exclusivo e o RetroArch vai falhar em 'Error when switching mode'"
+        aviso "se for órfão de uma execução anterior: kill <pid> (ou 'giochi-ports --liberar-drm')"
+    fi
+
     echo "rodando $_core (log: $LOG)"
     # `SDL_GAMECONTROLLERCONFIG` é exportado aqui também: quem chama o
     # `giochi-retro` por SSH não é filho do `giochi-init`, e sem a variável o SDL
@@ -485,10 +624,16 @@ rodar() {
     # alguém lê o errado.
     [ -f "$_tmp_log" ] && cat "$_tmp_log" >>"$LOG" 2>/dev/null
     rm -f "$_tmp_log"
-    if [ "$_rc" -ne 0 ]; then
-        aviso "o RetroArch saiu com $_rc — últimas linhas de $LOG:"
-        tail -n 15 "$LOG" >&2
-    fi
+    # 143/130 é SIGTERM/SIGINT: quem encerrou foi alguém, e despejar 15 linhas
+    # a cada Ctrl-C ensina o operador a ignorar a cauda (§12.45). O código de
+    # saída continua sendo devolvido.
+    case "$_rc" in
+        130|143) ;;
+        0) ;;
+        *)
+            aviso "o RetroArch saiu com $_rc — últimas linhas de $LOG:"
+            tail -n 15 "$LOG" >&2 ;;
+    esac
     # Rotação: 256 KiB. Uma sessão verbosa passa de 200 KiB, e sem isto o
     # arquivo cresce sem limite na partição de dados do usuário.
     if [ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 262144 ]; then
@@ -500,6 +645,8 @@ rodar() {
 case "${1:-}" in
     ""|--status|-s) mostrar_status; exit $? ;;
     --controle) shift; aplicar_controle; exit $? ;;
+    --cores) shift; aplicar_cores "${1:-}"; exit $? ;;
+    --menu) shift; aplicar_menu "${1:-}"; exit $? ;;
     --log)
         shift
         mostrar_log "${1:-}"

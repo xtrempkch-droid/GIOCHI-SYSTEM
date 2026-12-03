@@ -338,6 +338,30 @@ E o filho roda em background com `wait` + `trap`: com ele em primeiro plano o
 órfão segurando o DRM** — a execução seguinte então falha com `Error when
 switching mode` (§34, a mesma forma).
 
+### 8.3-A Duas armadilhas de ambiente, medidas no caminho
+
+**Quem segura o `card0` não é nomeado.** A mensagem do RetroArch é
+`[ERROR] [KMS] Error when switching mode`, que aponta para o modo de vídeo. Um
+RetroArch **órfão** de uma execução anterior segurava o device e a execução
+seguinte parecia driver quebrado. O `--rodar` agora lê `/proc/*/fd → card0`
+antes de lançar e diz os PIDs.
+
+**A árvore de objetos carrega caminho absoluto.** Os `.d` do `obj-unix` guardam
+o caminho do header, então trocar de layout (container × `--local`, ou de
+aparelho) faz o `make` morrer com
+
+```text
+make: Sem regra para processar o alvo '/cache/work/r35s/…/SDL2/SDL.h'
+```
+
+— acusando o **SDL** em vez do layout (§12.40/§12.47). O `retroarch-build.sh`
+compara as raízes `<...>/build/host` dos `.d` com o prefixo esperado e limpa só
+o `obj-unix`.
+
+E a revisão do pacote é `-r3`: o `r2` saiu com `video_driver = "kms"`, o nome
+que não existe neste build. Trocar o conteúdo mantendo o nome daria dois pacotes
+diferentes com o mesmo hash publicado — a mesma classe do `buildroot.sha256`.
+
 ### 8.4 O que foi medido no X55 com ele (03/12/2026)
 
 ```text
@@ -358,3 +382,72 @@ RetroArch, que tenta carregá-lo como conteúdo. Os dois layouts são aceitos.
 O que **não** foi medido: um botão apertado com o jogo aberto. A prova de que o
 jogador 1 é o pad certo é a ordem da enumeração no log + o índice no cfg, e não
 uma captura de evento.
+
+## 9. O Core Downloader não baixa nada — e não é a rede (03/12/2026)
+
+Sintoma relatado: "o RetroArch não está baixando os cores". A tela de download
+abre e a lista fica vazia. A conclusão natural é "o aparelho está sem rede", e
+ela está errada pelo menos metade das vezes.
+
+### O binário aarch64 não tem URL compilada
+
+`config.def.h` do fonte 1.22.2, linhas 1855-1864:
+
+```c
+#elif defined(__linux__)
+#if defined(__x86_64__)   ... "http://buildbot.libretro.com/nightly/linux/x86_64/latest/"
+#elif defined(__i386__)   ... ".../linux/x86/latest/"
+#elif defined(__arm__) && __ARM_ARCH == 7 && defined(__ARM_PCS_VFP)
+                          ... ".../linux/armhf/latest/"
+#else
+#define DEFAULT_BUILDBOT_SERVER_URL ""      ← aarch64 cai aqui
+```
+
+Confirmado no binário: `strings retroarch | grep buildbot` devolve **uma**
+linha, e é a de *assets*. **Zero** de cores. Sem a chave no cfg, o Core
+Downloader não tem para onde ir, com internet ou sem.
+
+E o servidor tem os cores — medido:
+
+```text
+https://buildbot.libretro.com/nightly/linux/aarch64/latest/2048_libretro.so.zip -> 200  (ELF aarch64, 31 KB)
+https://buildbot.libretro.com/nightly/linux/arm64/latest/                       -> 404  (o path é aarch64)
+```
+
+### As três causas, e como o `--status` as separa
+
+| Causa | O que se vê | Conserto |
+| --- | --- | --- |
+| `core_updater_buildbot_url` vazio | lista vazia, **sem erro** | `giochi-retro --cores` |
+| sem rota default | nada baixa, de servidor nenhum | `giochi-net --wifi` ou `--usb` |
+| cores em `~/.config` (rootfs) | baixa e **some ao regravar a imagem** | `giochi-retro --cores` |
+
+O pacote `-r4` já nasce com a URL e com os diretórios em `/user`:
+
+```text
+core_updater_buildbot_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"
+libretro_directory   = "/user/retroarch/cores"
+core_assets_directory = "/user/retroarch/downloads"
+menu_driver = "rgui"
+```
+
+### O menu: `rgui`, porque o pacote não leva `assets/`
+
+O default é `ozone`, que desenha com as imagens de `assets_directory`. O tarball
+não as leva (30 MB), então o menu sairia **cinza** — e o Core Downloader nem
+seria alcançável na tela. O `rgui` usa a fonte embutida. Quem copiar os assets
+para `/user/retroarch/assets` pode usar `giochi-retro --menu ozone` (o script
+recusa se a pasta estiver vazia, porque aí a tela cinza é garantida).
+
+### O que foi medido, e o que não foi
+
+| Verificação | Como | Resultado |
+| --- | --- | --- |
+| o buildbot serve aarch64 | `curl` do PC | `200`, ELF aarch64 |
+| `URL do cfg → diretório do cfg` | PC servindo o `.so` real na rede on-link; aparelho com `wget` lendo as duas chaves do `retroarch.cfg` | download OK em `/user/retroarch/cores` |
+| o core baixado roda | `giochi-retro --rodar /user/retroarch/cores/2048_libretro.so` | `Loading dynamic libretro core`, `Geometry: 376x464`, `Renderer: Mali-G52 r1 (Panfrost)` |
+
+**Não medido:** o download pelo **menu**, com internet no aparelho. Exige NAT no
+PC (root) ou Wi-Fi provisionado; não havia nenhum dos dois na bancada. O que está
+provado é que a URL existe, que o cfg a entrega, e que o core no destino carrega
+— a cadeia inteira, menos o clique no menu.

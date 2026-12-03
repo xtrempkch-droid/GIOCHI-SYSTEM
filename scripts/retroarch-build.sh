@@ -128,6 +128,41 @@ if [ "$SHA" != "$RA_SOURCE_SHA256" ]; then
 fi
 echo "fonte:     $SRC_TAR (sha256 OK)"
 
+# ── a árvore de objetos carrega caminho ABSOLUTO, e trocar de layout a invalida
+#
+# Medido em 03/12/2026: `out/retroarch/src/RetroArch-1.22.2` foi configurada
+# dentro do container num build do **r35s**; depois, um `--local` para o
+# `powkiddy-x55` morreu com
+#
+#   make: Sem regra para processar o alvo
+#         '/cache/work/r35s/build/host/.../sysroot/usr/include/SDL2/SDL.h'
+#
+# Os `.d` do `obj-unix` guardam o caminho absoluto do header, e o `make` procura
+# um `host/` que não existe nesta máquina. A mensagem acusa um header de SDL,
+# não o layout — é a §12.40/§12.47 na árvore do RetroArch, e quem lê a mensagem
+# vai procurar o SDL.
+#
+# O conserto é jogar fora só os objetos quando o layout mudou (segundos), e não
+# o fonte (que é um download de 6 MB por versão).
+RA_SRC_DIR="$OUT/src/RetroArch-$RA_VERSION"
+if [ -d "$RA_SRC_DIR/obj-unix" ]; then
+    if [ "$LOCAL" -eq 0 ]; then
+        _esperado="/cache/work/$DEVICE/build/host"
+    else
+        _esperado="$WORK/build/host"
+    fi
+    # Os `.d` citam `<raiz>/build/host/...`; extrair as raízes e comparar.
+    _raizes="$(grep -rhoE '/[^ :]*/build/host' "$RA_SRC_DIR/obj-unix" 2>/dev/null | sort -u)"
+    for _r in $_raizes; do
+        if [ "$_r" != "$_esperado" ]; then
+            echo "objetos: árvore configurada para '$_r', não '$_esperado' — limpando"
+            echo "         (os .d guardam caminho absoluto; o make acusaria um header de SDL)"
+            rm -rf "$RA_SRC_DIR/obj-unix"
+            break
+        fi
+    done
+fi
+
 # A compilação precisa do `pkg-config` do Buildroot e do sysroot. Os dois vivem
 # dentro do `host/` do work, que foi construído **no container** — daí o
 # caminho `/cache/...` gravado no wrapper e no fakeroot (§12.40/§12.47).
@@ -258,12 +293,22 @@ fi
 # `Couldn't find any video driver named "kmsdrm"` e cai no primeiro da lista.
 # Duas armadilhas de NOME no mesmo arquivo, por isso ele é gerado aqui e não
 # deixado para quem escrever um port.
-RA_PKG_REV="${GIOCHI_RETROARCH_PKG_REV:-r2}"
+# A revisão sobe quando o CONTEÚDO do pacote muda, e não quando a versão do
+# RetroArch muda: `r2` foi publicado com `video_driver = "kms"` (o nome que não
+# existe neste build), e corrigir o arquivo por dentro mantendo o nome daria
+# dois pacotes diferentes com o mesmo hash publicado — a mesma classe do
+# `buildroot.sha256`. `r3` = o cfg com `glcore`; `r4` = os caminhos em /user e
+# a URL do buildbot (sem ela o Core Downloader não tem para onde ir).
+RA_PKG_REV="${GIOCHI_RETROARCH_PKG_REV:-r4}"
 PKG="$OUT/retroarch-$RA_VERSION-aarch64"
 rm -rf "$PKG"
 mkdir -p "$PKG/retroarch/bin"
 cp "$BIN" "$PKG/retroarch/bin/retroarch"
 cp "$OUT/src/RetroArch-$RA_VERSION/COPYING" "$PKG/retroarch/COPYING"
+# Vazios e no pacote: o tar carrega diretório vazio, e o RetroArch não cria
+# sozinho o `libretro_directory` — sem eles o primeiro download falha com
+# "failed to open", que não diz qual pasta falta.
+mkdir -p "$PKG/retroarch/cores" "$PKG/retroarch/downloads" "$PKG/retroarch/assets"
 cat > "$PKG/retroarch/bin/retroarch.cfg" <<'CFG'
 # Giochi System — padrões do RetroArch para este aparelho.
 #
@@ -335,9 +380,55 @@ video_driver = "glcore"
 # `Couldn't find any video driver named "kms"` por execução; com `glcore`,
 # **zero** — e o jogo desenha (720x540 no buffer de 720x1280).
 
-# O resto fica no default do RetroArch; estas três linhas existem porque os
-# defaults não servem NESTE ambiente (sandbox sem tty) e não têm como ser
-# detectados em tempo de execução.
+# ## O Core Downloader não tem servidor nenhum neste build, e não é a rede
+#
+# Medido em 03/12/2026, no `config.def.h` do fonte 1.22.2 (linhas 1855-1864) e
+# confirmado por `strings` no binário:
+#
+#   #elif defined(__linux__)
+#   #if defined(__x86_64__)   ... linux/x86_64/latest/
+#   #elif defined(__i386__)   ... linux/x86/latest/
+#   #elif defined(__arm__) && __ARM_ARCH == 7 && __ARM_PCS_VFP
+#                             ... linux/armhf/latest/
+#   #else
+#   #define DEFAULT_BUILDBOT_SERVER_URL ""      ← aarch64 cai aqui
+#
+# Ou seja: em Linux aarch64 o default é **string vazia**, e o binário sai com
+# **uma** ocorrência de `buildbot.libretro.com` (a de assets, não a de cores).
+# O Core Downloader abre a lista e não tem URL — mesmo com internet boa.
+#
+# E o servidor TEM os cores: `https://buildbot.libretro.com/nightly/linux/`
+# lista `aarch64/`, e `.../linux/aarch64/latest/2048_libretro.so.zip` responde
+# 200 (medido). O path é `aarch64`, não `arm64` (`.../linux/arm64/` → 404).
+# A linha abaixo é o que faz o download funcionar; sem ela a tela de download
+# fica vazia e a conclusão natural é "o aparelho está sem rede".
+core_updater_buildbot_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"
+
+# ## Os cores e os assets moram em /user, não no rootfs
+#
+# O default é `~/.config/retroarch/...`, e como o dispatcher roda como root
+# isso vira `/root/.config` — dentro da **partição do sistema**, que é apagada
+# quando a imagem é regravada (e que tem ~1 GiB, contra o cartão inteiro em
+# /user). Cores são dados do usuário: ficam em /user, ao lado dos ports.
+libretro_directory = "/user/retroarch/cores"
+libretro_info_path = "/user/retroarch/cores"
+core_assets_directory = "/user/retroarch/downloads"
+assets_directory = "/user/retroarch/assets"
+
+# ## menu_driver = rgui, porque o pacote não leva assets/
+#
+# O default é `ozone`, que desenha com as imagens de `assets_directory`. O
+# tarball não as leva (30 MB), então o menu sairia cinza e o Core Downloader
+# nem seria alcançável na tela. O `rgui` usa a fonte embutida e funciona sem
+# asset nenhum. Quem copiar assets para /user/retroarch/assets pode trocar
+# esta linha no cfg do usuário — ela vence pelo `--appendconfig` deste arquivo,
+# então a troca é em /user/retroarch/bin/retroarch.cfg ou por
+# `giochi-retro --menu ozone`.
+menu_driver = "rgui"
+
+# O resto fica no default do RetroArch; estas linhas existem porque os
+# defaults não servem NESTE ambiente (sandbox sem tty, aarch64, sem assets) e
+# não têm como ser detectados em tempo de execução.
 CFG
 # A versão do GCC vem do toolchain do work, **no host**: o `$CC` do caminho
 # container só existe dentro do `docker run`, e usá-lo aqui com `set -u`
