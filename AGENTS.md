@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **907/907 + 1 skip**, 85 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **918/918 + 1 skip**, 86 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 907 testes + 1 skip
+node tests/run-all.mjs                          # 918 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **907/907 + 1 skip**, em **85 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **918/918 + 1 skip**, em **86 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -7424,6 +7424,142 @@ núcleo, GPU em 200 MHz nos dois. É ruído, e fica no default do core. O DS é
   DS provavelmente não sustenta 60 fps lá).
 
 O documento completo está em [`docs/nintendo-ds.md`](docs/nintendo-ds.md).
+
+### 12.93 "Corrija a orientação pela DTB para os programas": o sistema está certo, e agora há como provar
+
+O pedido foi *"a rotação agora quem manda é o DTB, então corrija a orientação
+pela DTB para que os programas estejam na orientação certa"*. A resposta tem duas
+metades, e a primeira exigia um instrumento que não existia.
+
+#### O que foi verificado, camada por camada, no X55 em 05/12/2026
+
+```text
+device tree            270°  ← a fonte
+/etc/giochi/rotacao    270
+fbcon/rotate           3
+fbcon assumiu          sim      ← vtcon1 = "(M) frame buffer device"
+painel                 retrato (720x1280)
+stty size < /dev/tty0  45 160   ← o console é 160 colunas, ou seja, paisagem
+```
+
+**O sistema está correto.** O DTB manda, o console de texto gira, o splash é
+gerado já girado, o contrato casa. Não havia o que corrigir nessa cadeia — e é
+por isso que a resposta certa não era "mexer", era **provar e deixar o
+diagnóstico**.
+
+#### O instrumento que faltava: `scripts/drm-capture.{c,sh}`
+
+A pergunta "a tela está na orientação certa?" tem quatro respostas de metadata
+e **uma de pixel** — e as duas formas óbvias de ler o pixel estão erradas:
+
+| Fonte | Por que não serve |
+| --- | --- |
+| `/dev/fb0` | é o emulador de fbdev do `drm_fb_helper`; com um cliente KMS master no ar **não reflete o scanout** (medido em 03/12/2026) |
+| `glReadPixels` | devolve o conteúdo a partir de (0,0) do **viewport**, não do scanout — quem mede *posição* por ele erra (§12.35) |
+| **`drmModeGetCrtc` + `drmModeGetFB`** | é o FB que o CRTC está escaneando **naquele instante** |
+
+O programa abre o card, lê o CRTC ativo, mapeia o FB (`MAP_DUMB`) e escreve um
+PPM. Com `--bandas`, conta linhas e colunas com conteúdo.
+
+E ele mesmo teve o defeito que este repositório persegue: a primeira versão
+andava `bpp` (4 bytes) na varredura de **coluna** em vez do pitch (2880), e
+imprimia `1080 de 1280 linhas, 0 de 720 colunas` — **impossível**, e foi a
+impossibilidade que denunciou o erro. Corrigido; o comentário no fonte guarda o
+número, e o teste exige `stride` na coluna e `bpp` na linha.
+
+#### O que a captura provou
+
+Com o jogo do DS rodando no RetroArch:
+
+```text
+crtc 50: fb 55  720x1280  bpp=32  pitch=2880
+conteudo: 720x1080 em x[0..719] y[100..1179]
+```
+
+O app compôs para o buffer **retrato** (720 de largura). Segurando o aparelho em
+paisagem — que é como ele é usado — a imagem aparece girada 90°. E com o menu do
+RetroArch open, o conteúdo é **720x540**: paisagem desenhada num buffer retrato.
+
+#### Por que não dá para girar no scanout — agora medido, não deduzido
+
+Lido em `rockchip_vop2_reg.c` (kernel 6.12 desta árvore), na tabela
+`rk3568_vop_win_data[]` que é a do RK3566:
+
+```text
+Smart0-win0    PRIMARY   supported_rotations = DRM_MODE_REFLECT_Y
+Smart1-win0    PRIMARY   supported_rotations = DRM_MODE_REFLECT_Y
+Esmart0-win0   PRIMARY   supported_rotations = DRM_MODE_REFLECT_Y
+Esmart1-win0   PRIMARY   supported_rotations = DRM_MODE_REFLECT_Y
+Cluster0-win0  OVERLAY   supported_rotations = ROTATE_90 | ROTATE_270 | ...
+Cluster1-win0  OVERLAY   supported_rotations = ROTATE_90 | ROTATE_270 | ...
+```
+
+E a escrita da rotação só existe no caminho AFBC
+(`VOP2_WIN_AFBC_ROTATE_270`/`_90`, `rockchip_drm_vop2.c:1387`). O KMSDRM usa o
+plane **primário** com framebuffer linear — não há rotação para ele. Girar
+exigiria um compositor que renderize em AFBC e apresente pelo Cluster.
+
+Isso fecha a conclusão do §12.88 com medição em vez de leitura: **quem gira é o
+app**.
+
+#### O diagnóstico: `giochi-orientacao`
+
+Responde no aparelho, em uma tela, o que antes exigia quatro comandos:
+
+```bash
+giochi-orientacao          # as camadas, o veredito e o que cada programa faz
+giochi-orientacao --curto  # "ok: ..." ou "divergente: ..." (exit 1)
+giochi-orientacao --json   # máquina: dtb_graus=270, fbcon_rotate=3, ...
+```
+
+Três decisões de desenho, cada uma com o caso que a criou:
+
+| Decisão | Por quê |
+| --- | --- |
+| lê a `rotation` do DT em **big-endian** | o device tree é big-endian; ler como little dá `0x0e010000`, que não é 0/90/180/270 — e o sintoma seria "o DT não declara rotação" num aparelho que declara |
+| só conta o `fbcon` quando o vtcon é **frame buffer device** | com `DEFERRED_TAKEOVER` ele fica `(S) dummy` até alguém escrever num VT; reportar `fbcon/rotate=3` com o dummycon no ar é responder a pergunta errada (§12.62, defeito B) |
+| painel **paisagem sem `rotation`** é OK | o X35H e o R35S são 640x480 nativos e não declaram a propriedade; exigir dela reprovaria os dois aparelhos que estão certos |
+
+`tests/orientacao-programas.test.mjs` (11 casos) roda o script **de verdade**
+numa raiz falsa — sysfs e device tree sintéticos. Verificado por mutação, quatro
+de quatro:
+
+| Mutação | Resultado |
+| --- | --- |
+| coluna andando `bpp` em vez do pitch | 1 falha (o defeito real do capturador) |
+| `rotation` do DT em little-endian | 2 falhas |
+| ignorar se o fbcon assumiu | 1 falha |
+| não comparar DT × contrato | 1 falha |
+
+As duas primeiras versões destes testes eram **estáticas** (`assert.match` no
+fonte) e **não pegaram** as mutações 2 e 3 — `16777216` e `frame buffer device`
+continuavam no arquivo. Foi preciso executar o script, que é a mesma lição do
+§12.37 e do §12.59.
+
+#### O que continua faltando, e de quem é
+
+| Programa | Gira hoje? | Onde mora a correção |
+| --- | --- | --- |
+| console de texto | **sim** (kernel) | — |
+| splash | **sim** (gerado girado no build) | — |
+| launcher | lê `GIOCHI_ROTATE` | `GIOCHI-APP` (já tem o caminho) |
+| PortMaster | detecta orientação pela cmdline | terceiro; a cmdline não tem mais `fbcon=rotate` (§12.88) |
+| RetroArch (NES/GBA/DS/N64) | **não** | testado com shader `.slang`: o `--set-shader` não chega ao boot e o uniform `Rotation` depende do `video_rotation`, que muda só o viewport |
+| PPSSPP | tem `InternalScreenRotation`, mas ele gira o **jogo** | `giochi-psp` pode derivar de `/etc/giochi/rotacao` |
+
+Sobre o RetroArch, o teste de 05/12/2026 deixou o caminho aberto e o resultado
+registrado: com `video_shader` no cfg do usuário e um `.slang` que usa
+`params.Rotation`, o conteúdo **encolheu** (480 de altura em vez de 1080) — ou
+seja, o shader foi aplicado e a matemática de escala é que estava errada. O
+`--set-shader` sozinho, porém, cai em `Loading stock shader`: o
+`gl3_create_filter_pass` só usa o caminho quando ele **não é vazio**, e o
+`--set-shader` só é aplicado ao carregar conteúdo. Um shader com ângulo fixo
+(o valor vem do DTB, então não precisa ser uniform) é o próximo passo — e é
+trabalho de app, não deste repositório.
+
+**O que NÃO foi medido:** o R35S e o X35H (painéis paisagem, onde nada deve
+mudar — o teste cobre o caso, o hardware não), e o giro por shader de ponta a
+ponta num jogo.
 
 ## 13. Aparelhos
 

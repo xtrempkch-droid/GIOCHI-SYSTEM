@@ -1,0 +1,227 @@
+#!/bin/sh
+#
+# giochi-orientacao — diz, no aparelho, como a tela está girada e o que cada
+# programa precisa fazer a respeito.
+#
+# giochi-system:help:begin
+# Uso:
+#   giochi-orientacao            # o estado de todas as camadas + veredito
+#   giochi-orientacao --curto    # só a linha do veredito (para script)
+#   giochi-orientacao --json     # máquina: uma chave=valor por linha
+# giochi-system:help:end
+#
+# ## Por que este comando existe
+#
+# A rotação tem **quatro fontes** e elas podem divergir em silêncio (§12.88):
+#
+#   1. `rotation` no nó do painel no device tree   ← a fonte, desde 03/12/2026
+#   2. a propriedade DRM "panel orientation" do conector  (derivada da 1)
+#   3. `/sys/class/graphics/fbcon/rotate`          (o console de texto)
+#   4. `/etc/giochi/rotacao`                       (o contrato de build)
+#
+# Quando uma diverge, o sintoma nunca é "a rotação está errada" — é "o texto
+# saiu deitado", "o jogo ficou na vertical", "o splash está torto". Este
+# comando lê as quatro e nomeia a que discorda.
+#
+# ## E o que ele diz sobre os PROGRAMAS
+#
+# O sistema entrega a informação; quem gira o conteúdo é o app. Isso não é
+# escolha de desenho, é o hardware: medido no kernel 6.12 desta árvore
+# (`rockchip_vop2_reg.c`), no RK3566/RK3568 os planes **primários**
+# (Smart/Esmart) só aceitam `REFLECT_Y` — rotação de 90/270 existe **apenas**
+# nos planes Cluster, que são OVERLAY e exigem AFBC. O caminho que o KMSDRM
+# usa é o primário, então não há como girar no scanout sem um compositor no
+# meio (§12.93).
+#
+# O que este comando faz é dizer, app por app, o que já está certo e o que
+# depende de cada um.
+
+set -u
+
+CURTO=0
+JSON=0
+case "${1:-}" in
+    "") ;;
+    --curto) CURTO=1 ;;
+    --json) JSON=1 ;;
+    --help|-h)
+        awk '/^# giochi-system:help:begin$/ { d = 1; next }
+             /^# giochi-system:help:end$/   { exit }
+             d                              { sub(/^# ?/, ""); print }' "$0"
+        exit 0 ;;
+    *) echo "giochi-orientacao: opcao desconhecida: $1" >&2; exit 2 ;;
+esac
+
+DT_ROOT="${GIOCHI_DT_ROOT:-/proc/device-tree}"
+ROTACAO_SISTEMA="${GIOCHI_ROTACAO_FILE:-/etc/giochi/rotacao}"
+FBCON_ROTATE="${GIOCHI_FBCON_ROTATE:-/sys/class/graphics/fbcon/rotate}"
+VTCON_DIR="${GIOCHI_VTCON_DIR:-/sys/class/vtconsole}"
+DRM_DIR="${GIOCHI_DRM_DIR:-/sys/class/drm}"
+
+# ── as quatro fontes ───────────────────────────────────────────────────────
+#
+# A do DT é a única que o build lê; as outras três são consequência dela.
+# Ler a do DT em big-endian: a propriedade `rotation` do DT é um u32 e o
+# device tree é big-endian por definição — ler como little dá 0x0e010000,
+# que não é 0, 90, 180 nem 270 (§12.88, medido com `od`).
+graus_dt() {
+    for _f in "$DT_ROOT"/*/panel*/rotation "$DT_ROOT"/*/panel@*/rotation; do
+        [ -r "$_f" ] || continue
+        od -An -tu1 "$_f" 2>/dev/null | awk '{ print ($1 * 16777216) + ($2 * 65536) + ($3 * 256) + $4; exit }'
+        return
+    done
+    echo ""
+}
+
+# A prop "panel orientation" do conector, pelo nome da ABI do kernel:
+#   0 = Normal, 1 = Bottom Side Up (180), 2 = Left Side Up (270),
+#   3 = Right Side Up (90)
+# O arquivo em sysfs **não existe** — a orientação é uma property de conector,
+# alcançável só por ioctl. O que dá para ler sem ioctl é o `modes`, e é dele
+# que sai a orientação quando o painel é retrato.
+orientacao_por_modo() {
+    # No sysfs do DRM os conectores ficam lado a lado com os cards:
+    #   /sys/class/drm/card0-DSI-1/modes
+    # e o glob com `card*/` no meio não casa nada — o que daria "sem conector"
+    # num aparelho com painel. Os dois padrões cobrem as duas formas.
+    for _m in "$DRM_DIR"/card*-DSI-*/modes "$DRM_DIR"/card*/card*-DSI-*/modes; do
+        [ -r "$_m" ] || continue
+        _modo=$(head -n 1 "$_m" 2>/dev/null)
+        case "$_modo" in
+            *x*)
+                _w="${_modo%x*}"; _h="${_modo#*x}"
+                if [ "${_h:-0}" -gt "${_w:-0}" ] 2>/dev/null; then
+                    echo "retrato (${_modo})"
+                else
+                    echo "paisagem (${_modo})"
+                fi
+                return ;;
+        esac
+    done
+    echo "sem conector DSI legivel"
+}
+
+graus_contrato() {
+    sed -n 's/^graus=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
+}
+
+fbcon_valor() { cat "$FBCON_ROTATE" 2>/dev/null; }
+
+# O console de texto só gira se o fbcon TIVER assumido. Com
+# `CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y` ele fica como `(S) dummy`
+# até alguém escrever num VT — e o `giochi-init` faz esse empurrão quando não
+# há launcher (§12.62, defeito B). Reportar `fbcon/rotate=3` com o dummycon no
+# ar seria a ferramenta respondendo a pergunta errada.
+fbcon_assumiu() {
+    for _n in "$VTCON_DIR"/vtcon*/name; do
+        [ -r "$_n" ] || continue
+        case "$(cat "$_n" 2>/dev/null)" in
+            *"frame buffer device"*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# ── leitura e veredito ─────────────────────────────────────────────────────
+DT=$(graus_dt)
+CONTRATO=$(graus_contrato)
+FBCON=$(fbcon_valor)
+MODO=$(orientacao_por_modo)
+if fbcon_assumiu; then ASSUMIU=sim; else ASSUMIU=nao; fi
+
+# O `fbcon/rotate` usa a escala do fbcon (0..3 = múltiplos de 90), e o DT usa
+# graus. 270° no DT é 3 no fbcon: `graus / 90`.
+DT_FBCON=""
+case "$DT" in
+    0|90|180|270) DT_FBCON=$((DT / 90)) ;;
+esac
+
+if [ "$JSON" = 1 ]; then
+    echo "dtb_graus=${DT:-indefinido}"
+    echo "contrato_graus=${CONTRATO:-ausente}"
+    echo "fbcon_rotate=${FBCON:-indefinido}"
+    echo "fbcon_assumiu=$ASSUMIU"
+    echo "painel=$MODO"
+    exit 0
+fi
+
+if [ "$CURTO" = 1 ]; then
+    if [ -n "$DT_FBCON" ] && [ "$ASSUMIU" = sim ] && [ "$FBCON" = "$DT_FBCON" ]; then
+        echo "ok: tela girada ${DT}° pelo device tree (console ${FBCON})"
+        exit 0
+    fi
+    echo "divergente: dtb=${DT:-?} fbcon=${FBCON:-?} assumiu=$ASSUMIU"
+    exit 1
+fi
+
+echo "orientacao da tela"
+echo
+printf '  %-22s %s\n' "device tree"      "${DT:-indefinido}°  ← a fonte"
+printf '  %-22s %s\n' "/etc/giochi/rotacao" "${CONTRATO:-ausente}"
+printf '  %-22s %s\n' "fbcon/rotate"     "${FBCON:-indefinido}"
+printf '  %-22s %s\n' "fbcon assumiu"    "$ASSUMIU"
+printf '  %-22s %s\n' "painel"           "$MODO"
+echo
+
+RC=0
+
+# 1. DT x contrato: o `post-build.sh` falha o build quando divergem, então um
+#    contrato errado aqui significa imagem antiga ou build à mão.
+if [ -n "$DT" ] && [ -n "$CONTRATO" ]; then
+    if [ "$DT" = "$CONTRATO" ]; then
+        echo "  [OK]    contrato casa com o DTB (${DT}°)"
+    else
+        echo "  [FALHA] o DTB diz ${DT}° e /etc/giochi/rotacao diz ${CONTRATO}°"
+        echo "          a imagem e o DTB sao de builds diferentes"
+        RC=1
+    fi
+elif [ -z "$DT" ]; then
+    echo "  [AVISO] nao achei a propriedade rotation no device tree"
+    echo "          num painel paisagem isso e normal; num retrato e defeito"
+fi
+
+# 2. O console de texto: so importa quando ele E a interface.
+if [ "$ASSUMIU" = nao ]; then
+    echo "  [AVISO] o fbcon NAO assumiu (vtcon so tem o dummycon)"
+    echo "          com launcher no ar isso e o esperado; sem ele, a tela fica parada"
+elif [ -n "$DT_FBCON" ]; then
+    if [ "$FBCON" = "$DT_FBCON" ]; then
+        echo "  [OK]    console de texto girado ${DT}° (fbcon/rotate=$FBCON)"
+    else
+        echo "  [FALHA] o DTB pede $DT_FBCON no fbcon e ele esta em ${FBCON:-?}"
+        echo "          sintoma: texto deitado ou de cabeca para baixo"
+        RC=1
+    fi
+fi
+
+# 3. O caso que sobrou: painel retrato e nada girado.
+case "$MODO" in
+    retrato*)
+        # Fonte vazia + painel retrato = o DTB nao declara a rotacao, e o
+        # console sai em pe num aparelho que se usa deitado.
+        if [ -z "$DT" ]; then
+            echo "  [FALHA] o painel e retrato e o DTB nao declara rotation"
+            echo "          sem ela o fbcon/DRM ficam em 0 e o texto sai deitado"
+            RC=1
+        fi ;;
+esac
+
+echo
+echo "programas: quem gira o conteudo e o app, e o sistema entrega o valor"
+echo
+printf '  %-26s %s\n' "console de texto" "gira pelo kernel (fbcon) — nao depende do app"
+printf '  %-26s %s\n' "splash"           "gerado ja girado pelo post-build, do DTB"
+printf '  %-26s %s\n' "launcher"         "le GIOCHI_ROTATE / /etc/giochi/rotacao (GIOCHI-APP)"
+printf '  %-26s %s\n' "apps GL (KMSDRM)" "giram o proprio conteudo — nao ha giro no scanout"
+echo
+echo "  Por que nao ha giro no scanout: no RK3566 os planes primarios"
+echo "  (Smart/Esmart) so aceitam REFLECT_Y; ROTATE_90/270 existe apenas nos"
+echo "  planes Cluster, que sao OVERLAY e exigem AFBC (rockchip_vop2_reg.c)."
+echo "  O KMSDRM usa o primario. Sem um compositor no meio, cada app gira o seu."
+echo
+if [ "$RC" = 0 ]; then
+    echo "veredito: a orientacao do sistema esta correta."
+else
+    echo "veredito: ha divergencia — veja os [FALHA] acima."
+fi
+exit $RC
