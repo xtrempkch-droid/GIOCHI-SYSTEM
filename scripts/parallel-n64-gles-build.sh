@@ -370,9 +370,13 @@ EMACH="$(dd if="$SO" bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n
 echo "ABI:       ELF64 aarch64 (e_machine=b700)"
 
 # ── empacotar ─────────────────────────────────────────────────────────────
+# O layout é `retroarch/cores/…` de propósito: extraído em `/user`, o core cai
+# onde o RetroArch procura (`libretro_directory=/user/retroarch/cores`), sem uma
+# instrução de `mv` que alguém possa errar. Não é o `giochi-retro --instalar`
+# (aquele espera o runtime inteiro e confere `$RA_BIN`); é `tar -C /user`.
 PKG_DIR="$OUT/parallel-n64-gles"
-rm -rf "$PKG_DIR"; mkdir -p "$PKG_DIR"
-cp "$SO" "$PKG_DIR/parallel_n64_gles_libretro.so"
+rm -rf "$PKG_DIR"; mkdir -p "$PKG_DIR/retroarch/cores"
+cp "$SO" "$PKG_DIR/retroarch/cores/parallel_n64_gles_libretro.so"
 cat >"$PKG_DIR/LEIA-ME.txt" <<'LEIAME'
 parallel_n64_gles_libretro.so — core N64 para o RetroArch do Giochi System
 
@@ -385,11 +389,14 @@ Este é o mesmo source (libretro/parallel-n64), compilado com GLES=1 GLES3=1:
 o core pede contexto OpenGLES3, que é o que o RetroArch aceita, e o GLideN64
 — o único plugin de vídeo que compila nesse modo — desenha pelo panfrost.
 
-Instalar:
-  giochi-retro --instalar parallel_n64_gles_libretro.so
-ou copiar para /user/retroarch/cores/.
+Instalar (o pacote já traz retroarch/cores/, então extrair em /user basta):
+  tar -C /user -xzf parallel-n64-gles-aarch64-r1.tar.gz
+ou copiar o .so para /user/retroarch/cores/.
+
+Não use `giochi-retro --instalar` para isto: aquele caminho é do runtime
+inteiro (confere o binário do RetroArch), não de um core avulso.
 LEIAME
-( cd "$PKG_DIR" && sha256sum parallel_n64_gles_libretro.so > parallel_n64_gles_libretro.so.sha256 )
+( cd "$PKG_DIR/retroarch/cores" && sha256sum parallel_n64_gles_libretro.so > parallel_n64_gles_libretro.so.sha256 )
 
 TAR="$OUT/parallel-n64-gles-aarch64-r1.tar.gz"
 tar czf "$TAR" -C "$PKG_DIR" .
@@ -401,7 +408,10 @@ echo "sha256:    $(awk '{print $1}' "$TAR.sha256")"
 echo
 echo "Para instalar no aparelho:"
 echo "  scp $TAR root@10.55.0.2:/tmp/"
-echo "  ssh root@10.55.0.2 'giochi-retro --instalar /tmp/$(basename "$TAR")'"
+echo "  ssh root@10.55.0.2 'tar -C /user -xzf /tmp/$(basename "$TAR")'"
+echo
+echo "  (o pacote traz retroarch/cores/ — extrair em /user põe o core onde o"
+echo "   RetroArch procura; não use --instalar, que é para o runtime inteiro)"
 echo
 echo "Para testar um jogo:"
 echo "  ssh root@10.55.0.2 'giochi-retro --rodar /user/retroarch/cores/parallel_n64_gles_libretro.so /user/games/<rom>.z64'"
