@@ -1,0 +1,440 @@
+#!/bin/sh
+#
+# giochi-ds — o Nintendo DS pelo core melonDS, como app de terceiros em /user.
+#
+# giochi-system:help:begin
+# Uso:
+#   giochi-ds --status               # o core está lá? qual layout, touch e console?
+#   giochi-ds --instalar             # baixa o core melonDS e escreve as opções
+#   giochi-ds --jogos                # o que há em /user/games (e /user/roms/ds)
+#   giochi-ds --rodar <jogo.nds>     # abre o jogo
+#   giochi-ds --tela <layout>        # Top/Bottom | Left/Right | Top Only | ...
+#   giochi-ds --touch <modo>         # Joystick | Touch | Mouse | disabled
+#   giochi-ds --console <modo>       # DS | DSi
+#   giochi-ds --log [--seguir]       # a última execução
+#   giochi-ds --reset                # volta as opções ao padrão do projeto
+# giochi-system:help:end
+#
+# ## Por que pelo core libretro, e não pelo melonDS "de verdade"
+#
+# O melonDS standalone **não tem como entrar nesta imagem**, e não é opinião —
+# foi medido em 05/12/2026, nas duas formas que ele é distribuído:
+#
+# | Forma | `NEEDED` | Tamanho |
+# | --- | --- | --- |
+# | `melonDS-1.1-ubuntu-aarch64` | **Qt6** (Core/Gui/Widgets/Network/Multimedia) + **libX11** + libenet + libfaad | 4,1 MB de binário, e as 8 libs **não existem** no `target/` |
+# | `melonDS-1.1-appimage-aarch64` | as mesmas, mas **embutidas**: 116 `.so`, Qt6 completo | **92 MB** extraídos |
+#
+# Qt6 + X11 num aparelho de 1–2 GB é exatamente o que o §15 recusou ao avaliar
+# o Quiver Launcher (GTK3/WebKit). E o AppImage ainda depende de FUSE para
+# montar a si mesmo. O core libretro é a mesma emulação num `.so` de 3,6 MB que
+# o RetroArch — que já está em `/user` — carrega.
+#
+# ## O que o core entrega de específico de DS, e o que este script configura
+#
+# Lido no fonte do libretro/melonDS (`src/libretro/libretro_core_options.h` e
+# `input.cpp`), não deduzido:
+#
+#   melonds_screen_layout   Top/Bottom · Bottom/Top · Left/Right · Right/Left ·
+#                           Top Only · Bottom Only · Hybrid Top · Hybrid Bottom
+#   melonds_touch_mode      Mouse · Touch · **Joystick** · disabled
+#   melonds_console_mode    DS · **DSi**
+#   melonds_screen_gap      pixels entre as duas telas
+#   melonds_swapscreen_mode Toggle · Hold
+#   melonds_threaded_renderer  enabled · disabled
+#
+# O `Joystick` é o que faz o DS funcionar num handheld **sem touchscreen** — e o
+# X55 não tem uma (medido: `/dev/input` com 6 nós, nenhum com `ABS_MT_POSITION`
+# ou `BTN_TOUCH`). O `input.cpp:106-113` mostra o mecanismo exato:
+#
+#   stick DIREITO (ANALOG_RIGHT) move o cursor, e R3 (apertar o stick) toca.
+#
+# O `Giochi Gamepad` publicado pelo `S52gamepad` tem `ABS_RX`/`ABS_RY` e
+# `BTN_THUMBR` — ou seja, a peça existe, e é só ligar o modo.
+#
+# ## Por que o painel do X55 é o encaixe natural do DS
+#
+# O painel é 720x1280 (retrato, 9:16) e o DS é **duas telas de 256x384** uma
+# sobre a outra: 256x768, retrato 1:3. O `Top/Bottom` cabe sem rotação — é o
+# único console desta árvore que não precisa do `GIOCHI_ROTATE` (§12.88).
+#
+# ## O que este script NÃO faz
+#
+# - não põe o core na imagem: o melonDS libretro é **GPL-3.0-or-later**, e a
+#   regra do §15 recusa GPL na imagem assinada. Ele vive em `/user`, que
+#   sobrevive a regravar;
+# - não baixa o runtime: o RetroArch é de terceiros (loja). O `--instalar`
+#   confere que ele está lá e diz o que falta;
+# - não emula nada sozinho: `--rodar` delega ao `giochi-retro`, que já trata DRM
+#   exclusivo, log com flush e órfão. Duas cópias desse tratamento divergem na
+#   primeira correção (§12.49).
+
+set -u
+
+RA_DIR="${GIOCHI_RETROARCH_DIR:-/user/retroarch}"
+CORES="$RA_DIR/cores"
+CORE="$CORES/melonds_libretro.so"
+# Onde o RetroArch lê as core options. Com `HOME=/user/retroarch` (que o
+# `giochi-retro --rodar` passou a usar), este é o caminho — medido no aparelho
+# em 05/12/2026. Antes disso era `/root/.config`, na partição do sistema.
+OPT_DIR="${GIOCHI_DS_OPT_DIR:-$RA_DIR/.config/retroarch/config/melonDS}"
+OPT="$OPT_DIR/melonDS.opt"
+CAIXA="${GIOCHI_RETROARCH_ESTADO:-/user/.giochi}"
+LOG="$CAIXA/retroarch.log"
+RETRO="${GIOCHI_RETRO_BIN:-/usr/bin/giochi-retro}"
+JOGOS_DIRS="${GIOCHI_DS_JOGOS:-/user/games /user/roms/ds}"
+BUILDBOT="${GIOCHI_DS_BUILDBOT:-https://buildbot.libretro.com/nightly/linux/aarch64/latest/}"
+
+aviso() { echo "giochi-ds: $*" >&2; }
+ok()    { echo "  ok   $*"; }
+
+# ── as opções, num lugar só ────────────────────────────────────────────────
+#
+# Cada uma é uma chave do `.opt` e o valor padrão do PROJETO (não o default do
+# core). O `--tela`/`--touch`/`--console` reescrevem uma delas no arquivo.
+#
+# `Top/Bottom` e `Joystick` são os dois que importam num handheld: o primeiro
+# porque o painel é retrato, o segundo porque não há touchscreen. Os outros
+# ficam no default do core, e estão listados para o `--status` poder mostrá-los
+# sem inventar.
+OPCOES_PADRAO='melonds_screen_layout = "Top/Bottom"
+melonds_touch_mode = "Joystick"
+melonds_console_mode = "DS"
+melonds_screen_gap = "0"
+melonds_swapscreen_mode = "Toggle"
+# `threaded_renderer`: medido no X55 em 05/12/2026 com New Super Mario Bros.
+# (2D) — 99% de um núcleo com `disabled` contra 103% com `enabled`, e a GPU em
+# 200 MHz nos dois. É ruído. Fica no default do CORE (`disabled`) porque não
+# ganhei nada para justificar a troca; jogo 3D pode se beneficiar, e isso não
+# foi medido (o pack do usuário não tem um).
+melonds_threaded_renderer = "disabled"
+melonds_boot_directly = "enabled"
+melonds_audio_interpolation = "None"
+melonds_audio_bitrate = "Automatic"
+melonds_language = "English"
+melonds_mic_input = "Blow Noise"
+melonds_randomize_mac_address = "disabled"
+melonds_dsi_sdcard = "disabled"
+melonds_hybrid_small_screen = "Bottom"
+melonds_use_fw_settings = "disabled"'
+# O formato do `.opt` é o do RetroArch: `chave = "valor"`, **com espaços**. A
+# primeira versão deste script lia e escrevia sem espaço, e a consequência foi
+# medida no aparelho em 05/12/2026: o arquivo que o RetroArch já tinha gravado
+# ficava invisível para o `ler_opcao` (o `--status` mostrava o default) e o
+# `--rodar` achava o arquivo existente, não reescrevia, e o jogo abria com
+# `touch_mode = "Mouse"` — num aparelho sem mouse e sem touchscreen.
+
+# `wc -c` e não `stat`: o applet está DESLIGADO nesta imagem, e um teste com
+# `stat` passa no host e reprova no aparelho (§12.90, medido em 05/12/2026).
+tamanho() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+
+# O ELF é lido nos offsets certos: byte 4 é `EI_CLASS` (02 = 64 bits) e
+# `e_machine` fica no 18 (`b7 00` = AARCH64). Exigir `7f454c46b7` recusa o
+# binário correto — foi o defeito da primeira versão do `giochi-psp`.
+e_elf_aarch64() {
+    [ -f "$1" ] || return 1
+    _m=$(dd if="$1" bs=1 count=5 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    case "$_m" in 7f454c4602*) ;; *) return 1 ;; esac
+    _e=$(dd if="$1" bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$_e" = "b700" ]
+}
+
+ler_opcao() {
+    # `[[:space:]]*` dos dois lados do `=` porque o RetroArch grava com espaço, e
+    # um parser que exigisse a forma colada veria o arquivo dele como vazio.
+    if [ -f "$OPT" ]; then
+        _v=$(sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"\$/\1/p" "$OPT" | head -n 1)
+        if [ -n "$_v" ]; then printf '%s\n' "$_v"; return; fi
+    fi
+    # Sem a chave no arquivo, vale o default do PROJETO (e não o do core).
+    printf '%s\n' "$OPCOES_PADRAO" | sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"\$/\1/p"
+}
+
+# Escreve o `.opt` inteiro: as chaves do projeto com os valores pedidos, e as
+# demais linhas que o RetroArch tiver posto ali (ele grava o arquivo completo,
+# com dezenas de chaves). Preservar o resto evita apagar ajuste que o usuário
+# fez pelo menu e que este script não gerencia.
+escrever_opt() {
+    _dest="$1"; _layout="$2"; _touch="$3"; _console="$4"
+    mkdir -p "$(dirname "$_dest")" 2>/dev/null || {
+        aviso "não consegui criar $(dirname "$_dest")"; return 1; }
+    _tmp="$_dest.novo"
+    # ## Quais chaves este script gerencia: TRÊS, e só três.
+    #
+    # `screen_layout`, `touch_mode` e `console_mode` são as que ele expõe e as
+    # únicas que ele pode reescrever. As outras (`language`, `audio_*`,
+    # `mic_input`, `screen_gap`, …) são do core e do usuário: quem mexeu no menu
+    # do RetroArch escolheu, e sobrescrever isso é apagar configuração sem
+    # aviso. Medido em 05/12/2026 com `language = "Portuguese"` — a primeira
+    # versão o trocava por `"English"` porque tratava as quinze como suas.
+    #
+    # A ordem é: remove as três do arquivo existente, mantém TODO o resto, e
+    # acrescenta as três com os valores pedidos. As chaves que nem existem no
+    # arquivo recebem o default do projeto — é o caso do `.opt` recém-criado.
+    if [ -f "$_dest" ]; then
+        grep -vE '^melonds_(screen_layout|touch_mode|console_mode)[[:space:]]*=' \
+            "$_dest" >"$_tmp" 2>/dev/null || : >"$_tmp"
+    else
+        : >"$_tmp"
+    fi
+    # Completa só o que falta, comparando por nome de chave. O `[[:space:]]*=`
+    # aceita as duas grafias: a do RetroArch (`chave = "v"`) e a que uma versão
+    # anterior deste script escreveu (`chave="v"`).
+    #
+    # `while IFS= read -r`, e **não** `for _linha in $(...)`: o `for` faz
+    # splitting nos espaços, e `melonds_screen_gap = "0"` virava três linhas
+    # (`melonds_screen_gap`, `=`, `"0"`) no arquivo — medido no host em
+    # 05/12/2026. O `.opt` ficava com uma chave por palavra.
+    printf '%s\n' "$OPCOES_PADRAO" \
+        | grep -vE '^melonds_(screen_layout|touch_mode|console_mode)[[:space:]]*=' \
+        | while IFS= read -r _linha; do
+              [ -n "$_linha" ] || continue
+              _chave="${_linha%%[[:space:]]*}"
+              grep -qE "^${_chave}[[:space:]]*=" "$_tmp" 2>/dev/null \
+                  || printf '%s\n' "$_linha" >>"$_tmp"
+          done
+    {
+        printf 'melonds_screen_layout = "%s"\n' "$_layout"
+        printf 'melonds_touch_mode = "%s"\n' "$_touch"
+        printf 'melonds_console_mode = "%s"\n' "$_console"
+    } >>"$_tmp"
+    mv "$_tmp" "$_dest" || { aviso "falha ao gravar $_dest"; return 1; }
+}
+
+valores_actuais() {
+    _L="${GIOCHI_DS_LAYOUT:-$(ler_opcao melonds_screen_layout)}"
+    _T="${GIOCHI_DS_TOUCH:-$(ler_opcao melonds_touch_mode)}"
+    _C="${GIOCHI_DS_CONSOLE:-$(ler_opcao melonds_console_mode)}"
+    [ -n "$_L" ] || _L="Top/Bottom"
+    [ -n "$_T" ] || _T="Joystick"
+    [ -n "$_C" ] || _C="DS"
+}
+
+# ── status ─────────────────────────────────────────────────────────────────
+status() {
+    valores_actuais
+    echo "giochi-ds — Nintendo DS (core melonDS sobre o RetroArch)"
+    echo
+    if e_elf_aarch64 "$CORE"; then
+        ok "core: $CORE ($(tamanho "$CORE") bytes, ELF64 aarch64)"
+    elif [ -f "$CORE" ]; then
+        aviso "core: $CORE existe mas NÃO é ELF64 aarch64 — rode --instalar"
+    else
+        aviso "core: ausente em $CORE — rode: giochi-ds --instalar"
+    fi
+    if [ -x "$RA_DIR/bin/retroarch" ]; then
+        ok "runtime: $RA_DIR/bin/retroarch"
+    else
+        aviso "runtime: o RetroArch não está em $RA_DIR — é app de terceiros (loja)"
+    fi
+    echo
+    echo "  tela:    $_L"
+    echo "  touch:   $_T$([ "$_T" = "Joystick" ] && echo ' (stick direito move, R3 toca)')"
+    echo "  console: $_C$([ "$_C" = "DSi" ] && echo ' (habilita jogos DSi)')"
+    echo "  opções:  $OPT"
+    echo
+    if [ "$_T" = "Joystick" ]; then
+        # A promessa do `Joystick` depende de o pad virtual existir. Sem ele, o
+        # stick direito não existe no evdev e o touch fica sem entrada — o
+        # sintoma é "o jogo abre e não dá para tocar", que não aponta para cá.
+        _pad=""
+        for _e in /sys/class/input/event*/device/name; do
+            [ -r "$_e" ] || continue
+            case "$(cat "$_e" 2>/dev/null)" in *"Giochi Gamepad"*) _pad=1; break ;; esac
+        done
+        if [ -n "$_pad" ]; then
+            ok "controle: Giochi Gamepad presente (o stick direito e o R3 existem)"
+        else
+            aviso "controle: 'Giochi Gamepad' AUSENTE — o touch por Joystick não terá entrada"
+            aviso "  o pad virtual é o S52gamepad (CONFIG_INPUT_UINPUT). Sem ele, use --touch Mouse"
+        fi
+    fi
+    # O painel: o DS é 1:3 retrato e o Top/Bottom só é natural num painel
+    # retrato. Num painel paisagem (R35S, X35H) o layout ocupa uma faixa no
+    # meio — funciona, e é bom saber antes de estranhar.
+    _modo=""
+    for _m in /sys/class/drm/card*/card*-DSI-*/modes; do
+        [ -r "$_m" ] || continue
+        _modo=$(head -n 1 "$_m" 2>/dev/null); break
+    done
+    case "$_modo" in
+        *x*) _w="${_modo%x*}"; _h="${_modo#*x}"
+             if [ "${_h:-0}" -gt "${_w:-0}" ] 2>/dev/null; then
+                 echo "  painel:  $_modo (retrato — o Top/Bottom encaixa)"
+             else
+                 echo "  painel:  $_modo (paisagem — o DS fica numa faixa central)"
+             fi ;;
+        *) echo "  painel:  (sem conector DSI legível; não dá para dizer a orientação)" ;;
+    esac
+    return 0
+}
+
+# ── instalar ───────────────────────────────────────────────────────────────
+instalar() {
+    [ -x "$RA_DIR/bin/retroarch" ] || {
+        aviso "o RetroArch não está em $RA_DIR — o core não tem quem o carregue"
+        aviso "  ele é app de terceiros (GPL-3.0, §15): instale pela loja primeiro"
+        return 1; }
+    mkdir -p "$CORES" "$(dirname "$OPT")" 2>/dev/null || {
+        aviso "não consegui criar $CORES (o /user está montado?)"; return 1; }
+    if e_elf_aarch64 "$CORE"; then
+        ok "core já instalado ($(tamanho "$CORE") bytes)"
+    else
+        _url="${BUILDBOT}melonds_libretro.so.zip"
+        echo "baixando $_url"
+        _tmp="$CORES/.melonds.zip"
+        if ! wget -q -T 120 -O "$_tmp" "$_url" 2>/dev/null; then
+            aviso "o download falhou"
+            aviso "  sem internet no aparelho? veja: giochi-net --status"
+            rm -f "$_tmp"
+            return 1
+        fi
+        if ! unzip -o -q "$_tmp" -d "$CORES" 2>/dev/null; then
+            aviso "o zip baixado não abriu"; rm -f "$_tmp"; return 1
+        fi
+        rm -f "$_tmp"
+        e_elf_aarch64 "$CORE" || { aviso "o core baixado não é ELF64 aarch64"; return 1; }
+        ok "core instalado ($(tamanho "$CORE") bytes)"
+    fi
+    # ## `--instalar` aplica os padrões do PROJETO, não os do core
+    #
+    # Medido no X55 em 05/12/2026: o `.opt` que o RetroArch grava sozinho vem
+    # com `touch_mode = "Mouse"` — o default do CORE. Num aparelho sem mouse e
+    # sem touchscreen isso é touch morto. Ler o arquivo aqui (como a primeira
+    # versão fazia, por `valores_actuais`) escrevia `Mouse` de volta, e o
+    # `--instalar` respondia "pronto para jogar" com o touch inutilizável.
+    #
+    # As três chaves são exatamente as que este script gerencia; quem quiser
+    # outro valor usa `--tela` / `--touch` / `--console` depois, e o `--rodar`
+    # respeita o que estiver no arquivo. É a diferença entre "instalei" e "está
+    # pronto" — a mesma do `--instalar` do PPSSPP, que confere os assets.
+    _layout="Top/Bottom"; _touch="Joystick"; _console="DS"
+    escrever_opt "$OPT" "$_layout" "$_touch" "$_console" || return 1
+    ok "opções: tela $_layout · touch $_touch · console $_console"
+    ok "arquivo: $OPT"
+    echo
+    echo "Para jogar: giochi-ds --rodar /user/games/<jogo>.nds"
+    echo "Para mudar:  giochi-ds --tela 'Left/Right' · --touch Joystick · --console DSi"
+    return 0
+}
+
+# ── rodar ──────────────────────────────────────────────────────────────────
+rodar() {
+    _jogo="${1:-}"
+    [ -n "$_jogo" ] || { aviso "uso: giochi-ds --rodar <jogo.nds>"; return 2; }
+    [ -f "$_jogo" ] || { aviso "não existe: $_jogo"; return 2; }
+    e_elf_aarch64 "$CORE" || { aviso "sem o core melonDS — rode: giochi-ds --instalar"; return 1; }
+    [ -x "$RETRO" ] || { aviso "sem $RETRO (é o gerenciador do RetroArch)"; return 1; }
+    # Escritas aqui de novo, e **sempre** — não só quando o arquivo falta.
+    # Medido no aparelho em 05/12/2026: o RetroArch já tinha gravado um `.opt`
+    # com `touch_mode = "Mouse"` (o default do core), o `--rodar` viu o arquivo e
+    # não tocou nele, e o jogo abriu com o touch morto num aparelho sem mouse.
+    # Escrever sempre torna o `--rodar` idempotente e previsível: o que vale é o
+    # que o `--tela`/`--touch`/`--console` deixou.
+    valores_actuais
+    escrever_opt "$OPT" "$_L" "$_T" "$_C" || return 1
+    # O `giochi-retro` exporta o `SDL_GAMECONTROLLERCONFIG` (a convenção do
+    # projeto, A = BTN_EAST) e trata o DRM exclusivo. Delegar é o que evita a
+    # segunda cópia desse tratamento — e o core não precisa de nada além disso.
+    exec "$RETRO" --rodar "$CORE" "$_jogo"
+}
+
+# ── jogos ──────────────────────────────────────────────────────────────────
+listar_jogos() {
+    _achou=0
+    for _d in $JOGOS_DIRS; do
+        [ -d "$_d" ] || continue
+        for _f in "$_d"/*.nds "$_d"/*.dsi "$_d"/*.zip; do
+            [ -f "$_f" ] || continue
+            # `.zip` só conta se for de DS: o pack do usuário tem zip de outros
+            # consoles na mesma pasta, e listar tudo como "jogo de DS" faz o
+            # `--rodar` falhar no core errado.
+            case "$_f" in
+                *.zip) unzip -l "$_f" 2>/dev/null | grep -qiE '\.(nds|dsi)$' || continue ;;
+            esac
+            _achou=1
+            printf '  %-52s %s bytes\n' "$(basename "$_f")" "$(tamanho "$_f")"
+        done
+    done
+    [ "$_achou" -eq 1 ] || {
+        echo "  (nenhum jogo de DS)"
+        echo "  procurei em: $JOGOS_DIRS"
+        echo "  copie .nds para /user/games pelo cabo USB, ou pela loja"
+        return 1; }
+    return 0
+}
+
+# ── log ────────────────────────────────────────────────────────────────────
+mostrar_log() {
+    [ -f "$LOG" ] || { aviso "sem log em $LOG (nada rodou ainda)"; return 1; }
+    if [ "${1:-}" = "--seguir" ]; then tail -f "$LOG"; else tail -n 40 "$LOG"; fi
+}
+
+uso() {
+    awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+         /^# giochi-system:help:end$/   { exit }
+         dentro                         { sub(/^# ?/, ""); print }' "$0"
+}
+
+# ── dispatch ───────────────────────────────────────────────────────────────
+case "${1:-}" in
+    ""|--help|-h) uso; exit 0 ;;
+    --status) status; exit $? ;;
+    --instalar) instalar; exit $? ;;
+    --jogos) listar_jogos; exit $? ;;
+    --rodar) shift; rodar "${1:-}"; exit $? ;;
+    --log) shift; mostrar_log "${1:-}"; exit $? ;;
+    --reset)
+        valores_actuais
+        # `--reset` volta só o que o projeto gerencia; o resto do `.opt` fica.
+        escrever_opt "$OPT" "Top/Bottom" "Joystick" "DS" || exit 1
+        ok "opções de volta ao padrão (Top/Bottom · Joystick · DS)"
+        exit 0 ;;
+    --tela)
+        shift
+        _v="${1:-}"
+        case "$_v" in
+            "Top/Bottom"|"Bottom/Top"|"Left/Right"|"Right/Left"|\
+            "Top Only"|"Bottom Only"|"Hybrid Top"|"Hybrid Bottom") ;;
+            "") aviso "uso: giochi-ds --tela 'Top/Bottom'"; exit 2 ;;
+            *) aviso "layout inválido: $_v"
+               aviso "  válidos: Top/Bottom · Bottom/Top · Left/Right · Right/Left"
+               aviso "           Top Only · Bottom Only · Hybrid Top · Hybrid Bottom"
+               exit 2 ;;
+        esac
+        valores_actuais
+        escrever_opt "$OPT" "$_v" "$_T" "$_C" || exit 1
+        ok "tela: $_v"
+        exit 0 ;;
+    --touch)
+        shift
+        _v="${1:-}"
+        case "$_v" in
+            Joystick|Touch|Mouse|disabled) ;;
+            "") aviso "uso: giochi-ds --touch Joystick"; exit 2 ;;
+            *) aviso "modo inválido: $_v (Joystick · Touch · Mouse · disabled)"; exit 2 ;;
+        esac
+        valores_actuais
+        escrever_opt "$OPT" "$_L" "$_v" "$_C" || exit 1
+        ok "touch: $_v"
+        [ "$_v" = "Joystick" ] && echo "  stick direito move o cursor; R3 toca"
+        [ "$_v" = "Touch" ] && echo "  só funciona com touchscreen em /dev/input (este aparelho não tem)"
+        exit 0 ;;
+    --console)
+        shift
+        _v="${1:-}"
+        case "$_v" in
+            DS|DSi) ;;
+            "") aviso "uso: giochi-ds --console DSi"; exit 2 ;;
+            *) aviso "modo inválido: $_v (DS · DSi)"; exit 2 ;;
+        esac
+        valores_actuais
+        escrever_opt "$OPT" "$_L" "$_T" "$_v" || exit 1
+        ok "console: $_v"
+        [ "$_v" = "DSi" ] && echo "  jogos DSi passam a abrir (e os de DS continuam)"
+        exit 0 ;;
+    *)
+        aviso "opção desconhecida: $1"
+        uso
+        exit 2 ;;
+esac

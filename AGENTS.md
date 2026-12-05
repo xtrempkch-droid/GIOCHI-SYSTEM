@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **896/896 + 1 skip**, 84 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **907/907 + 1 skip**, 85 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 896 testes + 1 skip
+node tests/run-all.mjs                          # 907 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **896/896 + 1 skip**, em **84 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **907/907 + 1 skip**, em **85 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -7322,6 +7322,108 @@ pacote é `out/n64/parallel-n64-gles-aarch64-r1.tar.gz` (2,4 MB) e vai para
 E o `mupen64plus_next` do buildbot continua não servindo: ele exige `libGL` de
 desktop, e entrar Mesa com GLX/X11 num aparelho de 1–2 GB para servir a um core
 é o oposto da regra do §12.31.
+
+### 12.92 O Nintendo DS: o standalone não cabe, e o core já sabia do touch
+
+O pedido foi *"o Nintendo DS também é com giochi-ds, acredito tem potencial"*.
+Tem — mas por um caminho diferente do PPSSPP, e a diferença foi medida antes de
+escrever uma linha: **o melonDS standalone não entra nesta imagem**, e o core
+libretro já resolve o problema que parecia faltar.
+
+#### O standalone, medido nas duas formas em que ele existe
+
+| Forma | Tamanho | O que falta no `target/` |
+| --- | --- | --- |
+| `melonDS-1.1-ubuntu-aarch64` | binário 4,1 MB | **Qt6** (Core/Gui/Widgets/Network/Multimedia) + **libX11** + libenet + libfaad — as **oito** |
+| `melonDS-1.1-appimage-aarch64` | **92 MB** extraídos, 116 `.so` | nada, porque traz tudo — inclusive Qt6 inteiro, e ainda pede FUSE |
+
+Qt6 + X11 num aparelho de 1–2 GB é o que já recusou o Quiver Launcher (§15).
+O core libretro é a mesma emulação em **2,4 MB** que o RetroArch carrega.
+
+#### O que o core entrega, e o que ninguém tinha configurado
+
+Lido em `libretro/melonDS` (`libretro_core_options.h` e `input.cpp`), não
+deduzido. Três opções importam num handheld:
+
+| Opção | Valores | Por que importa |
+| --- | --- | --- |
+| `melonds_screen_layout` | Top/Bottom · Left/Right · Top Only · Hybrid… | o X55 é **720x1280 retrato** e o DS é **256x768** (1:3): o `Top/Bottom` encaixa sem rotação |
+| `melonds_touch_mode` | Mouse · Touch · **Joystick** · disabled | **não há touchscreen** no X55 (6 nós em `/dev/input`, nenhum com `ABS_MT_POSITION` nem `BTN_TOUCH`) |
+| `melonds_console_mode` | DS · **DSi** | habilita os jogos DSi |
+
+O default do core é `Mouse` — que num aparelho sem mouse nem touchscreen deixa o
+touch **morto**: o jogo abre, o diálogo pede toque, e não há como avançar. E o
+`Joystick` existe e é exato (`input.cpp:106-113`):
+
+```c
+stick DIREITO (ANALOG_RIGHT) move o cursor; R3 (apertar o stick) toca
+```
+
+O `Giochi Gamepad` do `S52gamepad` tem `ABS_RX`/`ABS_RY` + `BTN_THUMBR`. A peça
+existia; faltava ligar o modo. **É o §12.16 pela sexta vez** — "não funciona" e
+"funciona desligado" dão o mesmo sintoma.
+
+#### As quatro correções que o código pediu, e todas foram medidas
+
+| Defeito | Como apareceu | Correção |
+| --- | --- | --- |
+| o `.opt` tem `chave = "valor"` **com espaços**, e o parser só aceitava sem | `--status` mostrava o default do projeto enquanto o arquivo dizia `Mouse` | `[[:space:]]*=[[:space:]]*` dos dois lados |
+| `--instalar` lia o arquivo e reescrevia `Mouse` | "pronto para jogar" com o touch morto | aplica os **padrões do projeto**, não o que o core gravou |
+| `for _linha in $(...)` fazia splitting | `melonds_screen_gap`, `=` e `"0"` viraram **três linhas** no `.opt` | `while IFS= read -r` |
+| o script tratava **quinze** chaves como suas | `language = "Portuguese"` do usuário virava `"English"` | gerencia **três** (`screen_layout`, `touch_mode`, `console_mode`) e preserva o resto |
+
+As quatro, mais a migração abaixo, estão presas em `tests/giochi-ds.test.mjs`
+(11 casos). Verificado por mutação: voltar o padrão para `Mouse`, tirar o `HOME`
+do `giochi-retro` e remover os espaços do parser dão **1 falha cada**.
+
+#### O `HOME` estava na partição errada — e isso valia para todos os cores
+
+Achado ao investigar onde as opções do DS nasciam. O RetroArch monta tudo de
+`$HOME/.config/retroarch`: config do usuário, saves, savestates e **core
+options**. Rodando como root, isso é `/root/.config` — dentro da **partição do
+sistema**, que é reescrita quando a imagem é regravada, e tem ~1 GiB contra o
+cartão inteiro em `/user`.
+
+Medido nos dois estados no X55: com `HOME=/user/retroarch`, as opções do melonDS
+nascem em `/user/retroarch/.config/retroarch/config/melonDS/melonDS.opt`, e o
+`/root` deixa de ser tocado. O `giochi-retro --rodar` passou a exportar isso, com
+**migração** (`cp -rn`) do que já existia em `/root` — quem configurou pelo menu
+antes da mudança não perde nada.
+
+É o mesmo raciocínio que já valia para `libretro_directory` no cfg do dispatcher,
+só que agora vale para config, saves e savestates de uma vez.
+
+#### Medido no X55 em 05/12/2026
+
+```text
+giochi-ds --status
+  ok   core: melonds_libretro.so (2453312 bytes, ELF64 aarch64)
+  ok   runtime: /user/retroarch/bin/retroarch
+  tela: Top/Bottom · touch: Joystick · console: DS
+  ok   controle: Giochi Gamepad presente
+  painel: 720x1280 (retrato — o Top/Bottom encaixa)
+
+giochi-ds --rodar "New Super Mario Bros. (USA).nds"
+  [Core] Geometry: 256x384, Aspect: 0.667, FPS: 59.90
+  [GLCore] Renderer: Mali-G52 r1 (Panfrost).
+  [KMS] New FB: 720x1280 (stride: 2880)
+  Zero underrun de áudio em 20 s.
+```
+
+**Desempenho**: `threaded_renderer` `disabled` × `enabled` = **99% × 103%** de um
+núcleo, GPU em 200 MHz nos dois. É ruído, e fica no default do core. O DS é
+**CPU-bound** e a GPU fica ociosa — o oposto do PPSSPP, que enche a GPU.
+
+#### O que NÃO foi medido
+
+- **Um botão apertado com o jogo aberto.** Que o jogador 1 é o `Giochi Gamepad`
+  está provado (`joypad_index = "1"`); que o stick direito move o cursor exige
+  alguém com o aparelho na mão — a mesma lacuna do §12.89.
+- **Jogo 3D** (Mario Kart DS, Pokémon). O pack tem um jogo 2D, que é o caso leve.
+- **Modo DSi**, save state num ciclo completo, e **o R35S** (A35, mais fraco — o
+  DS provavelmente não sustenta 60 fps lá).
+
+O documento completo está em [`docs/nintendo-ds.md`](docs/nintendo-ds.md).
 
 ## 13. Aparelhos
 

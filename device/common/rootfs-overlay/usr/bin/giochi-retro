@@ -606,7 +606,35 @@ rodar() {
     printf '\n=== %s giochi-retro --rodar %s\n' \
         "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$_core" >>"$LOG"
 
-    "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
+    # ## HOME em /user: config, saves e core options sobrevivem ao regravar
+    #
+    # O RetroArch monta tudo a partir de `$HOME/.config/retroarch`: o config do
+    # usuário, os saves, os savestates e as **core options**
+    # (`config/<Core>/<Core>.opt`). Rodando como root, isso é `/root/.config` —
+    # dentro da **partição do sistema**, que é reescrita quando a imagem é
+    # regravada e tem ~1 GiB contra o cartão inteiro em `/user`.
+    #
+    # Medido no X55 em 05/12/2026: com `HOME=/user/retroarch`, as opções do
+    # melonDS nascem em
+    #   /user/retroarch/.config/retroarch/config/melonDS/melonDS.opt
+    # e o `/root` deixa de ser tocado. É o mesmo raciocínio que já valia para
+    # `libretro_directory` (o cfg do dispatcher) — só que agora vale para tudo.
+    #
+    # A migração abaixo roda uma vez: quem já configurou pelo menu antes desta
+    # mudança tem o `retroarch.cfg` e os `.opt` em `/root`, e perdê-los seria
+    # trocar um defeito (dado em partição volátil) por outro (configuração
+    # apagada). `cp -rn` não sobrescreve o que já existe.
+    RA_HOME="${GIOCHI_RETROARCH_HOME:-$RA_DIR}"
+    if [ -d "$RA_HOME" ] && [ -d /root/.config/retroarch ] \
+       && [ ! -d "$RA_HOME/.config/retroarch" ]; then
+        mkdir -p "$RA_HOME/.config" 2>/dev/null \
+            && cp -rn /root/.config/retroarch "$RA_HOME/.config/" 2>/dev/null \
+            && echo "giochi-retro: config de /root migrado para $RA_HOME/.config" >&2
+    fi
+    # Exportado, e não prefixado no comando: o `--log-file` do filho e o próprio
+    # RetroArch resolvem caminhos relativos a `$HOME`, e um `VAR=x cmd` só vale
+    # para aquele processo — o `trap`/`wait` daqui continuaria com o HOME velho.
+    HOME="$RA_HOME" "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
     _pid=$!
     trap 'kill "$_pid" 2>/dev/null' TERM INT HUP
     if [ "${GIOCHI_RETRO_VERBOSO:-0}" = "1" ]; then
