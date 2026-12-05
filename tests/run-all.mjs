@@ -80,6 +80,7 @@ import "./issues-vizinhos.test.mjs";
 import "./release-e-gz.test.mjs";
 import "./portmaster.test.mjs";
 import "./ppsspp.test.mjs";
+import "./n64-gles.test.mjs";
 import "./regras-equipes.test.mjs";
 import "./pastas-do-usuario.test.mjs";
 import "./crescer-particao.test.mjs";

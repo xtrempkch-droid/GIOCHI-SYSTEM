@@ -40,28 +40,31 @@ case "$1" in
         # Quem precisa são os processos de interface, e eles rodam como root.
         # Deixar a mensagem explícita evita que alguém "resolva" o problema
         # adicionando o usuário do launcher a um grupo que não existe no aparelho.
-        tipo=$(stat -c '%a' /dev/input/event0 2>/dev/null || echo "ausente")
-        dono=$(stat -c '%U:%G' /dev/input/event0 2>/dev/null || echo "?")
-
-        if [ "$tipo" = "ausente" ]; then
+        # A existência se pergunta com `[ -e ]`, **nunca** com `stat`.
+        # Medido no X55 em 05/12/2026: `stat` não existe nesta imagem (o applet
+        # do busybox está desligado — `stat: not found`), então a versão
+        # anterior caía no `|| echo "ausente"` e concluía que o controle não
+        # estava registrado **num aparelho com 6 `event*`**. Ela saía com 0
+        # antes de fazer o chgrp, e o chmod do grupo `input` nunca acontecia.
+        # É o §12.30 na letra: ferramenta ausente lida como dado ausente.
+        if [ ! -e /dev/input/event0 ]; then
             echo "input: /dev/input/event0 ainda não existe — controle não registrado"
             echo "input: se o controle funciona, ignore; senão veja buttons.map e o driver"
             exit 0
         fi
 
-        # `chown input` + `chmod 0640` só quando necessário, para não reescrever
-        # o inode a cada boot sem motivo.
+        # Sem `stat` não dá para perguntar o modo atual, e perguntar custaria
+        # mais que aplicar: `chgrp`/`chmod` num punhado de nós de devtmpfs é
+        # idempotente e custa microssegundos por boot.
+        _n=0
         for dev in /dev/input/event*; do
             [ -e "$dev" ] || continue
-            atual_modo=$(stat -c '%a' "$dev" 2>/dev/null)
-            atual_grupo=$(stat -c '%G' "$dev" 2>/dev/null)
-            if [ "$atual_grupo" != "input" ] || [ "$atual_modo" != "640" ]; then
-                chgrp input "$dev" 2>/dev/null || true
-                chmod 0640 "$dev" 2>/dev/null || true
-            fi
+            chgrp input "$dev" 2>/dev/null || true
+            chmod 0640 "$dev" 2>/dev/null || true
+            _n=$((_n + 1))
         done
 
-        echo "input: /dev/input/event* com grupo input (era $dono $tipo)"
+        echo "input: $_n nó(s) /dev/input/event* com grupo input e modo 0640"
         ;;
     *)
         echo "Uso: $0 {start}"

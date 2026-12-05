@@ -241,14 +241,17 @@ o caminho mais caro dos três.
 
 ## 6. O que NÃO foi medido
 
-1. **Rodar um port libretro com o runtime instalado, no aparelho.** O binário
-   carrega e executa (qemu-user + sysroot), as NEEDED existem no `target/`, mas
-   **nenhum aparelho estava disponível** nesta sessão. O que falta é
-   `giochi-ports --rodar 2048` num R35S com o tarball em `/user/retroarch`.
+1. ~~**Rodar um port libretro com o runtime instalado, no aparelho.**~~ —
+   **medido em 05/12/2026**: sete cores baixados pelo aparelho e quatro consoles
+   abrindo jogos (NES, GBA, NDS, Genesis). Ver §10, que também registra por que o
+   **N64** fica fora.
 2. **Input.** O driver de joypad cai em `linuxraw` (sem libudev). Ele lê os
    nós evdev existentes — inclusive o controle virtual do §29 — mas **não**
    detecta hotplug. Se o jogo tiver que reagir a controle plugado depois, é
-   outra configuração (`input_joypad_driver = "sdl2"`), não medida.
+   outra configuração (`input_joypad_driver = "sdl2"`), não medida. **O que foi
+   medido:** o `SDL_GAMECONTROLLERCONFIG` chega ao binário e o `Autoconf`
+   registra o `Giochi Gamepad` (§12.89). Apertar um botão com o jogo aberto
+   continua sem medição.
 3. **Menu/assets.** O tarball não leva `assets/` (o port passa `-L` absoluto e
    não abre menu). Se algum port abrir a interface do RetroArch, vai faltar
    arte de menu — e o sintoma é uma tela cinza, não um erro.
@@ -451,3 +454,130 @@ recusa se a pasta estiver vazia, porque aí a tela cinza é garantida).
 PC (root) ou Wi-Fi provisionado; não havia nenhum dos dois na bancada. O que está
 provado é que a URL existe, que o cfg a entrega, e que o core no destino carrega
 — a cadeia inteira, menos o clique no menu.
+
+## 10. O pack de ROMs de verdade: quatro consoles OK, o N64 não (05/12/2026)
+
+Com internet no aparelho (rota default + DNS), o Core Downloader passou a
+funcionar e deu para testar o runtime **com jogos**, não com o `2048`.
+
+### Os sete cores baixados, pelo próprio aparelho
+
+```text
+/user/retroarch/cores/  2048 · fceumm · mgba · melonds · mupen64plus_next
+                        genesis_plus_gx · flycast · parallel_n64
+```
+
+Todos vieram de `core_updater_buildbot_url` (`.../nightly/linux/aarch64/latest/`),
+ou seja: **o caminho do `--cores` funciona de ponta a ponta** no aparelho.
+
+### O que abriu, e o que não
+
+| Console | Core | ROM | Resultado medido |
+| --- | --- | --- | --- |
+| NES | `fceumm` | `.nes` | **OK** — `Geometry: 256x224`, ficou aberto até o `timeout` (rc=143) |
+| GBA | `mgba` | `.gba` | **OK** — `240x160` |
+| NDS | `melonds` | `.nds` | **OK** — `256x384` |
+| Genesis | `genesis_plus_gx` | `.md`/`.bin` | **OK** — `256x192` |
+| N64 | `mupen64plus_next` (buildbot) | `.z64` | **FALHA** — `libGL.so.1: cannot open shared object file` |
+| N64 | `parallel_n64` (buildbot) | `.z64` | **FALHA** — `SET_HW_RENDER: Dynamic request HW context failed` |
+| N64 | **`parallel_n64_gles`** (compilado aqui) | `.z64` | **OK** — `Requesting OpenGLES3 context`, `Mali-G52 r1 (Panfrost)`, 640x480 @ 60 fps |
+
+`rc=143` (SIGTERM do `timeout`) com `Geometry:` no log é a assinatura de **jogo
+aberto e desenhando** — não é falha. O código 143 do `timeout` do busybox é o
+mesmo do §12.72, e continua sendo lido como "rodou até o fim".
+
+### O N64 é a única exceção, e a causa é a camada de vídeo
+
+As duas metades do problema:
+
+1. `mupen64plus_next` usa **GLideN64**, que exige **OpenGL de desktop**
+   (`libGL.so.1`). A imagem entrega **GLES/EGL** (`libGLESv2`, `libEGL`) — é a
+   pilha do panfrost (§15), e ela não traz `libGL`.
+2. `parallel_n64` **tem** caminho GLES, mas pede o contexto por
+   `RETRO_ENVIRONMENT_SET_HW_RENDER`, e o `glcore` do RetroArch recusou: sobra
+   "the video driver refused both OpenGL and Vulkan".
+
+**A primeira ideia era forkar o core e adicionar GLES.** Lido o fonte do
+`libretro/parallel-n64`, o suporte **já existe e é completo** — o que faltava era
+a flag de build. Um fork seria uma cópia a manter para ganhar zero (§12.16,
+quinta vez: "não existe" e "existe desligado" dão o mesmo sintoma).
+
+```text
+Makefile.common:36   "GLideN64 needs OpenGL 3.3 Core or OpenGL ES 3.x ...
+                      GLES3=1 selects the GLES 3.x path below and does
+                      satisfy GLideN64, so it is left enabled"
+Makefile.common:752  ifeq ($(GLES3),1)
+                        GLFLAGS += -DHAVE_OPENGLES
+                        GLFLAGS += -DHAVE_OPENGLES3
+                        SOURCES_C += glsym/glsym_es3.c
+glsm.c:3378          #ifdef HAVE_OPENGLES3
+                        hw_render.context_type = RETRO_HW_CONTEXT_OPENGLES3
+```
+
+Ou seja: compilado com `GLES3=1`, o **próprio core** pede contexto ES3 — e o
+nosso RetroArch aceita ES2/ES3 (`runloop.c:827` só recusa GL de desktop).
+
+### O core GLES3: `scripts/parallel-n64-gles-build.sh`
+
+| Peça | Valor / motivo |
+| --- | --- |
+| fonte | commit `02053d9d…` + sha256 do tarball (tag não serve: o caminho GLES3 vive no master) |
+| flags | `GLES=1 GLES3=1` — **juntos**: `GLES=1` sem `GLES3=1` desliga o GLideN64 (`Makefile.common:38-41`), e `GLES3=1` sozinho não vira `-lGLESv2` |
+| link | `LD="$CC"` — o Makefile linka com `$(LD)` (`:1171`) e o `environment-setup` do Buildroot aponta `LD` para o **linker puro**, que não acha a libc |
+| include | `CPPFLAGS=-I…/src/inc -include stddef.h` — duas lacunas do upstream no caminho GLES3 (abaixo) |
+| gates | `glsym_es3.o` existe, GLideN64 no binário (47 símbolos), `NEEDED` com `libGLESv2` e **sem** `libGL` |
+| pacote | `out/n64/parallel-n64-gles-aarch64-r1.tar.gz`, **2,4 MB** |
+
+As duas lacunas do upstream no caminho GLES3, as duas com erro literal medido:
+
+| Erro | Causa |
+| --- | --- |
+| `fatal error: GL/glcorearb.h: No such file` | `GLFunctions.h:24` inclui `<GL/glcorearb.h>`, que existe em `src/inc/GL/`; a regra de compilação (`Makefile:1227`) só passa `-I…/src`. No desktop o header vem do **sistema** |
+| `error: unknown type name 'ptrdiff_t'` | com `HAVE_OPENGLES3` o `#include <GL/gl.h>` do sistema é **pulado** de propósito, e era ele que trazia `stddef.h` para o `glext.h` do pacote |
+
+As duas vão por **`CPPFLAGS`** e não `CFLAGS`: variável vinda da linha de comando
+**anula** todo `CFLAGS +=` do Makefile, inclusive o `-DHAVE_OPENGLES3` — o build
+sairia verde pedindo contexto de desktop, que é o defeito original de volta e
+silencioso.
+
+### Medido no X55 em 05/12/2026, com dois jogos
+
+```text
+Super Mario 64 (USA).z64
+  [HW] Requesting OpenGLES3 context.
+  [Core] Geometry: 640x480, Aspect: 1.333, FPS: 60.02, Sample rate: 32040.00 Hz
+  [GLCore] Renderer: Mali-G52 r1 (Panfrost).
+  [Video] Using HW render, OpenGL driver forced.
+  [GLCore] Initializing HW render (1024x1024).
+  GPU ocioso 200 MHz -> jogando 400 MHz · CPU 86% de um núcleo · 0 erro
+Star Fox 64 (U) (V1.1).z64
+  vivo depois de 14 s · GPU 800 MHz (o teto) · 0 erro
+```
+
+O único erro que sobra nos dois é `snd_seq_open failed` (MIDI), que a imagem não
+tem e não afeta nada.
+
+**O que continua não servindo:** o `mupen64plus_next` do buildbot, que exige
+`libGL` de desktop. Entrar Mesa com GLX/X11 num aparelho de 1–2 GB para servir a
+um core é o oposto da regra do §12.31.
+
+**O que não foi medido:** framing incremental e desempenho em jogo pesado
+(save state carregado, cena cheia) — o que está provado é que abre, desenha pelo
+panfrost a 60 fps de timing de core, e enche a GPU.
+
+`tests/n64-gles.test.mjs` (8 casos) prende: fonte por commit+hash, `GLES` e
+`GLES3` juntos com o motivo, `LD="$CC"`, as duas flags por `CPPFLAGS` (e a
+proibição de `CFLAGS` na linha de comando, que apagaria os `+=`), os gates no
+artefato e não no log, a conferência de NEEDED um por um (§12.34) e o core fora
+da imagem (GPL, §15).
+
+### O que esta rodada também provou
+
+- **O `--menu` não é mais necessário** para o caso normal: com `menu_driver =
+  rgui` e os cores em `/user/retroarch/cores`, o port abre direto.
+- **`SDL_GAMECONTROLLERCONFIG`** chega ao RetroArch: com o mapa do projeto, o
+  `Autoconf` registra o `Giochi Gamepad` como jogador e o `adc-joystick` como
+  #0 — a ordem que o §12.89 documenta.
+- **O orfão segurando o DRM** apareceu de novo: um RetroArch que sobreviveu a um
+  `kill -9` do wrapper fez a execução seguinte falhar com `Cannot open video
+  driver`. É a razão de o `--rodar` nomear os PIDs antes de lançar (§12.78).

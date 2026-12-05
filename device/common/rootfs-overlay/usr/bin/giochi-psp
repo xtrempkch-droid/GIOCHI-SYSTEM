@@ -1,0 +1,413 @@
+#!/bin/sh
+#
+# giochi-psp — o PPSSPP como app de terceiros em /user.
+#
+# giochi-system:help:begin
+# Uso:
+#   giochi-psp --status              # está instalado? dá para rodar?
+#   giochi-psp --instalar <tar.gz>   # confere o sha256 e instala em /user
+#   giochi-psp --jogos               # o que há em /user/ppsspp/jogos
+#   giochi-psp --rodar <jogo.iso>    # abre o PPSSPP com o jogo
+#   giochi-psp --log [--seguir]      # a última execução
+# giochi-system:help:end
+#
+# ## Por que o PPSSPP não está na imagem
+#
+# Ele é **GPL-2.0-or-later** (`LICENSE.TXT`, linhas 328-329 do fonte), e a regra
+# do projeto recusa GPL na imagem assinada (AGENTS §15) — a mesma que barrou o
+# `gptokeyb2` do PortMaster e o `libmali` da ARM. Ele vive em `/user`, na
+# partição de dados, que sobrevive a regravar a imagem.
+#
+# ## Por que este script existe
+#
+# Sem ele, instalar o PPSSPP é `scp` + `tar` + descobrir que o menu não desenha
+# texto porque faltou `assets/` — e o sintoma não diz isso. As três perguntas que
+# ele responde, e que falham de formas diferentes:
+#
+#   1. o binário está lá e roda?     → tem de ser ELF aarch64, não script
+#   2. os assets estão lá?           → sem eles o MENU fica sem texto
+#   3. o /user está montado?         → sem ele, o jogo some no próximo boot
+#
+# A terceira é a que mais engana: instalar com a p3 não montada grava no rootfs,
+# e o usuário perde tudo ao regravar sem nunca ter visto um erro.
+
+set -u
+
+RAIZ="${GIOCHI_PSP_DIR:-/user/ppsspp}"
+BIN="$RAIZ/bin/PPSSPPSDL"
+CAIXA="${GIOCHI_PSP_ESTADO:-/user/.giochi}"
+LOG="$CAIXA/ppsspp.log"
+JOGOS="$RAIZ/jogos"
+# O PPSSPP monta tudo a partir de `$HOME/.config/ppsspp` (é o mecanismo dele no
+# Linux — as flags `--config`/`--save-data`/`--memstick` não existem neste
+# build, medido em 05/12/2026). `HOME` é apontado para $RAIZ na hora de rodar.
+CFG_DIR="$RAIZ/.config/ppsspp"
+SAVE_DIR="$CFG_DIR/PSP/SAVEDATA"
+MEM_DIR="$CFG_DIR/PSP"
+# O mapa do SDL que dá a convenção do projeto (A = BTN_EAST). Sem ele o SDL usa
+# o mapeamento automático (`a:b0` = BTN_SOUTH) e **A e B ficam trocados** em
+# relação ao `buttons.map` — medido no log do PPSSPP em 05/12/2026:
+#   Gamepad,a:b0,b:b1,…        ← automático, o que saía do nosso --rodar
+#   (o do projeto é a:b1)
+SDL_DB="${GIOCHI_GAMECONTROLLER_DB:-/etc/giochi/gamecontrollerdb.txt}"
+PROC_DIR="${GIOCHI_PROC_DIR:-/proc}"
+USERDIR="${GIOCHI_USER_DIR:-/user}"
+
+aviso() { echo "giochi-psp: $*" >&2; }
+ok()    { echo "  ok   $*"; }
+
+# Tamanho por `wc -c`: o applet `stat` do busybox está DESLIGADO nesta imagem
+# (`stat: not found`, medido no X55 em 05/12/2026), e as chamadas antigas
+# imprimiam vazio sem erro nenhum — o §12.30 outra vez.
+_tam_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+_tam_kib()   { _b=$(_tam_bytes "$1"); [ -n "$_b" ] && echo "$((_b / 1024)) KiB" || echo "?"; }
+_tam_mib()   { _b=$(_tam_bytes "$1"); [ -n "$_b" ] && awk -v b="$_b" 'BEGIN{printf "%.1f MiB", b/1048576}' || echo "?"; }
+
+# ── 1. o binário ────────────────────────────────────────────────────────────
+existe_bin() { [ -f "$BIN" ] && [ -x "$BIN" ]; }
+
+e_elf_aarch64() {
+    # **Não** basta `-x`: um script com `+x` responde "sim" e falha em runtime
+    # com "Exec format error", que não cita arquitetura. `od` é do busybox, ao
+    # contrário de `file` (§12.16).
+    #
+    # O layout do cabeçalho ELF, e é aqui que dá para errar (errei): o byte 4 é
+    # `EI_CLASS` (01=32 bits, 02=64 bits), **não** a máquina. `e_machine` é um
+    # campo de 2 bytes no offset **18** (0x12) — 0xb7 = EM_AARCH64, e no ELF
+    # little-endian ele aparece como `b7 00`.
+    #
+    # Medido no X55 em 05/12/2026: a primeira versão lia 5 bytes e exigia
+    # `7f 45 4c 46 b7`, então **recusava o binário certo** com "o pacote é de
+    # outra arquitetura". Um teste que reprova o caso bom é pior que nenhum
+    # (§12.34).
+    [ -f "$1" ] || return 1
+    _magic=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//')
+    [ "$_magic" = "7f 45 4c 46" ] || return 1
+    _classe=$(od -An -tx1 -j4 -N1 "$1" 2>/dev/null | tr -d ' \n')
+    [ "$_classe" = "02" ] || return 1          # ELFCLASS64
+    _maquina=$(od -An -tx1 -j18 -N2 "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//')
+    [ "$_maquina" = "b7 00" ] || return 1      # EM_AARCH64, little-endian
+    return 0
+}
+
+# ── 2. os assets ────────────────────────────────────────────────────────────
+tem_assets() {
+    # O menu do PPSSPP usa a fonte e os ícones de `assets/`. Sem eles ele abre,
+    # o jogo pode rodar, e **o texto da interface não aparece** — a mesma forma
+    # do §12.15: nó que existe e não funciona é pior que ausente.
+    [ -d "$RAIZ/assets" ] || return 1
+    [ -n "$(ls -A "$RAIZ/assets" 2>/dev/null)" ] || return 1
+    # A fonte é a que o menu usa para desenhar texto.
+    [ -f "$RAIZ/assets/Roboto-Regular.ttf" ] || [ -f "$RAIZ/assets/linLibertine_R.ttf" ] || \
+        ls "$RAIZ/assets"/*.ttf >/dev/null 2>&1 || return 1
+    return 0
+}
+
+# ── 3. o /user está montado? ────────────────────────────────────────────────
+user_e_particao() {
+    # `mountinfo` tem DOIS campos "/" (root e mount point) e o device é o $3 —
+    # o ponto de montagem é o $5. Ler o $2 (o formato do `/proc/mounts`) nunca
+    # casa, e a função devolveria "não montado" sempre (medido em 01/12/2026).
+    awk -v alvo="$USERDIR" '
+        $5 == alvo { achou = 1 }
+        END { exit(achou ? 0 : 1) }
+    ' "$PROC_DIR/self/mountinfo" 2>/dev/null
+}
+
+instalar() {
+    _pacote="${1:-}"
+    [ -n "$_pacote" ] || { aviso "uso: giochi-psp --instalar <arquivo.tar.gz>"; return 2; }
+    [ -f "$_pacote" ] || { aviso "não achei $_pacote"; return 1; }
+
+    # sha256 ao lado do pacote. Sem ele não há como provar integridade, e um
+    # tarball truncado extrai pela metade e deixa o PPSSPP "instalado" sem
+    # binário — o pior estado, porque o status diz que está lá.
+    if [ -f "$_pacote.sha256" ]; then
+        _esperado=$(sed -n 's/^\([0-9a-f]\{64\}\).*/\1/p' "$_pacote.sha256" | head -n 1)
+        _obtido=$(sha256sum "$_pacote" 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$_esperado" ] && [ "$_esperado" != "$_obtido" ]; then
+            aviso "sha256 NÃO confere para $_pacote"
+            aviso "  esperado: $_esperado"
+            aviso "  obtido:   $_obtido"
+            return 1
+        fi
+        [ -n "$_esperado" ] && ok "sha256 confere"
+    else
+        aviso "sem $_pacote.sha256 — não consigo provar a integridade"
+    fi
+
+    # O aviso do /user vem ANTES de escrever: instalar com a p3 não montada põe
+    # o jogo no rootfs, onde ele some ao regravar a imagem.
+    if ! user_e_particao; then
+        aviso "$USERDIR NÃO é uma partição montada — a instalação vai para o rootfs"
+        aviso "e some quando a imagem for regravada. Monte o cartão de dados antes:"
+        aviso "  /etc/init.d/S20userdata start"
+        return 1
+    fi
+
+    mkdir -p "$USERDIR" 2>/dev/null || true
+    if ! tar -C "$USERDIR" -xzf "$_pacote"; then
+        aviso "a extração falhou"; return 1
+    fi
+    existe_bin || { aviso "extraiu, mas $BIN não existe ou não é executável"; return 1; }
+    if ! e_elf_aarch64 "$BIN"; then
+        aviso "$BIN não é ELF aarch64 — o pacote é de outra arquitetura"
+        return 1
+    fi
+    ok "instalado em $RAIZ"
+    preparar_pastas
+    mostrar_status
+}
+
+preparar_pastas() {
+    for _d in "$JOGOS" "$CFG_DIR" "$SAVE_DIR" "$MEM_DIR"; do
+        mkdir -p "$_d" 2>/dev/null || true
+    done
+}
+
+# ── run ─────────────────────────────────────────────────────────────────────
+# Quem segura o card0: o PPSSPP abre EGL/KMS e precisa do DRM livre. A mensagem
+# dele quando perde a corrida cita o modo de vídeo, não o processo (§12.89).
+donos_do_drm() {
+    _d=""
+    for _p in "$PROC_DIR"/[0-9]*; do
+        _q=${_p##*/}
+        [ "$_q" = "$$" ] && continue
+        for _f in "$_p"/fd/*; do
+            case "$(readlink "$_f" 2>/dev/null)" in
+                *dri/card0) _d="$_d $_q"; break ;;
+            esac
+        done
+    done
+    printf '%s' "$_d"
+}
+
+rodar() {
+    _jogo="${1:-}"
+    existe_bin || { aviso "o PPSSPP não está instalado (rode --instalar)"; return 1; }
+    tem_assets || {
+        aviso "sem assets em $RAIZ/assets — o MENU fica sem texto"
+        aviso "  o pacote do ppsspp-build.sh já traz; reinstale com --instalar"
+        return 1
+    }
+    [ -n "$_jogo" ] || { aviso "uso: giochi-psp --rodar <jogo.iso>"; return 2; }
+    # Caminho relativo é procurado em /user/ppsspp/jogos: o usuário digita o
+    # nome do arquivo, não o caminho inteiro.
+    case "$_jogo" in
+        /*) ;;
+        *)  _jogo="$JOGOS/$_jogo" ;;
+    esac
+    [ -f "$_jogo" ] || { aviso "não achei o jogo: $_jogo"; return 1; }
+
+    mkdir -p "$CAIXA" 2>/dev/null || true
+    _donos=$(donos_do_drm)
+    [ -n "$_donos" ] && {
+        aviso "o card0 já está aberto por:$_donos"
+        aviso "o PPSSPP precisa do DRM livre; se for órfão: kill <pid>"
+    }
+
+    printf '\n=== %s giochi-psp --rodar %s\n' \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$_jogo" >>"$LOG"
+
+    # ## `HOME`, e **não** `--config` / `--save-data` / `--memstick`
+    #
+    # Medido no X55 em 05/12/2026: este build **não tem essas três opções**. O
+    # `--help` do binário lista `--state`, `--appendconfig`, `--log`, `--xres`…
+    # e mais nada de config. Passá-las não dá erro: o argumento desconhecido
+    # sobra como `[FILE]` (que o uso descreve como "ISO image"), o PPSSPP tenta
+    # abrir `/user/ppsspp/config` como se fosse um jogo, e sai com
+    # `Leaving main` — que parece "fechou sozinho".
+    #
+    # O mecanismo no Linux é `$HOME`: o PPSSPP monta `$HOME/.config/ppsspp`.
+    # Sem isto ele usa `/root/.config`, que fica na partição do SISTEMA e some
+    # quando a imagem é regravada. Com `HOME=$RAIZ`, tudo vai para
+    # `/user/ppsspp/.config/ppsspp/` — config, `PSP/SYSTEM`, saves.
+    #
+    # Verificado no aparelho com esta linha: `PPSSPPSDL` aparece em
+    # `/sys/kernel/debug/dri/0/clients` como **master**, com 6 fds em /dev/dri.
+    #
+    # O filho vai em background com `wait` + `trap`: em primeiro plano o trap
+    # não roda enquanto ele executa, e o script morrendo no TERM deixa o
+    # PPSSPP órfão **segurando o DRM** — a execução seguinte então falha com
+    # "Error when switching mode" (§12.89, a mesma forma).
+    # O `cd` não é cosmético: o PPSSPP resolve os assets por um prefixo VFS
+    # **relativo** (`assets`), então rodar de outro diretório dá
+    #
+    #   Failed to read file 'font_atlas.zim'
+    #   Failed to generate UI atlas!
+    #   Failed to load font_atlas.meta - graphics may be broken
+    #
+    # — medido no X55 em 05/12/2026: 2918 linhas de erro e a interface sem os
+    # glifos. A partir de `$RAIZ`, `assets/font_atlas.zim` resolve.
+    cd "$RAIZ" || { aviso "não consegui entrar em $RAIZ"; return 1; }
+
+    # `SDL_GAMECONTROLLERCONFIG` é exportado aqui também, e não só pelo
+    # `giochi-init`: quem chama o `giochi-psp` por SSH não é filho dele, e sem a
+    # variável o SDL monta o mapa automático — `a:b0` (BTN_SOUTH), quando a
+    # convenção do projeto é `a:b1` (BTN_EAST, §12.74). O jogo funciona e o
+    # botão A faz o que o B devia: o pior tipo, porque não há erro nenhum.
+    if [ -z "${SDL_GAMECONTROLLERCONFIG:-}" ] && [ -f "$SDL_DB" ]; then
+        SDL_GAMECONTROLLERCONFIG="$(grep -v '^[[:space:]]*#' "$SDL_DB" | grep -v '^[[:space:]]*$')"
+        export SDL_GAMECONTROLLERCONFIG
+    fi
+
+    HOME="$RAIZ" "$BIN" "$_jogo" >>"$LOG" 2>&1 &
+    _pid=$!
+    trap 'kill "$_pid" 2>/dev/null' TERM INT HUP
+    if [ "${GIOCHI_PSP_VERBOSO:-0}" = "1" ]; then
+        tail -n +1 -f "$LOG" 2>/dev/null & _tail=$!
+        wait "$_pid"; _rc=$?
+        kill "$_tail" 2>/dev/null
+    else
+        wait "$_pid"; _rc=$?
+    fi
+    trap - TERM INT HUP
+
+    # 130/143 é SIGTERM/SIGINT: quem encerrou foi alguém. Despejar a cauda a
+    # cada Ctrl-C ensina a ignorar o log (§12.45).
+    case "$_rc" in
+        0|130|143) ;;
+        *)
+            aviso "o PPSSPP saiu com $_rc — últimas linhas de $LOG:"
+            tail -n 15 "$LOG" >&2 ;;
+    esac
+    return $_rc
+}
+
+# ── status ──────────────────────────────────────────────────────────────────
+mostrar_status() {
+    _falhas=0
+    echo "PPSSPP"
+    if existe_bin; then
+        # `wc -c` e não `stat`: nesta imagem o applet `stat` do busybox está
+        # desligado (`stat: not found`, medido em 05/12/2026), e a versão com
+        # `stat` imprimia "()" — vazio, sem erro.
+        ok "binário: $BIN ($(_tam_kib "$BIN"))"
+        if e_elf_aarch64 "$BIN"; then
+            ok "arquitetura: ELF aarch64"
+        else
+            aviso "$BIN NÃO é ELF aarch64 — o aparelho vai recusar com 'Exec format error'"
+            _falhas=$((_falhas + 1))
+        fi
+    else
+        aviso "não instalado (esperado em $BIN)"
+        aviso "  instale com: giochi-psp --instalar <pacote.tar.gz>"
+        _falhas=$((_falhas + 1))
+    fi
+
+    if tem_assets; then
+        ok "assets: $(ls -1 "$RAIZ/assets" 2>/dev/null | wc -l | tr -d ' ') arquivo(s)"
+    else
+        # A consequência primeiro: quem lê "sem assets" pensa em arte, e o que
+        # falta é a fonte — o menu abre sem uma letra.
+        aviso "sem assets em $RAIZ/assets — o MENU abre sem texto nenhum"
+        _falhas=$((_falhas + 1))
+    fi
+
+    if user_e_particao; then
+        ok "$USERDIR é partição (o jogo e os saves sobrevivem a regravar)"
+    else
+        aviso "$USERDIR NÃO é partição montada — saves ficam no rootfs e somem"
+        aviso "  monte o cartão de dados: /etc/init.d/S20userdata start"
+        _falhas=$((_falhas + 1))
+    fi
+
+    if [ -d "$CFG_DIR" ]; then
+        ok "config e saves em $CFG_DIR (dentro de /user)"
+    else
+        echo "       config: ainda não criado (o PPSSPP cria no primeiro jogo)"
+    fi
+
+    _n=$(ls -1 "$JOGOS"/*.iso "$JOGOS"/*.cso "$JOGOS"/*.ISO "$JOGOS"/*.CSO 2>/dev/null | wc -l | tr -d ' ')
+    ok "jogos em $JOGOS: ${_n:-0}"
+
+    # O FUSE só é necessário para o AppImage. Se alguém instalou por lá, o
+    # status tem de dizer por que ele não abre (§12.43).
+    if [ -f "$RAIZ/AppRun" ] || ls "$RAIZ"/*.AppImage >/dev/null 2>&1; then
+        if [ -e /dev/fuse ]; then
+            ok "AppImage detectado, e /dev/fuse existe"
+        else
+            aviso "AppImage detectado mas /dev/fuse NÃO existe — ele não abre"
+            aviso "  o S14fuse devia tê-lo criado: modprobe fuse && ls /dev/fuse"
+        fi
+    fi
+
+    if [ -f "$LOG" ]; then
+        ok "log: $LOG ($(wc -l <"$LOG" 2>/dev/null | tr -d ' ') linha(s))"
+    else
+        echo "       log: ainda não há ($LOG)"
+    fi
+
+    echo
+    if [ "$_falhas" -eq 0 ]; then
+        echo "estado: pronto"
+        return 0
+    fi
+    echo "estado: $_falhas problema(s)"
+    return 1
+}
+
+listar_jogos() {
+    [ -d "$JOGOS" ] || { aviso "sem a pasta de jogos: $JOGOS"; return 1; }
+    _n=0
+    for _f in "$JOGOS"/*.iso "$JOGOS"/*.cso "$JOGOS"/*.ISO "$JOGOS"/*.CSO; do
+        [ -f "$_f" ] || continue
+        _n=$((_n + 1))
+        printf '  %-40s %s\n' "${_f##*/}" "$(_tam_mib "$_f")"
+    done
+    [ "$_n" -eq 0 ] && echo "  (nenhum) — copie os .iso/.cso do jogo para $JOGOS"
+    return 0
+}
+
+mostrar_log() {
+    [ -f "$LOG" ] || { aviso "sem log em $LOG (nada rodou ainda)"; return 1; }
+    if [ "${1:-}" = "--seguir" ]; then
+        tail -f "$LOG"
+        return 0
+    fi
+    # Agrupa repetição por assinatura, a mesma regra do `giochi-retro --log`:
+    # comprimir laço sem esconder o que apareceu uma vez.
+    awk '
+      function assinatura(l,   s) {
+          s = l
+          sub(/^\[[^]]*\] */, "", s)
+          gsub(/[0-9]+/, "N", s)
+          return s
+      }
+      {
+          a = assinatura($0)
+          if (a == anterior) { repeticoes++; ultima = $0; next }
+          if (repeticoes > 0 && repeticoes >= 2)
+              printf "    ... %d linha(s) no mesmo padrao ...\n", repeticoes
+          else if (repeticoes == 1)
+              print anterior_linha
+          anterior = a; anterior_linha = $0; repeticoes = 0
+          print
+      }
+      END {
+          if (repeticoes > 0 && repeticoes >= 2)
+              printf "    ... %d linha(s) no mesmo padrao ...\n", repeticoes
+          else if (repeticoes == 1)
+              print anterior_linha
+      }' "$LOG"
+}
+
+case "${1:-}" in
+    ""|--status|-s) mostrar_status; exit $? ;;
+    --instalar) shift; instalar "${1:-}"; exit $? ;;
+    --rodar) shift; rodar "${1:-}"; exit $? ;;
+    --jogos) listar_jogos; exit $? ;;
+    --log)
+        shift
+        mostrar_log "${1:-}"
+        exit $? ;;
+    --help|-h)
+        awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+             /^# giochi-system:help:end$/   { exit }
+             dentro                         { sub(/^# ?/, ""); print }' "$0"
+        exit 0 ;;
+    *)
+        aviso "opção desconhecida: $1"
+        echo "use --help" >&2
+        exit 2 ;;
+esac

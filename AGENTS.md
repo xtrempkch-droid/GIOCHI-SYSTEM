@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **878/878 + 1 skip**, 83 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **896/896 + 1 skip**, 84 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 878 testes + 1 skip
+node tests/run-all.mjs                          # 896 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **878/878 + 1 skip**, em **83 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **896/896 + 1 skip**, em **84 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -7068,6 +7068,260 @@ consequência, índice derivado (com o sysfs sintético dos **seis** `event*` e
 **três** `js` do X55), enums do SDL e não códigos evdev, idempotência do bloco
 com remoção do `input_player1_*` órfão, os dois layouts de core, e a separação
 `jsN` × índice na mensagem.
+
+### 12.90 O PPSSPP, pré-pronto e desativado — e as oito armadilhas do caminho
+
+Pedido do dono do projeto em 05/12/2026: *"queria deixar pré-pronto e desativado,
+para que quando o sistema estiver pronto de verdade seja só liberar de forma
+simples"*. A avaliação de 26/11 (§41) dizia "não existe"; agora existe, e
+**continua fora da imagem** — é GPL-2.0-or-later (§15).
+
+| Peça | O que faz |
+| --- | --- |
+| `scripts/ppsspp-build.sh` | compila contra o sysroot do Buildroot, fixa fonte + sha256, confere as NEEDED, empacota |
+| `giochi-psp` (overlay comum) | `--instalar` (com sha256), `--status`, `--jogos`, `--log`, `--rodar` |
+| pacote | 20 MB (binário 20,6 MB + 22 MB de `assets`) |
+| imagem | **nada muda** — nenhum fragmento, defconfig ou script de build o invoca |
+
+O "desativado" é verificado por **dois** testes, um de cada lado: nenhuma
+configuração cita PPSSPP (§15) e nenhum script do build o invoca. Ligar exige
+mexer nos dois, de propósito.
+
+#### As oito armadilhas, todas medidas no caminho
+
+Nenhuma aparece numa leitura, e todas custaram uma rodada de configure ou de
+build:
+
+| # | Sintoma | Causa | Correção |
+| --- | --- | --- | --- |
+| 1 | `Could NOT find FFmpeg` | `USE_FFMPEG` é `ON` por padrão, e a imagem não tem ffmpeg (GPL) | `-DUSE_FFMPEG=OFF` |
+| 2 | `target "native" links to SDL2_ttf::SDL2_ttf but the target was not found` | o `sdl2_ttf-config.cmake` do sysroot faz `EXISTS("/usr/lib/libSDL2_ttf.so")` — **caminho absoluto do host** — e declara `FOUND TRUE` incondicionalmente | `-DCMAKE_DISABLE_FIND_PACKAGE_SDL2_ttf=ON` → o plano B do PPSSPP (`pkg_check_modules`) resolve |
+| 3 | `'XOpenDisplay' was not declared` | o `#else` do `EGL_Open` chama X11 **sem guarda** | `-DUSING_EGL=OFF` |
+| 4 | abre e morre em `EGL_BAD_NATIVE_WINDOW` | com `USING_FBDEV` ele passa `window = nullptr` ao `eglCreateWindowSurface`, que só o EGL do blob da Mali aceita | idem — o contexto vem do SDL (`SDL_GL_CreateContext`/`SwapWindow`), o caminho do launcher |
+| 5 | abre e sai com `Leaving main`, **sem erro** | `--config`/`--save-data`/`--memstick` **não existem** neste build; o argumento sobra como `[FILE]` e ele tenta abrir a pasta como jogo | `HOME=$RAIZ` |
+| 6 | `Failed to read 'font_atlas.zim'` + `Failed to generate UI atlas!` (2918 linhas) | os assets são prefixo VFS **relativo** (`assets`) | `cd "$RAIZ"` antes de lançar |
+| 7 | `stat: not found` | **o applet do busybox está desligado nesta imagem** | `wc -c` e `[ -e ]` |
+| 8 | `e_machine` lido no byte errado | o byte 4 do ELF é `EI_CLASS`; `e_machine` é 2 bytes no **offset 18** (`b7 00`) | ler `-j18 -N2` |
+
+Os dois últimos são da classe do §12.30 (§12.34, §12.46, §12.81): a ferramenta
+respondeu, e a resposta foi lida errado. O **7** é o pior deles, e já estava em
+produção: o `S05input` da overlay comum concluía *"event0 ainda não existe —
+controle não registrado"* num aparelho com **6** `event*`, e saía antes do
+`chgrp` — ficava inerte em todo boot, sem uma linha de erro. Medido no X55
+depois da correção: `input: 6 nó(s) /dev/input/event* com grupo input e modo
+0640`.
+
+O **8** é o mais instrutivo: a primeira versão do `giochi-psp` exigia
+`7f 45 4c 46 b7` nos 5 primeiros bytes e **recusou o binário certo** com "o
+pacote é de outra arquitetura". Um teste que reprova o caso bom é pior que
+nenhum (§12.34) — e o que o pegou foi o aparelho, não o desktop.
+
+#### O gate das opções do CMake, que fecha a classe do §12.1
+
+O CMake aceita `-DFOO=ON` de variável que não existe, grava `UNINITIALIZED` no
+cache e segue. Foi assim que `-DENABLE_EGL=ON`, `-DUSING_WAYLAND=OFF` e
+`-DUSE_SYSTEM_ZLIB=ON` (três nomes que eu escrevi de memória) passariam sem
+ligar nada. O script agora lê o `CMakeCache.txt` e **falha** quando alguma opção
+pedida ficou órfã:
+
+```text
+ERRO: opção(ões) que o CMake do PPSSPP NÃO conhece: ENABLE_EGL(UNINITIALIZED)
+      O CMake aceita -D desconhecido em silêncio e grava UNINITIALIZED.
+```
+
+É a §12.1 aplicada a argumento de build: o build fica verde e a feature fica
+desligada.
+
+#### O que roda, medido no X55 em 05/12/2026
+
+Com o DRM liberado, `PPSSPPSDL` aparece em `/sys/kernel/debug/dri/0/clients`
+como **master** (`master y`, `a y`), com 6 fds em `/dev/dri` — desenha. E com um
+arquivo falso em `jogos/`, ele chega ao fim do caminho: `Not a PSP game`,
+`ISO looks bogus`, **22 linhas de log e zero erro de asset**.
+
+O que **não** foi medido: um jogo de PSP de verdade, e portanto o **fps** num
+Cortex-A35. É a lacuna que decide o produto, e ela continua aberta (§5 do
+`docs/evaluacao-ppsspp.md`).
+
+#### Um jogo de verdade rodando, e a medição que quase mentiu (05/12/2026)
+
+Dois ISOs reais depois, o X55 deu o número que faltava — mas só depois de eu
+**refazer** a conta.
+
+**A medição errada:** comparar o timestamp do log do PPSSPP com o relógio de
+parede. Dá ~100% em qualquer jogo, sempre, porque `GetCurrentTimeFormatted`
+(`Common/TimeUtil.cpp`) usa **`CLOCK_REALTIME`**: o log carimba a hora real, não
+o tempo emulado. Dividir uma pela outra é tautologia com cara de resultado —
+a mesma família do §12.35 (o BMP prova o conteúdo, não a posição).
+
+**A medição que vale** é outra pergunta: **quantos vblanks o jogo pediu por
+segundo de parede**. Um jogo a 60 fps chama `sceDisplayWaitVblankStart` 60 vezes
+por segundo.
+
+```text
+tekken8.cso   922 vblanks em 15,5 s = 59,5/s
+              janelas seguintes: 59,4 · 59,3 · 59,2 · 59,3 · 59,4
+              120 draws/s
+mhp3rd.iso    854 sceDisplaySetFrameBuf e ZERO sceDisplayWaitVblankStart
+```
+
+Ou seja: no X55 (A55 + G52) o PPSSPP **entrega 60 fps** num jogo de corrida de
+PSP. A pergunta de produto do §5 está respondida para o X55; o R35S (A35 + G31)
+continua sem medição, e é o pior caso.
+
+E o `mhp3rd` é o caso que ensina: "0 fps" ali seria **falso negativo** (§12.34)
+— o jogo não espera vblank, ele troca o framebuffer e segue. As duas perguntas
+são diferentes, e a resposta de uma não responde a outra.
+
+#### A tela verde do `mhp3rd`: o que está medido, e o que é hipótese
+
+O relato do dono do projeto foi *"o monster a tela ficou verde"*. Medido no log
+de 292 622 linhas de uma execução de 5 min:
+
+```text
+SCEDISP   Setting latched framebuffer 04000000 / 04044000   1878 vezes
+FRAMEBUF  Display disabled, displaying only black              9 vezes
+G3D       NotifyDisplayResized: 721x1281
+LOADER    Importing Module sceMpeg ...   (5008 linhas)
+BACKEND   GraphicsBackend = 0 (OPENGL) · InternalResolution = 1
+```
+
+O jogo **roda**: aloca os dois framebuffers de 480x272 e os alterna 1878 vezes.
+As três primeiras suspeitas caíram por medição — não é travamento, não é backend
+errado, não é resolução. `GraphicsBackend = 0`, `InternalResolution = 1`,
+`SoftwareRenderer = False` são os valores **corretos** no `ppsspp.ini`.
+
+Sobram duas hipóteses, e o teste de cada uma está no §4-B do
+`docs/evaluacao-ppsspp.md`: **cutscene `sceMpeg`** (o jogo abre com vídeo AVC, e
+YUV→RGB errado no GLES dá verde clássico) ou **framebuffer não limpo** sendo
+escaneado. O que **não** se faz é trocar config por tentativa: os valores são
+medição, e mexer neles esconde a causa (§12.68).
+
+#### O N64 do RetroArch: quatro consoles OK no buildbot, e o N64 resolvido à parte
+
+Com internet no aparelho, sete cores baixados pelo próprio `giochi-retro
+--cores`, e quatro consoles abrindo jogos de verdade do pack: **NES 256x224,
+GBA 240x160, NDS 256x384, Genesis 256x192**.
+
+O **N64** falha nos **dois** cores do buildbot:
+
+| Core | Erro medido |
+| --- | --- |
+| `mupen64plus_next` | `libGL.so.1: cannot open shared object file` — GLideN64 quer **GL de desktop** |
+| `parallel_n64` | `SET_HW_RENDER: Dynamic request HW context failed` + *"the video driver refused both OpenGL and Vulkan"* |
+
+A imagem entrega **GLES/EGL** (panfrost, §15), não `libGL`. Entrar Mesa de
+desktop (com GLX/X11) num aparelho de 1–2 GB para servir a **um** core é o
+oposto da regra do §12.31 — que vale para **hardware** do usuário, não para
+biblioteca que só um emulador pede.
+
+**O N64 funciona com um core compilado aqui**: o fonte do `parallel-n64` já tem
+o caminho GLES3, e o que faltava era `GLES=1 GLES3=1` no `make`. Ver §12.91 e
+`scripts/parallel-n64-gles-build.sh` — não foi preciso fork.
+
+### 12.91 O N64 não precisava de fork: o suporte GLES estava no fonte, desligado
+
+O último item do pack de ROMs (§12.90) era o **N64**, e o pedido do dono do
+projeto foi *"acredito que possamos fazer um fork e adicionar suporte ao gles"*.
+**Não era preciso fork, e a diferença custou 15 minutos em vez de uma sessão.**
+
+O que estava medido antes (`docs/retroarch.md` §10):
+
+```text
+mupen64plus_next  ->  libGL.so.1: cannot open shared object file
+parallel_n64      ->  SET_HW_RENDER: Dynamic request HW context failed
+                      "the video driver refused both OpenGL and Vulkan"
+```
+
+A leitura óbvia é "o core não sabe GLES, então há que escrever". Lido o fonte,
+**ele sabe** — e o `Makefile.common` do projeto diz isso em letras:
+
+```text
+Makefile.common:36  "GLideN64 needs OpenGL 3.3 Core or OpenGL ES 3.x ...
+                     GLES3=1 selects the GLES 3.x path below and does
+                     satisfy GLideN64, so it is left enabled"
+Makefile.common:752 ifeq ($(GLES3),1)
+                       GLFLAGS += -DHAVE_OPENGLES -DHAVE_OPENGLES3
+                       SOURCES_C += glsym/glsym_es3.c
+glsm.c:3378         #ifdef HAVE_OPENGLES3
+                       hw_render.context_type = RETRO_HW_CONTEXT_OPENGLES3
+```
+
+E do nosso lado o RetroArch **aceita** ES3 e recusa GL de desktop
+(`runloop.c:827`). Ou seja: as duas metades existiam e ninguém tinha ligado o
+interruptor. É o §12.16 pela quinta vez — "não existe" e "existe desligado" dão o
+mesmo sintoma, e a diferença muda a correção de **um fork** para **duas flags**.
+
+#### As flags, e a combinação que engana
+
+| Flag | O que faz | O que acontece sem ela |
+| --- | --- | --- |
+| `GLES=1` | `GL_LIB := -lGLESv2` (`Makefile:936`) | o link procura `-lGL` e falha |
+| `GLES3=1` | `-DHAVE_OPENGLES3`, `glsym_es3.c`, contexto ES3 | pede contexto de desktop e o RetroArch recusa |
+| as duas **juntas** | GLideN64 **habilitado** | `GLES=1` sozinho **desliga** o GLideN64 (`Makefile.common:38-41`) |
+
+O último é o que engana: `GLES=1` sem `GLES3=1` compila, linka e empacota — e o
+core fica **sem plugin de vídeo que funcione**, porque o GLideN64 é o único que
+compila no modo GLES. Build verde, jogo sem imagem: a classe exata do §12.1.
+
+#### Três armadilhas medidas no caminho
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| `fatal error: GL/glcorearb.h: No such file` | `GLFunctions.h:24` inclui `<GL/glcorearb.h>`, que mora em `src/inc/GL/`; a regra de compilação (`Makefile:1227`) só passa `-I…/src`. No desktop o header vem do **sistema** | `CPPFLAGS=-I…/src/inc` |
+| `error: unknown type name 'ptrdiff_t'` | com `HAVE_OPENGLES3` o `#include <GL/gl.h>` do sistema é **pulado** de propósito, e era ele que trazia `stddef.h` para o `glext.h` do pacote | `-include stddef.h` |
+| `cannot find -lc` no link | o Makefile linka com `$(LD)` (`:1171`) e o `environment-setup` do Buildroot exporta `LD=aarch64-…-ld`, o **linker puro** | `LD="$CC"` |
+
+As duas primeiras vão por **`CPPFLAGS`**, e não por `CFLAGS`: variável vinda da
+linha de comando **anula** todo `CFLAGS +=` do Makefile (semântica do GNU make),
+inclusive o `-DHAVE_OPENGLES3` — o build sairia verde pedindo contexto de
+desktop, que é o defeito original de volta e sem uma linha de aviso. É o mesmo
+raciocínio do `override` no §12.7, do lado oposto.
+
+#### Os gates, e por que nenhum lê o log
+
+O `make` é incremental: um build retomado **não recompila nada**, o log não tem a
+flag, e um gate que grepa o log reprovaria um artefato correto (§12.34). As
+provas são do artefato:
+
+1. `libretro/glsym/glsym_es3.o` existe — o wrapper GLES3 foi compilado;
+2. o `.so` tem **≥ 10 símbolos `gliden64`** — é procurar a flag pelo resultado
+   dela, porque é o `GLES3=1` que mantém o plugin ligado;
+3. `NEEDED` tem `libGLESv2` e **não** tem `libGL` — a imagem tem a primeira e não
+   a segunda, e é isso que decide se abre no aparelho;
+4. cada `NEEDED` existe no `target/`, conferida **uma por diretório** (§12.34);
+5. ABI nos offsets certos: classe no byte 4, `e_machine` no 18 (`b700`).
+
+#### Medido no X55 em 05/12/2026
+
+```text
+[INFO] [HW] Requesting OpenGLES3 context.            ← o que o nosso RA aceita
+[INFO] [Core] Geometry: 640x480, FPS: 60.02
+[INFO] [GLCore] Renderer: Mali-G52 r1 (Panfrost).
+[INFO] [Video] Using HW render, OpenGL driver forced.
+[INFO] [GLCore] Initializing HW render (1024x1024).
+
+Super Mario 64:  GPU 200 MHz ocioso -> 400 MHz jogando · CPU 86% de 1 núcleo
+Star Fox 64:     vivo aos 14 s · GPU 800 MHz (o teto) · 0 erro de vídeo
+```
+
+O único erro que sobra nos dois é `snd_seq_open failed` (MIDI), que a imagem não
+tem e não afeta nada.
+
+O que **não** foi medido: desempenho em cena cheia e save state carregado. O que
+está provado é que abre, pede ES3, inicializa o HW render no panfrost e enche a
+GPU.
+
+#### O que continua valendo do §12.90
+
+O core é **GPL-2.0-or-later**, como o PPSSPP: ele **não entra na imagem**. O
+pacote é `out/n64/parallel-n64-gles-aarch64-r1.tar.gz` (2,4 MB) e vai para
+`/user/retroarch/cores/`. `tests/n64-gles.test.mjs` (8 casos) reprova qualquer
+`BR2_PACKAGE_*` que tente trazê-lo pela porta dos fundos.
+
+E o `mupen64plus_next` do buildbot continua não servindo: ele exige `libGL` de
+desktop, e entrar Mesa com GLX/X11 num aparelho de 1–2 GB para servir a um core
+é o oposto da regra do §12.31.
 
 ## 13. Aparelhos
 
