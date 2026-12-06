@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **943/943 + 1 skip**, 88 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **949/949 + 1 skip**, 88 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **943/943 + 1 skip**, em **88 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **949/949 + 1 skip**, em **88 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -611,7 +611,7 @@ ficaram fora da contagem.
 | `tests/fdt.test.mjs` | 11 | parse de DTB, gpio-keys, adc-joystick, `buttons.map`, truncado/ inválido |
 | `tests/cmdline.test.mjs` | 12 | cmdline da X55 idêntica à que bootou, console sem baud, `fbconRotate:0` ≠ ausente, `video=`, recusa de campo desconhecido |
 | `tests/drm-orientation.test.mjs` | 7 | a sonda das quatro fontes (§12.88, issue #22): a property DRM lida pelo nome de ABI, a enumeração nos ângulos certos (`left side up` = 270, invertida gira para o lado errado), o `rotation` do DT em **big-endian**, as três comparações com status ≠ 0, a cmdline só como aviso, o `--sysroot` obrigatório, e `fb0/rotate` **proibido** como fonte |
-| `tests/rotacao-dt.test.mjs` | 14 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**, e DTB declarado que não existe **falha** em vez de pular o contrato em silêncio); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
+| `tests/rotacao-dt.test.mjs` | 17 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**, e DTB declarado que não existe **falha** em vez de pular o contrato em silêncio); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
 | `tests/device-x35h.test.mjs` | 10 | identidade do aparelho: DTS próprio, ST7703 e não HX8394, sem rádio, patches existem, DTS herda o da X55, 16 botões sem `BTN_MODE` |
 | `tests/buttons-map.test.mjs` | 6 | mapa parseável, sem duplicata, 16 obrigatórios, exatamente 1 `OPCIONAL` (o `BTN_MODE`) |
 | `tests/prepare-config.test.mjs` | 10 | caminho com espaço recusado, fragmentos anexados, senha, e a **classe das seis listas**: cada uma que o defconfig declara é acrescentada e não substituída (§12.96) |
@@ -625,7 +625,7 @@ ficaram fora da contagem.
 | `tests/sdl2-rotacao-kmsdrm.test.mjs` | 13 | a tela do X55 em retrato (§12.95): o patch toca os três arquivos do backend, a **detecção é pela propriedade DRM** (não por lista de aparelhos), as guardas `panel_rotation != 0` (R35S/X35H intactos), o **FBO no `CreateContext`** (o SDL não chama MakeCurrent), o **VBO** (Mesa recusa client-side arrays), `glGetProgramiv` e não `glGetShaderiv`, e a fórmula de 270/180 derivada da captura do console |
 | `tests/base-system.test.mjs` | 19 | contrato do sistema base: udhcpd, RNDIS (não ECM), `os_desc` completo, `PermitRootLogin`/`UseDNS`, dropbear ausente, recusa de build com pacote removido |
 | `tests/post-build-harfbuzz.test.mjs` | 5 | o gate do harfbuzz roda no `EXTRA_ENV` REAL do Buildroot (sem nenhum `BR2_*`); reprova biblioteca presente + `sdl2_ttf` sem ela, e aceita "não pediu" |
-| `tests/flash-guards.test.mjs` | 4 | a classe inteira: `flash-sd.sh` **e** `flash-dd.sh` recusam o disco de `/` e `/boot`, antes do `dd` |
+| `tests/flash-guards.test.mjs` | 6 | a classe inteira: `flash-sd.sh` **e** `flash-dd.sh` recusam o disco de `/` e `/boot`, antes do `dd` |
 | `tests/ci-cache-e-sd-image.test.mjs` | 6 | cache do CI salva o `BR2_DL_DIR` que o script usa (`.cache/dl`), docs batem, e `make-sd-image.sh` não tem DTB de reserva de outro aparelho |
 | `tests/build-device-vars.test.mjs` | 7 | variável não atribuída aborta o build; o estado de patches/fragmento roda de verdade, inclusive com patch ausente (falha alto, não em silêncio) |
 | `tests/serial-login-path.test.mjs` | 3 | o caminho de recuperação de login do `serial-push-blob.py` (`str`/`bytes`), executado com um `serial` falso — o caminho que só roda quando o console NÃO está no shell |
@@ -3246,7 +3246,7 @@ Testes novos, e o que cada um prende:
 | Arquivo | Testes | Prende |
 | --- | --- | --- |
 | `tests/post-build-harfbuzz.test.mjs` | 5 | o gate roda no `EXTRA_ENV` **real** (sem `BR2_*`) e reprova o caso que motiva |
-| `tests/flash-guards.test.mjs` | 4 | os **dois** scripts recusam o disco de `/` e `/boot`, antes do `dd` |
+| `tests/flash-guards.test.mjs` | 6 | os **dois** scripts recusam o disco de `/` e `/boot`, antes do `dd` |
 | `tests/ci-cache-e-sd-image.test.mjs` | 6 | o cache do CI é o caminho que o script escreve; `make-sd-image.sh` sem DTB de reserva |
 | `tests/build-device-vars.test.mjs` | 8 (era 5) | estado de patches executa de verdade, inclusive com patch ausente; `out/` limpo só depois do `make` |
 | `tests/rk3326-legacy-boot.test.mjs` | 18 (era 17) | inclui o nome do alvo `uboot-dirclean` e o estado de `uboot.fragment` + `uboot-patches/` |
@@ -8031,6 +8031,184 @@ A lição que fica, e é a terceira vez que ela aparece em `prepare-config`: **o
 que o defconfig declara é entrada, não default.** A regra do §7 do AGENTS
 (post-build/post-image) vale para toda variável de lista — e a lista das
 variáveis de lista se lê no `Config.in`, não no nome delas.
+
+### 12.97 O patch girou a tela e **quebrou os cinco apps que já giravam**
+
+O §12.95 fez o toolkit girar. Todos os apps deste ecossistema decidem a rotação
+**antes** de olhar a janela, e a primeira fonte que consultam é o
+`GIOCHI_ROTATE` que o `giochi-init` exporta a partir de `/etc/giochi/rotacao`.
+Com o `libSDL2` girando, os dois giros somam: **180° fora** — a interface de
+cabeça para baixo, e ninguém tem como adivinhar por quê.
+
+Medido no código de cada um (somente leitura, §2-A):
+
+| Consumidor | Onde decide | Precedência |
+| --- | --- | --- |
+| launcher | `ui-sdl/src/draw.rs` `rotacao_configurada()` | `GIOCHI_ROTATE` → arquivo do usuário → `fbcon` → forma |
+| app de música | `musica/src/pintor.rs` | idem |
+| `cobrinha` | `crates/ui-sdl/src/video.rs` `resolver()` | `GIOCHI_ROTATE` primeiro |
+| `neon-drift` | mesmo `ui-sdl` | idem |
+| `giochi-defender`, `giochi-tower` | engine `platform/sdl.rs:229` | só **avisa** ("the picture will be turned"), não aplica |
+
+Os dois últimos já estavam certos por acidente — a engine lê `fbcon/rotate`,
+conclui que não aplica e imprime um aviso que **virou mentira**.
+
+#### A correção certa não é em cinco repos, é no contrato
+
+Corrigir cada app significaria cinco PRs em quatro repos, e a imagem ficaria
+errada para todo app **já compilado** — que é o caso de campo. O contrato
+passou a ter duas rotações, nomeadas por consumidor:
+
+```text
+graus=0            o que o APP precisa girar   ← acionável, é o que todos leem
+painel_graus=270   a rotação do painel, do DTB ← fato do hardware
+sdl=270            quanto o toolkit já aplica
+fbcon=3
+origem=dtb
+```
+
+`post-build.sh` decide pelo fato que **já media** no gate do SDL2
+(`SDL2_GIRA`, §12.96): com o patch na imagem `graus=0`; sem ele, `graus=270`
+como antes. Imagem de campo não tem as chaves novas, e ali `graus` era a do
+painel — os dois formatos funcionam, o que importa porque campo e build novo
+vão conviver por meses.
+
+O `giochi-init` **não mudou**: lê `graus` e exporta `GIOCHI_ROTATE`, que agora
+é `0`. Verificado rodando o bloco real do script contra um arquivo com
+`graus=0`:
+
+```text
+GIOCHI_ROTATE=0
+```
+
+#### O defeito que a correção criou, e o teste que o prende
+
+`giochi-orientacao` e `giochi-selftest` comparavam o **device tree** com
+`graus=`. Com o patch, isso daria
+
+```text
+[WARN] /etc/giochi/rotacao diz 0° e o DTB diz 270° — arquivo de build velho
+```
+
+num aparelho **correto**: a ferramenta respondendo a pergunta errada pela sexta
+vez neste documento (§12.30, §12.34, §12.46, §12.51, §12.62). Os dois passaram a
+comparar com `painel_graus` (com `graus` como reserva, para imagem antiga), e o
+selftest **avisa** quando `sdl` e `graus` são ambos diferentes de zero — que é
+exatamente o estado 180° fora.
+
+`tests/rotacao-dt.test.mjs` foi a 17 e cobre os dois formatos do arquivo, o
+aviso de rotação dupla, e a invariante estática de que quem fala do DT lê
+`painel_graus`. Verificado por mutação: devolver `giochi-orientacao` a `graus`
+reprova a invariante.
+
+#### O que continua sendo verdade, e agora está escrito para as equipes
+
+Os apps **devem** ganhar a guarda "gira só se a janela veio retrato", porque é
+o único sinal que vale em qualquer imagem — a janela é um fato, o arquivo é
+uma intenção. Duas issues abertas em 06/12/2026 com o corpo versionado:
+
+- **`GIOCHI-APP#13`** — launcher e música: a guarda de três linhas, e o que
+  documentar no repo deles;
+- **`GIOCHI-GAMES#7`** — `cobrinha`/`neon-drift`: a mesma guarda; e
+  `giochi-defender`/`giochi-tower`: remover o aviso que virou mentira.
+
+As duas dizem o mesmo em uma linha: **app não gira o próprio conteúdo enquanto
+rodar por SDL2**. Sem esse registro, o próximo jogo copia o `ui-sdl` com a
+rotação antiga dentro e o defeito volta como "regressão do sistema".
+
+**Medido no X55:** com o patch, `PPSSPP` (que não gira nada) passou a preencher
+100% de 1280x720, e o `kmscube` continua em `Mali-G52 r1 (Panfrost)`.
+
+### 12.98 O cartão com a tabela certa que não boota: 4 bytes no offset 440
+
+Consertando um cartão a mão em 06/12/2026 — crescer a p3 de 704 MiB para os
+115 GiB do cartão, porque o `flash-sd.sh` recusa crescer exFAT — reescrevi a
+tabela inteira com `sfdisk` e copiei o `label-id` de um dump **antigo**:
+
+```text
+label-id: 0x0f9052c6     ← de um dump de antes da gravação
+```
+
+O cartão ficou com a tabela válida, as três partições nos lugares certos, o
+`mkfs.exfat` novo, o SHA256 conferido na gravação — e **não bootava**:
+
+```text
+VFS: Unable to mount root fs on unknown-block(0,0)
+Kernel panic - not syncing: VFS: Unable to mount root fs
+```
+
+A mensagem aponta para **rootfs corrompido**. A causa são 4 bytes no offset 440
+do MBR, que ninguém olha porque não pertence a partição nenhuma.
+
+#### O que liga as duas pontas
+
+O `extlinux.conf` manda o kernel montar por identificador:
+
+```text
+append root=PARTUUID=47494f43-02 rootwait rw rootfstype=ext4 ...
+```
+
+`PARTUUID` é o `label-id` do MBR (offset 440, **little-endian**) mais o número da
+partição. O `make-sd-image.sh` fixa uma constante e **deriva** tudo dela:
+
+```sh
+DISK_ID=0x47494f43                     # "GIOI" em ASCII
+PARTUUID_P2="$(printf '%08x-02' "$DISK_ID")"
+```
+
+O build já estava certo por construção — `0x47494f43` na tabela e
+`47494f43-02` na cmdline. Quem quebrou foi a operação manual, e o que faltava
+era uma verificação **no cartão**, não no build.
+
+#### A guarda, e por que ela não pode reprovar "não deu para medir"
+
+`flash-sd.sh` passou a montar a p1 (somente leitura), ler o que o `extlinux.conf`
+pede, ler o `label-id` do MBR com `od -j440 -N4`, inverter (MBR é little-endian,
+o PARTUUID é exibido big-endian) e comparar. Divergir **falha** a gravação, com
+o comando de conserto na mensagem:
+
+```text
+ERRO: o cartão NÃO vai bootar — o PARTUUID não casa.
+      extlinux.conf pede root=PARTUUID=47494f43-02
+      a tabela MBR deste cartão oferece ...-0f9052c6-0N
+      ...
+        printf '\x43\x4f\x49\x47' | sudo dd of=/dev/sdX bs=1 seek=440 conv=notrunc
+```
+
+Três decisões dentro dela, cada uma com o caso que a criou:
+
+1. **"não consegui montar" não é "mediu errado"** (§12.34): container sem loop,
+   ou sem driver de vfat, **avisa e segue** — a gravação já foi provada pelo
+   SHA256, e reprovar por falta de ferramenta é o falso negativo clássico.
+2. **Sem `extlinux.conf` ou sem `PARTUUID` na cmdline, não opina**: é o layout
+   U-Boot legacy, que boota por outro esquema.
+3. **Roda depois do `--grow`**, porque é `sfdisk` que mexe no MBR. Foi
+   exatamente a ordem que produziu o defeito.
+
+#### O que fica registrado para quem for repetir o conserto manual
+
+O caminho certo de crescer exFAT num cartão **já gravado**:
+
+```sh
+# 1. a tabela. NÃO copie o label-id de outro dump — leia do próprio cartão:
+sudo sfdisk -d /dev/sdX | grep label-id     # e use ESSE valor
+# 2. o kernel precisa reler, senão o mkfs formata o tamanho antigo (§48)
+sudo partx -u /dev/sdX
+# 3. e o flash-sd.sh confere o resultado
+```
+
+No cartão do X55 (116 GiB) o conserto terminou em
+`p3 = 240754688 setores = 114,8 GiB`, e a verificação passou:
+
+```text
+PARTUUID 47494f43-02 — o extlinux e a tabela casam
+```
+
+`tests/flash-guards.test.mjs` foi a 6 casos: exige a verificação no
+`flash-sd.sh` (a leitura do offset 440, o comando de conserto na mensagem, o
+"não deu para medir" separado de "mediu errado"), e exige que o
+`make-sd-image.sh` **derive** o `PARTUUID` do `DISK_ID` em vez de repetir um
+literal. Verificado por mutação: renomear `verifica_partuuid` reprova o primeiro.
 
 ## 13. Aparelhos
 

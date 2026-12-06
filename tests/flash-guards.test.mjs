@@ -62,3 +62,57 @@ test("flash-sd.sh confere o tamanho e o disco antes de apagar qualquer coisa", a
   const guardaDisco = corpo.indexOf("findmnt -no SOURCE /");
   assert.ok(guardaDisco < confirmacao, "a checagem tem de vir antes do aviso de apagar");
 });
+
+test("flash-sd.sh confere que o PARTUUID do extlinux existe na tabela do cartão", async () => {
+  // Medido em 06/12/2026, por acidente: cresci a p3 à mão com `sfdisk`
+  // reescrevendo a tabela inteira e copiei o `label-id` de um dump ANTIGO
+  // (`0x0f9052c6`). O cartão ficou com tabela válida, as três partições nos
+  // lugares certos, o SHA256 conferido — e **não bootava**, porque o
+  // `extlinux.conf` manda `root=PARTUUID=47494f43-02` e o MBR passou a
+  // oferecer `0f9052c6-02`.
+  //
+  // O sintoma é o pior tipo: nada falha na gravação, e o kernel morre em
+  // `VFS: Unable to mount root fs on unknown-block(0,0)` — que aponta para
+  // rootfs corrompido, não para 4 bytes no offset 440.
+  //
+  // A verificação tem de ser de CONSEQUÊNCIA: lê o que o extlinux pede e o que
+  // a tabela oferece, do próprio cartão, e compara.
+  const fonte = await readFile(path.join(ROOT, "scripts", "flash-sd.sh"), "utf8");
+  const corpo = codigo(fonte);
+
+  assert.match(corpo, /verifica_partuuid\(\)/, "tem de existir a verificação");
+  assert.match(corpo, /root=PARTUUID=/, "lê o que o extlinux pede");
+  assert.match(corpo, /-j440 -N4/, "lê o label-id do MBR no offset 440");
+  assert.match(
+    corpo,
+    /printf '\\\\x43\\\\x4f\\\\x49\\\\x47'/,
+    "a mensagem tem de dar o comando de conserto (0x47494f43 = 'GIOI')",
+  );
+  // "não deu para medir" não pode virar "mediu errado" (§12.34): container sem
+  // loop ou sem driver de vfat não pode reprovar uma gravação já provada.
+  assert.match(
+    corpo,
+    /AVISO: não consegui montar/,
+    "sem conseguir montar, avisa — não reprova por isso",
+  );
+  assert.match(corpo, /0x47494f43/, "cita o id que o make-sd-image.sh fixa");
+});
+
+test("o PARTUUID da cmdline sai do mesmo DISK_ID que a tabela", async () => {
+  // A outra metade: no BUILD, o `make-sd-image.sh` tem de derivar o
+  // `root=PARTUUID=` do mesmo valor que grava no MBR. Duas constantes iguais
+  // escritas à mão divergem no primeiro dia em que alguém mexer numa delas.
+  const fonte = await readFile(path.join(ROOT, "scripts", "make-sd-image.sh"), "utf8");
+  const corpo = codigo(fonte);
+  assert.match(corpo, /DISK_ID=0x[0-9a-fA-F]{8}/, "o id é uma constante única");
+  assert.match(
+    corpo,
+    /PARTUUID_P2="\$\(printf '%08x-02' "\$DISK_ID"\)"/,
+    "o PARTUUID da p2 tem de ser DERIVADO do DISK_ID, não um literal",
+  );
+  assert.doesNotMatch(
+    corpo,
+    /root=PARTUUID=(?!\$PARTUUID)/,
+    "cmdline com PARTUUID literal: usar $PARTUUID_P2",
+  );
+});

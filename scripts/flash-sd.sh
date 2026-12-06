@@ -401,6 +401,75 @@ fi
 partprobe "$TARGET" 2>/dev/null || true
 udevadm settle 2>/dev/null || true
 
+# ── o cartão boota? o PARTUUID do extlinux tem de existir na tabela ────
+#
+# O `extlinux.conf` manda o kernel montar `root=PARTUUID=<id>-02`. Esse `<id>` é
+# o label-id do MBR (offset 440), que o `make-sd-image.sh` fixa em 0x47494f43
+# ("GIOI") e do qual deriva as três partições. Enquanto os dois casarem, o
+# cartão boota; se alguém reescrever a tabela — `sfdisk` restaurado, `fdisk` à
+# mão, uma operação de conserto — e o label-id mudar, o cartão fica com a
+# tabela certa, as partições certas e o kernel morrendo em
+# `VFS: Unable to mount root fs on unknown-block(0,0)`.
+#
+# Aconteceu em 06/12/2026: cresci a p3 à mão com `sfdisk` reescrevendo a tabela
+# inteira, copiei o `label-id` de um dump ANTIGO (0x0f9052c6) e o cartão deixou
+# de bootar — sem nenhum aviso, porque o SHA256 só cobre os bytes da imagem, e
+# o label-id não é conteúdo de partição nenhuma.
+#
+# A verificação é de CONSEQUÊNCIA: lê o que o extlinux pede e o que a tabela
+# oferece, do próprio cartão, e compara. Vale para qualquer caminho — inclusive
+# para quem gravar com `dd` e rodar só esta parte.
+verifica_partuuid() {
+    _mnt="$1"
+    _conf="$_mnt/extlinux/extlinux.conf"
+    [ -r "$_conf" ] || return 0    # layout sem extlinux (u-boot legacy): nada a conferir
+
+    _pedido=$(sed -n 's/.*root=PARTUUID=\([0-9a-fA-F-]*\).*/\1/p' "$_conf" | head -n 1)
+    [ -n "$_pedido" ] || return 0  # cmdline sem PARTUUID: outro esquema de boot
+
+    _id=$(od -An -tx1 -j440 -N4 "$TARGET" 2>/dev/null | tr -d ' \n')
+    if [ -z "$_id" ] || [ "$_id" = "00000000" ]; then
+        echo "ERRO: não consegui ler o label-id do MBR de $TARGET" >&2
+        return 1
+    fi
+    # O MBR guarda little-endian e o PARTUUID mostra big-endian: inverte.
+    _disp="${_id:6:2}${_id:4:2}${_id:2:2}${_id:0:2}"
+    _oferecido="$_disp-$(printf '%02x' $((0x${_pedido##*-})) 2>/dev/null)"
+
+    if [ "${_pedido%-*}" != "$_disp" ]; then
+        echo "ERRO: o cartão NÃO vai bootar — o PARTUUID não casa." >&2
+        echo "      extlinux.conf pede root=PARTUUID=$_pedido" >&2
+        echo "      a tabela MBR deste cartão oferece ...-$_disp-0N" >&2
+        echo "      (label-id do MBR: 0x$_disp)" >&2
+        echo "      O label-id é 4 bytes little-endian no offset 440; o" >&2
+        echo "      make-sd-image.sh fixa 0x47494f43 = 'GIOI'. Para consertar" >&2
+        echo "      sem regravar tudo:" >&2
+        echo "        printf '\\x43\\x4f\\x49\\x47' | sudo dd of=$TARGET bs=1 seek=440 conv=notrunc" >&2
+        return 1
+    fi
+    echo "  PARTUUID $([ -n "$_oferecido" ] && echo "$_pedido") — o extlinux e a tabela casam"
+    return 0
+}
+
+# Monta a p1 só para ler o extlinux.conf. Temporário e sempre desmontado; se o
+# mount falhar (container sem loop, ou vfat sem driver), avisa e segue — não
+# transformar uma verificação extra em falha de gravação já provada por SHA.
+PARTUUID_OK=0
+_P1="${TARGET}1"
+_MNT_P1=$(mktemp -d 2>/dev/null) || _MNT_P1=""
+if [ -n "$_MNT_P1" ] && [ -b "$_P1" ]; then
+    if mount -o ro "$_P1" "$_MNT_P1" 2>/dev/null; then
+        if verifica_partuuid "$_MNT_P1"; then PARTUUID_OK=1; fi
+        umount "$_MNT_P1" 2>/dev/null || true
+    else
+        echo "AVISO: não consegui montar $_P1 para conferir o PARTUUID do extlinux" >&2
+        PARTUUID_OK=1   # não deu para medir ≠ mediu errado (§12.34)
+    fi
+else
+    PARTUUID_OK=1
+fi
+[ -n "$_MNT_P1" ] && rmdir "$_MNT_P1" 2>/dev/null
+
 echo
 echo "Cartão gravado. Partições:"
 # `lsblk` pode falhar em container com /dev bind-montado (erro de libc, não do
