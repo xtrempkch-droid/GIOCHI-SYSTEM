@@ -8180,6 +8180,13 @@ Três decisões dentro dela, cada uma com o caso que a criou:
 1. **"não consegui montar" não é "mediu errado"** (§12.34): container sem loop,
    ou sem driver de vfat, **avisa e segue** — a gravação já foi provada pelo
    SHA256, e reprovar por falta de ferramenta é o falso negativo clássico.
+   E a primeira versão tinha um furo que o **próprio teste no cartão** revelou:
+   o `udisks2` do desktop monta a p1 sozinho assim que ela aparece, o `mount`
+   falha com `already mounted`, e a guarda **pulava a verificação** — no caso
+   mais comum de todos, numa máquina com GNOME ligado. Agora ela consulta
+   `/proc/mounts` primeiro e usa o ponto que já existe, e **só desmonta o que
+   montou** (§12.28: o ponto pode estar aberto no Nautilus de quem está
+   gravando). O teste passou a exigir as três coisas.
 2. **Sem `extlinux.conf` ou sem `PARTUUID` na cmdline, não opina**: é o layout
    U-Boot legacy, que boota por outro esquema.
 3. **Roda depois do `--grow`**, porque é `sfdisk` que mexe no MBR. Foi

@@ -452,23 +452,37 @@ verifica_partuuid() {
 }
 
 # Monta a p1 só para ler o extlinux.conf. Temporário e sempre desmontado; se o
-# mount falhar (container sem loop, ou vfat sem driver), avisa e segue — não
-# transformar uma verificação extra em falha de gravação já provada por SHA.
+# mount falhar por já estar montado (udisks2 do desktop faz isso sozinho), usa o
+# ponto que já existe — e **não desmonta o que não montou** (§12.28): pode ser o
+# Nautilus com a pasta aberta do lado de quem está gravando.
 PARTUUID_OK=0
 _P1="${TARGET}1"
+# já montado por outro? /proc/mounts dá o ponto, e é a única fonte que não
+# depende de o `mount` conseguir montar de novo.
+_JA_MONTADO=$(awk -v d="$_P1" '$1 == d { print $2; exit }' /proc/mounts 2>/dev/null)
 _MNT_P1=$(mktemp -d 2>/dev/null) || _MNT_P1=""
-if [ -n "$_MNT_P1" ] && [ -b "$_P1" ]; then
+_MONTAMOS=0
+if [ -n "$_JA_MONTADO" ] && [ -r "$_JA_MONTADO/extlinux/extlinux.conf" ]; then
+    _MNT_P1="$_JA_MONTADO"
+elif [ -n "$_MNT_P1" ] && [ -b "$_P1" ]; then
     if mount -o ro "$_P1" "$_MNT_P1" 2>/dev/null; then
-        if verifica_partuuid "$_MNT_P1"; then PARTUUID_OK=1; fi
-        umount "$_MNT_P1" 2>/dev/null || true
-    else
-        echo "AVISO: não consegui montar $_P1 para conferir o PARTUUID do extlinux" >&2
-        PARTUUID_OK=1   # não deu para medir ≠ mediu errado (§12.34)
+        _MONTAMOS=1
     fi
+fi
+
+if [ -n "$_MNT_P1" ] && [ -r "$_MNT_P1/extlinux/extlinux.conf" ]; then
+    if verifica_partuuid "$_MNT_P1"; then PARTUUID_OK=1; fi
+elif [ -b "$_P1" ] && [ -e "$_P1" ]; then
+    echo "AVISO: não consegui ler o extlinux.conf de $_P1 para conferir o PARTUUID" >&2
+    PARTUUID_OK=1   # não deu para medir ≠ mediu errado (§12.34)
 else
     PARTUUID_OK=1
 fi
-[ -n "$_MNT_P1" ] && rmdir "$_MNT_P1" 2>/dev/null
+
+if [ "$_MONTAMOS" = "1" ]; then
+    umount "$_MNT_P1" 2>/dev/null || true
+fi
+[ -n "$_MNT_P1" ] && [ "$_MONTAMOS" = "1" ] && rmdir "$_MNT_P1" 2>/dev/null
 
 echo
 echo "Cartão gravado. Partições:"

@@ -92,10 +92,23 @@ test("flash-sd.sh confere que o PARTUUID do extlinux existe na tabela do cartão
   // loop ou sem driver de vfat não pode reprovar uma gravação já provada.
   assert.match(
     corpo,
-    /AVISO: não consegui montar/,
-    "sem conseguir montar, avisa — não reprova por isso",
+    /AVISO: não consegui ler o extlinux\.conf/,
+    "sem conseguir ler, avisa — não reprova por isso",
   );
   assert.match(corpo, /0x47494f43/, "cita o id que o make-sd-image.sh fixa");
+
+  // O udisks2 do desktop monta a p1 sozinho assim que o cartão aparece, e aí
+  // `mount` falha com "already mounted" — a primeira versão da guarda pulava a
+  // verificação nesse caso, que é o MAIS comum numa máquina com GNOME ligado.
+  // É a armadilha do §12.28, e o teste prende a saída: ler o ponto que já
+  // existe, e nunca desmontar o que não montamos.
+  assert.match(corpo, /\/proc\/mounts/, "tem de consultar /proc/mounts antes de montar");
+  assert.match(corpo, /_MONTAMOS=1/, "tem de registrar se fomos nós que montamos");
+  assert.match(
+    corpo,
+    /\[ "\$_MONTAMOS" = "1" \][\s\S]{0,40}umount/,
+    "só desmonta o que montou — o ponto do usuário pode estar aberto no Nautilus",
+  );
 });
 
 test("o PARTUUID da cmdline sai do mesmo DISK_ID que a tabela", async () => {
