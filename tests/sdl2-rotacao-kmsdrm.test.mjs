@@ -165,6 +165,10 @@ test("o post-build REPROVA a imagem quando o patch nao chegou", async () => {
   // A mensagem tem de dizer o caminho ERRADO, que e' onde alguem vai cair:
   // `buildroot-external/package/sdl2/` nao e' lido.
   assert.match(pb, /package\/sdl2/, "nomear o caminho que NAO funciona");
+  // So' onde o backend KMSDRM existe: o patch mexe nele e em mais nada. Sem
+  // essa guarda o qemu-aarch64 (SDL2 sem mesa/GBM) reprovava um build correto.
+  assert.match(pb, /grep -aq 'KMSDRM' "\$lib"[\s\S]{0,220}return 0/,
+    "sem backend KMSDRM o patch e' inerte: nao pode reprovar");
 });
 
 test("o gate do post-build FALHA de verdade quando o libSDL2 nao tem o patch", async () => {
@@ -199,12 +203,12 @@ test("o gate do post-build FALHA de verdade quando o libSDL2 nao tem o patch", a
   const dirs = [];
   try {
     // (a) com o patch: passa
-    let dir = await target("xx alsa yy panel orientation zz\n");
+    let dir = await target("xx alsa yy KMSDRM panel orientation zz\n");
     dirs.push(dir);
     await run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } });
 
     // (b) sem o patch: FALHA, e a mensagem nomeia o caminho que nao funciona
-    dir = await target("xx alsa yy somente-driver-de-display zz\n");
+    dir = await target("xx alsa yy KMSDRM somente-driver-de-display zz\n");
     dirs.push(dir);
     await assert.rejects(
       run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } }),
@@ -224,6 +228,17 @@ test("o gate do post-build FALHA de verdade quando o libSDL2 nao tem o patch", a
     dir = await target(null);
     dirs.push(dir);
     await run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } });
+
+    // (d) SDL2 SEM o backend KMSDRM (qemu-aarch64: sem mesa/GBM): o patch e'
+    // inerte, entao a ausencia do marcador nao e' defeito. Este caso existe
+    // porque o gate, na primeira versao, reprovou o build do qemu por isso —
+    // ele perguntava "o SDL2 tem o patch?" em vez de "o SDL2 usa KMSDRM e nao
+    // tem o patch?".
+    dir = await target("xx alsa yy dummy somente-outro-driver zz\n");
+    dirs.push(dir);
+    const saida = await run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } });
+    assert.match(`${saida.stdout}`, /sem backend KMSDRM/,
+      "e' o caminho que o qemu percorre: tem de dizer por que nao exige nada");
   } finally {
     for (const d of dirs) await rm(d, { recursive: true, force: true });
   }

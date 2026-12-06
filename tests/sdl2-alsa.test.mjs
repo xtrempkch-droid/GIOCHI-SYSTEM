@@ -47,14 +47,15 @@ async function fakeTarget({ libasound, sdl2MentionsAlsa }) {
   if (libasound) await writeFile(path.join(dir, "usr/lib/libasound.so.2"), "x\n");
   // O `post-build.sh` tem MAIS DE UM gate sobre o mesmo `libSDL2`. Todo fixture
   // daqui precisa satisfazer todos, senão o teste falha pelo motivo errado: o
-  // marcador `panel orientation` é o que o patch de rotação do KMSDRM escreve
+  // backend `KMSDRM` e o marcador `panel orientation` são o que o patch de rotação
+  // do KMSDRM deixa
   // no binário (§12.95), e sem ele o gate `verifica_rotacao_sdl2` reprova antes
   // de o gate do ALSA ser alcançado.
   await writeFile(
     path.join(dir, "usr/lib/libSDL2-2.0.so.0.2800.5"),
     sdl2MentionsAlsa
-      ? "xx alsa yy snd_pcm panel orientation zz\n"
-      : "xx only-oss yy panel orientation zz\n",
+      ? "xx alsa yy snd_pcm KMSDRM panel orientation zz\n"
+      : "xx only-oss yy KMSDRM panel orientation zz\n",
   );
   return dir;
 }

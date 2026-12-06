@@ -7969,10 +7969,42 @@ teste que está sendo escrito. O `sdl2-alsa.test.mjs` passou a incluir o marcado
 nos dois ramos (com e sem ALSA), e o motivo ficou em comentário no helper.
 
 E o gate da rotação ganhou um caso **comportamental** (`sdl2-rotacao-kmsdrm`
-foi a 13): roda o `post-build.sh` de verdade em três alvos — com o marcador
+foi a 13): roda o `post-build.sh` de verdade em **quatro** alvos — com o marcador
 (passa), sem ele (reprova, e a mensagem nomeia `BR2_GLOBAL_PATCH_DIR` e a
-consequência "deitado"), e sem SDL2 (não reprova). Verificado por mutação:
-trocar o `exit 1` por `:` reprova **dois** casos.
+consequência "deitado"), sem SDL2 (não reprova) e sem o backend KMSDRM (não
+reprova — ver abaixo). Verificado por mutação: trocar o `exit 1` por `:` reprova
+**dois** casos.
+
+#### O gate reprovou o qemu, e nisso estava errado
+
+O run seguinte mostrou o gate funcionando — e **reprovando o `qemu-aarch64`**:
+
+```text
+post-build: giochi-gamepad compilado
+post-build: ERRO — o libSDL2 desta imagem NAO tem o patch de rotacao.
+make: *** [Makefile:758: target-finalize] Error 1
+```
+
+O qemu tem SDL2 e **não** tem mesa/GBM, então não tem `BR2_PACKAGE_SDL2_KMSDRM`:
+o patch aplica no fonte e o arquivo **não é compilado**. A string `panel
+orientation` só existe onde o backend KMSDRM está no binário.
+
+É o §12.30 na letra: o gate perguntou "o SDL2 tem o patch?" quando a pergunta é
+"o SDL2 **usa KMSDRM** e não tem o patch?". Medido no `libSDL2` do `target/`:
+
+| marcador | de onde vem | `strings` |
+| --- | --- | --- |
+| `KMSDRM` | `SDL_kmsdrmvideo.c:317`, `VideoBootStrap KMSDRM_bootstrap = { "KMSDRM", … }` | 1 |
+| `panel orientation` | a propriedade DRM lida pelo nosso patch | 0 antes, 1 depois |
+
+O nome do driver é **`KMSDRM` maiúsculo** — e `SDL_VIDEODRIVER=kmsdrm` funciona
+porque o SDL compara o hint com `SDL_strcasecmp`. Quem procurar a string
+minúscula no binário não acha e conclui que o backend não está lá.
+
+O gate passou a exigir o patch **só onde `KMSDRM` está no binário**, dizendo
+isso na saída (`SDL2 sem backend KMSDRM — o patch e' inerte aqui`). O quarto
+caso comportamental é exatamente o caminho do qemu. Mutação: desligar a guarda
+(`if false; then`) reprova **dois** casos.
 
 A lição que fica, e é a terceira vez que ela aparece em `prepare-config`: **o
 que o defconfig declara é entrada, não default.** A regra do §7 do AGENTS

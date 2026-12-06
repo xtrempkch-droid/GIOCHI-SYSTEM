@@ -263,6 +263,17 @@ verifica_rotacao_sdl2() {
     done
     [ -n "$lib" ] || return 0   # aparelho sem SDL2: nada a verificar
 
+    # O patch mexe SO' no backend KMSDRM, entao a exigencia vale so' onde ele
+    # foi compilado. `KMSDRM` e' o nome que o proprio backend registra
+    # (`SDL_kmsdrmvideo.c:317`) — o SDL compara o hint `SDL_VIDEODRIVER` sem
+    # caixa, e por isso `kmsdrm` funciona. Sem essa string nao ha' caminho de
+    # video KMSDRM: e' o caso do qemu-aarch64, que nao tem mesa/GBM, e la' o
+    # patch e' inerte — a ausencia nao e' defeito.
+    if ! grep -aq 'KMSDRM' "$lib"; then
+        echo "post-build: SDL2 sem backend KMSDRM — o patch de rotacao e' inerte aqui"
+        return 0
+    fi
+
     if grep -aq 'panel orientation' "$lib"; then
         echo "post-build: SDL2 sabe girar o painel (patch de rotacao aplicado)"
         return 0
