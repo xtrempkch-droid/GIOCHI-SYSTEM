@@ -7703,10 +7703,22 @@ botões e **zero eixos**, o `SDL_EVDEV_GuessDeviceClass` o descarta, e o `jsN`
 deixa de corresponder ao índice. Derivar o id do `jsN` dá `12` e o controle
 volta a não responder.
 
-**O que NÃO foi medido:** um botão apertado com o jogo aberto. O que está provado
-é a cadeia dos dois lados — `evtest`/`entrada-probe` no device virtual (§12.75),
-`sdl-input-probe` no SDL, e o `+ getDeviceIndex` no fonte do PPSSPP; o dedo é a
-única peça que falta, e ela é de quem tem o aparelho na mão.
+**O que NÃO foi medido:** um botão apertado com o jogo aberto. O resto da cadeia
+está medido **no X55**, junção por junção:
+
+| Junção | Instrumento | Resultado no aparelho |
+| --- | --- | --- |
+| físico → `Giochi Gamepad` | `scripts/entrada-probe.py --bin /usr/bin/giochi-gamepad` | `PASS` — `b`: `BTN_SOUTH` → `BTN_SOUTH` + `SYN_REPORT`; os 4 eixos batem nas duas pontas |
+| `Giochi Gamepad` → SDL | `scripts/sdl-input-probe.sh powkiddy-x55 --run` | `joysticks vistos pelo SDL: 2`, `[1] Giochi Gamepad`, `SDL_IsGameController = SIM` |
+| SDL → PPSSPP | `controls.ini` + `SDLJoystick.cpp` | `11-190` no cartão, e o id é `DEVICE_ID_PAD_0 + getDeviceIndex` |
+
+O dedo é a única peça que falta, e ela é de quem tem o aparelho na mão.
+
+**Detalhe do probe que vale saber:** ele precisa rodar com o `S52gamepad`
+**parado** (`/etc/init.d/S52gamepad stop`), porque sobe o próprio daemon contra
+um device físico sintético — os dois disputariam o nome `Giochi Gamepad`. Rodar
+`start` depois devolve o serviço (verificado: `1 processo(s), device virtual:
+presente`).
 
 ## 13. Aparelhos
 
