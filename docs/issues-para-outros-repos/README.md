@@ -20,7 +20,7 @@ sem o resto.
 Cada arquivo é o corpo **puro** — não tem cabeçalho, não tem `---`, não tem
 instrução. Selecionar tudo e colar é o passo inteiro.
 
-## Estado de cada um (conferido em 26/11/2026, com `gh`)
+## Estado de cada um (última conferência em 06/12/2026, com `gh`)
 
 A coluna do **arquivo** é o que importa para colar: o teste
 `tests/issues-vizinhos.test.mjs` lê esta tabela e confere que o corpo existe,
@@ -38,6 +38,8 @@ porque é o que se usa para responder lá.
 | `GIOCHI-OS` | Regras de engenharia do Giochi para o os: a junção e a verificação da imagem | [`REGRAS-OS.md`](REGRAS-OS.md) | **`#6` aberta** — 26/11/2026, conferida |
 | `GIOCHI-ENGINE` | Regras de engenharia do Giochi para a engine: GPU, áudio e memória | [`REGRAS-ENGINE.md`](REGRAS-ENGINE.md) | **`#8` (ENGINE) e `#18` (ENGINE-3D) abertas** — mesmo corpo |
 | `GIOCHI-GAMES` | Regras de engenharia do Giochi para os jogos: entrada, fps e licença | [`REGRAS-GAMES.md`](REGRAS-GAMES.md) | **`#6` aberta** — 26/11/2026, conferida |
+| `GIOCHI-APP` | A rotação passou a ser feita pelo SDL2: a guarda que impede o app de girar duas vezes | [`APP-rotacao-no-toolkit.md`](APP-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
+| `GIOCHI-GAMES` | A rotação passou a ser feita pelo SDL2: os jogos não devem girar, e o aviso da engine virou mentira | [`GAMES-rotacao-no-toolkit.md`](GAMES-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
 
 
 ### As regras de engenharia (26/11/2026)

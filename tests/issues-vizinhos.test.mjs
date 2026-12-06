@@ -142,6 +142,11 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         "REGRAS-OS.md": /jun[çc][ãa]o|imagem/i,
         "REGRAS-ENGINE.md": /GL_RENDERER|GLES|engine/i,
         "REGRAS-GAMES.md": /buttons\.map|SDL_GameController|jogo/i,
+        // A rotação passou a ser feita pelo toolkit (SDL2). Cada recorte tem de
+        // falar do que AQUELA equipe muda: o app, a guarda do launcher; os
+        // jogos, a rotação dupla do `ui-sdl` e o aviso da engine.
+        "APP-rotacao-no-toolkit.md": /painel_graus|rotacao_configurada|GIOCHI_ROTATE/i,
+        "GAMES-rotacao-no-toolkit.md": /ui-sdl|resolver\(\)|engine/i,
     };
     for (const e of arquivosDaTabela()) {
         const re = esperado[e.arquivo];
