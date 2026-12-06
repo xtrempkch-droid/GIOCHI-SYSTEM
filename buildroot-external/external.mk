@@ -82,3 +82,32 @@
 # resolvidas na expansão que este `:=` captura.
 SDL2_CONF_OPTS := $(filter-out --disable-video-dummy,$(SDL2_CONF_OPTS)) --enable-video-dummy
 
+
+# ── SDL2: rotacao do painel no KMSDRM ────────────────────────────────────────
+#
+# O X55 tem painel de 720x1280 — RETRATO nativo, e o device tree declara
+# `rotation = <270>`. O fbcon e o splash giram o conteudo por software; os apps
+# KMS/DRM nao giravam, porque o KMSDRM anunciava 720x1280 ao SDL e o app
+# desenhava nesse espaco. O usuario via tudo deitado.
+#
+# Nao da' para resolver no scanout: em `rockchip_vop2_reg.c` os planes primarios
+# (Smart/Esmart, os que o KMSDRM usa com FB linear) declaram so
+# `DRM_MODE_REFLECT_Y`; ROTATE_90/270 existe apenas nos Cluster/OVERLAY, que
+# exigem AFBC. E o SDL2 nao tem rotacao nenhuma no backend KMSDRM (`grep -rn
+# rotation src/video/kmsdrm/` -> 0).
+#
+# O patch `package/sdl2/0001-kmsdrm-rotacao-do-painel.patch` faz o app desenhar
+# num FBO de tamanho LOGICO (1280x720) e apresenta a textura girada no GBM.
+#
+# **E' inerte onde nao precisa.** A deteccao e' pela propriedade DRM
+# "panel orientation" do conector — que o kernel deriva do proprio device tree.
+# Sem a propriedade, ou com ela em NORMAL, `panel_rotation` fica 0 e o caminho
+# antigo roda inteiro: o R35S e o X35H (paineis 640x480 paisagem nativos) nao
+# mudam uma linha de comportamento. Nao ha' lista de aparelhos em lugar nenhum.
+#
+# `SDL_VIDEO_KMSDRM_ROTATE=0|90|180|270` sobrepoe, para A/B e para aparelho
+# cujo DT ainda nao declare a rotacao.
+#
+# A transformacao foi MEDIDA no X55 (05/12/2026): escrevendo texto no console e
+# capturando o scanout com `scripts/drm-capture` — o console e' a referencia do
+# que o usuario ve correto. Ver AGENTS §12.95.

@@ -84,6 +84,7 @@ import "./n64-gles.test.mjs";
 import "./giochi-ds.test.mjs";
 import "./orientacao-programas.test.mjs";
 import "./giochi-psp.test.mjs";
+import "./sdl2-rotacao-kmsdrm.test.mjs";
 import "./regras-equipes.test.mjs";
 import "./pastas-do-usuario.test.mjs";
 import "./crescer-particao.test.mjs";

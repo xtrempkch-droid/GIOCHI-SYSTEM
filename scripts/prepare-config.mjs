@@ -98,7 +98,7 @@ const args = parseArgs(process.argv.slice(2));
 
 if (!args.config || !args.hostname) {
   console.error(
-    "Uso: node scripts/prepare-config.mjs --config <arquivo> --hostname <nome> [--fragment ...] [--overlay ...] [--kernel-fragment ...] [--busybox-fragment ...] [--post-build ...] --dl-dir <dir>",
+    "Uso: node scripts/prepare-config.mjs --config <arquivo> --hostname <nome> [--fragment ...] [--overlay ...] [--kernel-fragment ...] [--busybox-fragment ...] [--post-build ...] [--global-patch-dir ...] --dl-dir <dir>",
   );
   process.exit(2);
 }
@@ -260,6 +260,31 @@ for (const dtsPath of args.dtsPaths) {
 }
 if (dtsPaths.length > 0) {
   lines = setKey(lines, "BR2_LINUX_KERNEL_CUSTOM_DTS_PATH", quote(dtsPaths.join(" ")));
+}
+
+// Patches de pacote DO BUILDROOT (não do aparelho): `BR2_GLOBAL_PATCH_DIR`.
+//
+// Um `buildroot-external/package/<pkg>/*.patch` **não é encontrado** pelo
+// Buildroot quando o pacote é definido na árvore dele: `pkg-patches-dirs`
+// (`package/pkg-utils.mk:165`) parte de `$(1)_PKGDIR`, que é o diretório do
+// pacote no Buildroot — o br2-external só entra via `BR2_GLOBAL_PATCH_DIR`
+// (`pkg-patch-hash-dirs`, mesma linha, `$(addsuffix /$(RAWNAME),...)`).
+//
+// A ordem é: patches do pacote na árvore, **depois** os daqui
+// (`Config.in:700-716`). É o que permite acrescentar o patch de rotação ao
+// SDL2 sem fork da árvore, e o `buildroot-external/patches/sdl2/` é onde ele
+// mora — `BR2_GLOBAL_PATCH_DIR=<repo>/buildroot-external/patches`.
+const globalPatchDirs = [];
+for (const dir of args["global-patch-dir"] ? [args["global-patch-dir"]] : []) {
+  if (!dir) continue;
+  if (!existsSync(dir)) {
+    throw new Error(`Diretório de patches não encontrado: ${dir}`);
+  }
+  rejectSpaces("Diretório de patches", dir);
+  globalPatchDirs.push(path.resolve(dir));
+}
+if (globalPatchDirs.length > 0) {
+  lines = setKey(lines, "BR2_GLOBAL_PATCH_DIR", quote(globalPatchDirs.join(" ")));
 }
 
 // Overrides de pacote: arquivo .mk incluído pelo Buildroot ANTES das receitas

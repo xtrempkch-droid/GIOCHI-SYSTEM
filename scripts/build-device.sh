@@ -811,6 +811,22 @@ if [[ -f "$ROOT/config/package-overrides.mk" ]]; then
   echo "  overrides: config/package-overrides.mk"
 fi
 
+# Patches de pacote DO BUILDROOT em `buildroot-external/patches/`.
+#
+# `buildroot-external/package/<pkg>/*.patch` NÃO é encontrado quando o pacote
+# mora na árvore do Buildroot: `pkg-patches-dirs` (`package/pkg-utils.mk:165`)
+# parte de `$(1)_PKGDIR`, que é o diretório do pacote no Buildroot. O único
+# caminho para um br2-external acrescentar patch a um pacote existente é
+# `BR2_GLOBAL_PATCH_DIR`, que o infra procura em
+# `<dir>/<pkg>/<versao>/` e depois em `<dir>/<pkg>/` (`Config.in:700-716`).
+#
+# Hoje há um: `patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch` (§12.95).
+GLOBAL_PATCH_ARGS=()
+if [[ -d "$ROOT/buildroot-external/patches" ]]; then
+  GLOBAL_PATCH_ARGS=(--global-patch-dir "$ROOT/buildroot-external/patches")
+  echo "  patches de pacote: buildroot-external/patches"
+fi
+
 # O fragmento do Godot entra DEPOIS de common + principal e ANTES dos
 # fragmentos por área: ele é configuração de plataforma, e um fragmento de área
 # do aparelho pode legitimamente querer sobrepor algo daqui.
@@ -856,6 +872,7 @@ node "$ROOT/scripts/prepare-config.mjs" \
   "${POST_BUILD_ARGS[@]+"${POST_BUILD_ARGS[@]}"}" \
   "${KERNEL_PATCH_ARGS[@]+"${KERNEL_PATCH_ARGS[@]}"}" \
   "${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}" \
+  "${GLOBAL_PATCH_ARGS[@]+"${GLOBAL_PATCH_ARGS[@]}"}" \
   "${OVERLAY_ARGS[@]}"
 
 make -C "$BR2_DIR" O="$BUILD_DIR" olddefconfig >"$WORK_DIR/olddefconfig.log" 2>&1

@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **928/928 + 1 skip**, 87 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **939/939 + 1 skip**, 88 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 928 testes + 1 skip
+node tests/run-all.mjs                          # 940 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **928/928 + 1 skip**, em **87 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **939/939 + 1 skip**, em **88 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -622,6 +622,7 @@ ficaram fora da contagem.
 | `tests/gpu-bench.test.mjs` | 16 | as seis formas de o benchmark mentir (§12.63): shader de cor constante, laço afim colapsado, tile não reescrito, `glGetUniformLocation` no laço, `300 es` no compute, e a subtração de custo fixo por diferencial (que mede desenho eliminado) |
 | `tests/audio-alerta.test.mjs` | 3 | a duração anunciada chega ao probe e nenhum aparelho está cravado no script (§12.65) |
 | `tests/giochi-psp.test.mjs` | 10 | o `controls.ini` do PPSSPP (§12.94): o device é o `InputDeviceID` (`10 + índice do SDL`), **nunca** o `1` do teclado nem o `2` que eu tentei; os `NKCODE` são de gamepad (188..197) e não `54`/`52`/`29`; os eixos usam `4000 + axis*2 + dir`; o índice **pula** o `js1` sem `ABS_X`/`ABS_Y`; `--jogos` e `--rodar <numero>` usam a MESMA ordenação; `aplicar_controle` é idempotente e guarda o `.antes-do-giochi`; e o trap manda TERM **e** KILL, porque o PPSSPP ignora SIGTERM |
+| `tests/sdl2-rotacao-kmsdrm.test.mjs` | 11 | a tela do X55 em retrato (§12.95): o patch toca os três arquivos do backend, a **detecção é pela propriedade DRM** (não por lista de aparelhos), as guardas `panel_rotation != 0` (R35S/X35H intactos), o **FBO no `CreateContext`** (o SDL não chama MakeCurrent), o **VBO** (Mesa recusa client-side arrays), `glGetProgramiv` e não `glGetShaderiv`, e a fórmula de 270/180 derivada da captura do console |
 | `tests/base-system.test.mjs` | 19 | contrato do sistema base: udhcpd, RNDIS (não ECM), `os_desc` completo, `PermitRootLogin`/`UseDNS`, dropbear ausente, recusa de build com pacote removido |
 | `tests/post-build-harfbuzz.test.mjs` | 5 | o gate do harfbuzz roda no `EXTRA_ENV` REAL do Buildroot (sem nenhum `BR2_*`); reprova biblioteca presente + `sdl2_ttf` sem ela, e aceita "não pediu" |
 | `tests/flash-guards.test.mjs` | 4 | a classe inteira: `flash-sd.sh` **e** `flash-dd.sh` recusam o disco de `/` e `/boot`, antes do `dd` |
@@ -7719,6 +7720,150 @@ O dedo é a única peça que falta, e ela é de quem tem o aparelho na mão.
 um device físico sintético — os dois disputariam o nome `Giochi Gamepad`. Rodar
 `start` depois devolve o serviço (verificado: `1 processo(s), device virtual:
 presente`).
+
+### 12.95 A tela do X55 em retrato: o app precisa desenhar 1280x720, e ninguém dizia isso a ele
+
+O usuário descreveu com precisão: *"o dtb diz que é na horizontal, o console de
+texto e o bootsplash estão na horizontal, mas os programas abrem em vertical"*.
+
+**O diagnóstico estava certo e a causa é de uma camada abaixo.** Medido no X55
+em 05/12/2026:
+
+```text
+card0-DSI-1/modes   ->  720x1280      (o ÚNICO modo que o painel anuncia)
+fb0/virtual_size    ->  720,1280      (o buffer é o mesmo)
+DTB rotation        ->  270°          (00 00 01 0e)
+giochi-orientacao   ->  ok: tela girada 270° pelo device tree (console 3)
+```
+
+O painel é **retrato nativo**. MIPI-DSI não tem EDID: o painel não negocia modo,
+ele anuncia um só. O `rotation = <270>` do DT não diz "o painel é paisagem" —
+diz **"gire 270° o conteúdo para o usuário ver direito"**.
+
+Por isso o console e o splash funcionam e os apps não:
+
+| Camada | Gira? | Como |
+| --- | --- | --- |
+| console (fbcon) | **sim** | software; o kernel aplica o hint do DRM |
+| splash (psplash) | **sim** | o PNG é **gerado** já girado no build |
+| app SDL/KMS | **não** | desenha "reto" no buffer retrato |
+
+#### A prova: o texto do console está DEITADO dentro do buffer
+
+Escrito `"PRIMEIRA-LINHA"` no `/dev/tty0` e capturado com `scripts/drm-capture`:
+
+```text
+conteudo: 90 de 1280 linhas, 12 de 720 colunas
+conteudo em X: [2..11]   (10px — UMA célula de largura)
+conteudo em Y: [1169..1279]  (111px — 14 chars × 8px)
+```
+
+Uma linha de 14 caracteres ocupou **111 px no eixo Y** e **10 px no eixo X**: o
+texto corre no eixo vertical. Girando o recorte 90° horário, o texto fica
+legível. Daí a transformação, que é a referência do que o usuário vê correto:
+
+```
+conteúdo lógico (x,y)  ->  buffer (y, W-1-x)     W=1280, buffer 720x1280
+```
+
+#### E não basta girar a imagem do app — a peça que engana
+
+O SDL cria a janela com o tamanho do modo do conector
+(`SDL_kmsdrmvideo.c`: `display.desktop_mode.w = mode.hdisplay`). Então o app
+recebe **720 de largura** e desenha nesse espaço. Girar essa imagem 90° daria
+1280x720, que **não cabe** num buffer de 720x1280 — sairia uma faixa com tarjas.
+
+Para preencher, o app tem de renderizar **1280x720** e só então girar. Ele
+precisa *saber* que a tela é paisagem, e nada dizia isso a ele.
+
+#### Por que o sistema não resolve por fora: as duas medições
+
+**O hardware não gira framebuffer linear.** Em `rockchip_vop2_reg.c` (kernel
+6.12), na tabela `rk3568_vop_win_data[]` que é a do RK3566:
+
+```text
+Smart0/Smart1/Esmart0/Esmart1   PRIMARY   = DRM_MODE_REFLECT_Y      ← só espelho
+Cluster0/Cluster1               OVERLAY   = ROTATE_90 | ROTATE_270  ← exige AFBC
+```
+
+O KMSDRM usa o **primário** com FB linear XRGB. `ROTATE_90` não existe para ele.
+
+**O SDL2 não sabe girar no KMSDRM.** Medido no fonte 2.30.12 desta árvore:
+
+- `grep -rn "rotation" src/video/kmsdrm/` → **0**
+- rotação existe em X11, Wayland, UIKit, Windows, WinRT — **nenhum** bare-metal
+- `KMSDRM_GLES_SwapWindow` chama `eglSwapBuffers` direto no GBM: não há blit
+  final onde interceptar
+
+Corolário que fecha o caminho C (LD_PRELOAD): interceptar o swap só gira a
+imagem já desenhada, e ela não cabe. Mentir o tamanho da janela exige o FBO —
+ou seja, o caminho A.
+
+#### O patch: `buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch`
+
+O app desenha num **FBO de tamanho lógico** (1280x720) e o swap apresenta a
+textura girada no GBM.
+
+**A detecção é pela propriedade DRM `panel orientation` do conector**, que o
+kernel deriva do próprio device tree. Não há lista de aparelhos em lugar nenhum:
+sem a propriedade, ou com ela em NORMAL, `panel_rotation` fica 0 e o caminho
+antigo roda inteiro — **o R35S e o X35H (640x480 paisagem nativos) não mudam uma
+linha de comportamento**. Aparelho novo que declare `rotation` no DT funciona sem
+tocar no patch. `SDL_VIDEO_KMSDRM_ROTATE=0|90|180|270` sobrepõe, para A/B.
+
+#### Os quatro defeitos do caminho, todos medidos
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| `undefined symbol: r_glDeleteShader` | declarei o uso e esqueci a declaração | declarar + carregar; `-Werror=implicit-function-declaration` pega |
+| **tela preta** com o FBO criado e shader ok | o SDL **não** chama `GL_MakeCurrent` ao criar o contexto (`SDL_video.c:4104`: *"Creating a context is assumed to make it current in the SDL driver"*) — o app desenhava no FB 0, o swap limpava e apresentava textura vazia | substituir `KMSDRM_GLES_CreateContext` para criar e bindar o FBO ali |
+| **tela preta** com `glGetError=0` | GLES do Mesa **recusa client-side arrays**: `glVertexAttribPointer` com ponteiro de processo dá `INVALID_OPERATION` e não desenha nada | VBO (`glGenBuffers`/`glBufferData`/`glBindBuffer`) |
+| programa "não linkou" com shader ok | usei `glGetShaderiv` para `LINK_STATUS`; o certo em programa é `glGetProgramiv` | trocado, e o `InfoLog` agora vai para o log |
+
+O segundo é o mais instrutivo: **o teste que pergunta "o FBO foi criado?" dá
+verde e a tela fica preta.** A pergunta certa é "o app desenhou dentro dele?".
+
+#### Como a orientação foi acertada: pelo console, não por dedução
+
+A primeira fórmula (`270: u=1-by, v=bx`) desenhava as 4 cores mas com o topo do
+app em **x grande** — o console coloca em **x pequeno**. Corrigida para
+`270: u=1-by, v=1-bx`, e o teste objetivo é o padrão de 4 quadrantes:
+
+```text
+probe desenha:   VERMELHO=sup-esq  VERDE=sup-dir  AZUL=inf-esq  MAGENTA=inf-dir
+captura girada:  VERMELHO=sup-esq  VERDE=sup-dir  AZUL=inf-esq  MAGENTA=inf-dir   ← 4/4
+```
+
+A vista do usuário reproduz exatamente os cantos do app, sem inversão. O
+`scripts/drm-capture` já era a ferramenta (feito para a #22); o que faltava era
+usá-la com um padrão **assimétrico**.
+
+#### Medido no aparelho, ponta a ponta
+
+```text
+probe SDL:
+  KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+  KMSDRM: apresentando em 1280x720 (o painel e' 720x1280)
+  janela: 1280x720   drawable: 1280x720
+  GL_RENDERER: Mali-G52 r1 (Panfrost)
+
+PPSSPP (o app de verdade):
+  conteudo ocupa x[1..1278] de 1280  (100%)
+  conteudo ocupa y[1..718] de 720    (100%)
+  → preenche a tela, sem tarja
+```
+
+**O que NÃO foi medido:** o launcher (é do `GIOCHI-APP` e não está nesta
+imagem), o RetroArch, e os modos 90/180 (o X55 usa 270; R35S/X35H usam 0 e o
+caminho antigo). O 90 é o espelho do 270 e o 180 troca os dois eixos — a fórmula
+está lá, mas só o 270 tem medição.
+
+`tests/sdl2-rotacao-kmsdrm.test.mjs` (9 casos) prende: os três arquivos tocados,
+a detecção pela propriedade DRM com os quatro valores, as guardas `!= 0`, o FBO
+no `CreateContext`, o VBO, o `glGetProgramiv`, a fórmula de 270/180, o
+`external.mk` documentando, e **nenhuma comparação por nome de aparelho**.
+Verificado por mutação: fórmula errada → 1 fail, sem VBO → 1 fail,
+`glGetShaderiv` no programa → 1 fail, nome de propriedade errado → 1 fail.
 
 ## 13. Aparelhos
 
