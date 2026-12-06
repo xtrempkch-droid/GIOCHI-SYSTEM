@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **939/939 + 1 skip**, 88 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **943/943 + 1 skip**, 88 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **939/939 + 1 skip**, em **88 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **943/943 + 1 skip**, em **88 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -614,7 +614,7 @@ ficaram fora da contagem.
 | `tests/rotacao-dt.test.mjs` | 14 | a rotação do §12.88 e da issue #22: o X55 declara `panel.rotation: 270` e **não** `fbconRotate`; o leitor do DTB em big-endian; `S01splash` transformando 270°→90° (e 90→270/180→180); o post-build executado de verdade (declaração que casa grava `/etc/giochi/rotacao`, divergência **falha o build**, e DTB declarado que não existe **falha** em vez de pular o contrato em silêncio); e o selftest comparando o DTB com `fbcon/rotate` e explicando a armadilha do `fb0/rotate` |
 | `tests/device-x35h.test.mjs` | 10 | identidade do aparelho: DTS próprio, ST7703 e não HX8394, sem rádio, patches existem, DTS herda o da X55, 16 botões sem `BTN_MODE` |
 | `tests/buttons-map.test.mjs` | 6 | mapa parseável, sem duplicata, 16 obrigatórios, exatamente 1 `OPCIONAL` (o `BTN_MODE`) |
-| `tests/prepare-config.test.mjs` | 8 | caminho com espaço recusado, fragmentos anexados, senha |
+| `tests/prepare-config.test.mjs` | 10 | caminho com espaço recusado, fragmentos anexados, senha, e a **classe das seis listas**: cada uma que o defconfig declara é acrescentada e não substituída (§12.96) |
 | `tests/assert-kernel-config.test.mjs` | 8 | `CONFIG_*` que sobrevive/desaparece/cai para `=m`, `--required` |
 | `tests/firmware-required.test.mjs` | 5 | `rtl8821cs_*` no override, firmware obrigatório presente |
 | `tests/buildroot-hash.test.mjs` | 2 | hash do tarball fixado e usado |
@@ -622,7 +622,7 @@ ficaram fora da contagem.
 | `tests/gpu-bench.test.mjs` | 16 | as seis formas de o benchmark mentir (§12.63): shader de cor constante, laço afim colapsado, tile não reescrito, `glGetUniformLocation` no laço, `300 es` no compute, e a subtração de custo fixo por diferencial (que mede desenho eliminado) |
 | `tests/audio-alerta.test.mjs` | 3 | a duração anunciada chega ao probe e nenhum aparelho está cravado no script (§12.65) |
 | `tests/giochi-psp.test.mjs` | 10 | o `controls.ini` do PPSSPP (§12.94): o device é o `InputDeviceID` (`10 + índice do SDL`), **nunca** o `1` do teclado nem o `2` que eu tentei; os `NKCODE` são de gamepad (188..197) e não `54`/`52`/`29`; os eixos usam `4000 + axis*2 + dir`; o índice **pula** o `js1` sem `ABS_X`/`ABS_Y`; `--jogos` e `--rodar <numero>` usam a MESMA ordenação; `aplicar_controle` é idempotente e guarda o `.antes-do-giochi`; e o trap manda TERM **e** KILL, porque o PPSSPP ignora SIGTERM |
-| `tests/sdl2-rotacao-kmsdrm.test.mjs` | 11 | a tela do X55 em retrato (§12.95): o patch toca os três arquivos do backend, a **detecção é pela propriedade DRM** (não por lista de aparelhos), as guardas `panel_rotation != 0` (R35S/X35H intactos), o **FBO no `CreateContext`** (o SDL não chama MakeCurrent), o **VBO** (Mesa recusa client-side arrays), `glGetProgramiv` e não `glGetShaderiv`, e a fórmula de 270/180 derivada da captura do console |
+| `tests/sdl2-rotacao-kmsdrm.test.mjs` | 13 | a tela do X55 em retrato (§12.95): o patch toca os três arquivos do backend, a **detecção é pela propriedade DRM** (não por lista de aparelhos), as guardas `panel_rotation != 0` (R35S/X35H intactos), o **FBO no `CreateContext`** (o SDL não chama MakeCurrent), o **VBO** (Mesa recusa client-side arrays), `glGetProgramiv` e não `glGetShaderiv`, e a fórmula de 270/180 derivada da captura do console |
 | `tests/base-system.test.mjs` | 19 | contrato do sistema base: udhcpd, RNDIS (não ECM), `os_desc` completo, `PermitRootLogin`/`UseDNS`, dropbear ausente, recusa de build com pacote removido |
 | `tests/post-build-harfbuzz.test.mjs` | 5 | o gate do harfbuzz roda no `EXTRA_ENV` REAL do Buildroot (sem nenhum `BR2_*`); reprova biblioteca presente + `sdl2_ttf` sem ela, e aceita "não pediu" |
 | `tests/flash-guards.test.mjs` | 4 | a classe inteira: `flash-sd.sh` **e** `flash-dd.sh` recusam o disco de `/` e `/boot`, antes do `dd` |
@@ -7858,12 +7858,126 @@ imagem), o RetroArch, e os modos 90/180 (o X55 usa 270; R35S/X35H usam 0 e o
 caminho antigo). O 90 é o espelho do 270 e o 180 troca os dois eixos — a fórmula
 está lá, mas só o 270 tem medição.
 
-`tests/sdl2-rotacao-kmsdrm.test.mjs` (9 casos) prende: os três arquivos tocados,
+`tests/sdl2-rotacao-kmsdrm.test.mjs` (13 casos) prende: os três arquivos tocados,
 a detecção pela propriedade DRM com os quatro valores, as guardas `!= 0`, o FBO
 no `CreateContext`, o VBO, o `glGetProgramiv`, a fórmula de 270/180, o
 `external.mk` documentando, e **nenhuma comparação por nome de aparelho**.
 Verificado por mutação: fórmula errada → 1 fail, sem VBO → 1 fail,
 `glGetShaderiv` no programa → 1 fail, nome de propriedade errado → 1 fail.
+
+### 12.96 `BR2_GLOBAL_PATCH_DIR` também é diretório de HASH — e eu sobrescrevi a lista
+
+O commit do patch de rotação (`b4f2244`) saiu com **`powkiddy-x55` verde e
+`qemu-aarch64` vermelho**, na mesma matriz e no mesmo instante:
+
+```text
+>>> skeleton  Patching
+ERROR: No hash found for linux-6.12.9.tar.xz
+make: *** [package/pkg-generic.mk:179: .../linux-headers-6.12.9/.stamp_downloaded] Error 1
+```
+
+A mensagem aponta para o **kernel**, e o commit era do **SDL2**. Não era
+coincidência nem flake: era o `prepare-config.mjs` escrevendo
+`BR2_GLOBAL_PATCH_DIR` com `setKey`, que **substitui** — e o
+`qemu_aarch64_virt_defconfig` já traz
+
+```text
+BR2_GLOBAL_PATCH_DIR="board/qemu/patches"
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+```
+
+#### O que a variável faz além do nome
+
+O help do Kconfig fala só de patches; a implementação usa **os mesmos
+diretórios para hashes**. `pkg-generic.mk:502`:
+
+```make
+$(2)_HASH_FILES = \
+	$$(foreach d, $$(call pkg-patch-hash-dirs,$(2)),\
+		$$(if $$(wildcard $$(d)/$$($(2)_VERSION)/$$($(2)_RAWNAME).hash),\
+			$$(d)/$$($(2)_VERSION)/$$($(2)_RAWNAME).hash,\
+			$$(d)/$$($(2)_RAWNAME).hash))
+```
+
+e `pkg-patch-hash-dirs` (`pkg-utils.mk:162`) é
+`$($(1)_PKGDIR) $(addsuffix /$($(1)_RAWNAME),$(BR2_GLOBAL_PATCH_DIR))`.
+
+Medido no 2025.02 em cache:
+
+| Fonte do hash | `linux-6.12.9.tar.xz` |
+| --- | --- |
+| `<buildroot>/linux/linux.hash` | **não tem** (só `6.12.19`) |
+| `board/qemu/patches/linux/linux.hash` | **tem** — `87be0360…` |
+
+`check-hash` ignora hash file inexistente (`[ -f ] || continue`), mas erra
+quando **existe** arquivo e nenhum tem a linha (`nb_h_files>0 && nb_checks==0`
+→ `exit 3`). Com a lista sobrescrita, sobrava só o `linux.hash` da árvore — e
+com `BR2_DOWNLOAD_FORCE_CHECK_HASHES=y` isso é fatal.
+
+#### Não é um caso do qemu: é a norma
+
+```text
+BR2_GLOBAL_PATCH_DIR                       190 dos ~200 defconfigs
+BR2_ROOTFS_POST_BUILD_SCRIPT               125
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES      64
+BR2_ROOTFS_OVERLAY                          47
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES    9
+BR2_LINUX_KERNEL_PATCH                       0
+```
+
+O x55 passou porque **não declara** a variável — o único caso que não precisava
+da lista. É o §12.53 de novo, e do lado oposto: lá o build verde num aparelho
+escondeu o vermelho no outro; aqui o vermelho no aparelho virtual expôs o que
+o verde do handheld não podia expor.
+
+#### A classe: mais três listas partiam de `[]`
+
+`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`,
+`BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES` e `BR2_LINUX_KERNEL_PATCH` também
+começavam do zero. Nos nossos aparelhos nenhum defconfig as declara, então o
+defeito é **latente** — e o custo de fechar agora é uma linha por lista.
+
+Correção: um leitor genérico, `currentList(lines, chave)`, e os **seis** pontos
+passam a acrescentar (o `BR2_ROOTFS_OVERLAY` e o `BR2_ROOTFS_POST_BUILD_SCRIPT`
+já acrescentavam, cada um com o seu leitor inline — agora os dois usam o mesmo).
+O valor do defconfig fica **na frente**, o nosso atrás: fragmento posterior
+vence o anterior, que é a precedência que se quer.
+
+#### O que prende
+
+`tests/prepare-config.test.mjs` foi de 8 para **10 casos**, e o primeiro é
+comportamental da classe inteira: o `.config` inicial declara **as seis**
+listas com um valor de placa, o script roda com as seis contrapartidas nossas,
+e **cada valor do defconfig tem de sobreviver** na linha. O segundo é a
+invariante estática — cada chave tem de aparecer como `currentList(lines, "…")`
+no fonte, porque `= []` é o defeito escrito em uma linha.
+
+Verificado por mutação: devolver `kernelFragments` e `globalPatchDirs` a `[]`
+reprova **os dois** casos. Restaurado, 10/10.
+
+#### O efeito colateral que o gate novo criou, e que estava certo
+
+O gate da rotação (§12.95) reprova quando existe `libSDL2` sem a string
+`panel orientation`. Ao rodar a suíte, **quatro** casos de
+`tests/sdl2-alsa.test.mjs` falharam: o fixture deles escrevia um `libSDL2`
+falso só com `alsa`, e o gate novo reprovava **antes** do gate do ALSA ser
+alcançado. Não era regressão — era o gate funcionando no fixture.
+
+A correção é no fixture, e é o que fica escrito lá: **quem cria `libSDL2`
+sintético tem de satisfazer todos os gates do `post-build.sh`**, não só o do
+teste que está sendo escrito. O `sdl2-alsa.test.mjs` passou a incluir o marcador
+nos dois ramos (com e sem ALSA), e o motivo ficou em comentário no helper.
+
+E o gate da rotação ganhou um caso **comportamental** (`sdl2-rotacao-kmsdrm`
+foi a 13): roda o `post-build.sh` de verdade em três alvos — com o marcador
+(passa), sem ele (reprova, e a mensagem nomeia `BR2_GLOBAL_PATCH_DIR` e a
+consequência "deitado"), e sem SDL2 (não reprova). Verificado por mutação:
+trocar o `exit 1` por `:` reprova **dois** casos.
+
+A lição que fica, e é a terceira vez que ela aparece em `prepare-config`: **o
+que o defconfig declara é entrada, não default.** A regra do §7 do AGENTS
+(post-build/post-image) vale para toda variável de lista — e a lista das
+variáveis de lista se lê no `Config.in`, não no nome delas.
 
 ## 13. Aparelhos
 

@@ -84,14 +84,23 @@ function applyFragment(lines, fragmentPath) {
   return lines;
 }
 
-function currentOverlays(lines) {
-  const line = lines.find((item) => item.startsWith("BR2_ROOTFS_OVERLAY="));
+// Valor atual de uma variável de LISTA separada por espaço (OVERLAY,
+// GLOBAL_PATCH_DIR, POST_BUILD_SCRIPT...). Quem escreve uma dessas variáveis
+// tem de ACRESCENTAR, nunca substituir: o defconfig da placa pode já declará-la
+// e o que ele aponta pode ser a única fonte de alguma coisa — ver o caso do
+// hash do kernel do qemu_aarch64_virt_defconfig, mais abaixo.
+function currentList(lines, key) {
+  const line = lines.find((item) => item.startsWith(`${key}=`));
   if (!line) return [];
-  let value = line.slice("BR2_ROOTFS_OVERLAY=".length).trim();
+  let value = line.slice(key.length + 1).trim();
   if (value.startsWith('"') && value.endsWith('"')) {
     value = value.slice(1, -1);
   }
   return value.split(/\s+/).filter(Boolean);
+}
+
+function currentOverlays(lines) {
+  return currentList(lines, "BR2_ROOTFS_OVERLAY");
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -184,13 +193,7 @@ lines = setKey(lines, "BR2_ROOTFS_OVERLAY", quote(overlays.join(" ")));
 // sem o que o post-build dela fazia. É o mesmo motivo do §7 do AGENTS sobre não
 // sobrescrever post-build/post-image.
 if (args.postBuildScripts.length > 0) {
-  const linha = lines.find((item) => item.startsWith("BR2_ROOTFS_POST_BUILD_SCRIPT="));
-  let existentes = [];
-  if (linha) {
-    let valor = linha.slice("BR2_ROOTFS_POST_BUILD_SCRIPT=".length).trim();
-    if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1);
-    existentes = valor.split(/\s+/).filter(Boolean);
-  }
+  const existentes = currentList(lines, "BR2_ROOTFS_POST_BUILD_SCRIPT");
   for (const script of args.postBuildScripts) {
     if (!script) continue;
     if (!existsSync(script)) {
@@ -212,7 +215,12 @@ if (args.postBuildScripts.length > 0) {
 // Sem esta linha o `linux.fragment` de um aparelho é um arquivo morto: o kernel
 // compila apenas com o defconfig da arquitetura, e o hardware existe no DTS sem
 // funcionar (painel, áudio, controles). Erro silencioso clássico.
-const kernelFragments = [];
+// ACRESCENTA aos fragmentos que o defconfig já declara (64 dos ~200 defconfigs
+// do Buildroot 2025.02 declaram `BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`).
+// Substituir deixaria o build verde com o fragmento da placa descartado —
+// exatamente o erro silencioso que o parágrafo acima descreve, só que na
+// direção contrária.
+const kernelFragments = currentList(lines, "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES");
 for (const kernelFragment of args.kernelFragments) {
   if (!kernelFragment) continue;
   if (!existsSync(kernelFragment)) {
@@ -230,8 +238,8 @@ if (kernelFragments.length > 0) {
 }
 
 // Patches de KERNEL. Mesma regra de espaço dos fragmentos: BR2_LINUX_KERNEL_PATCH
-// é lista separada por espaço.
-const kernelPatches = [];
+// é lista separada por espaço. E mesma regra de lista: acrescenta, nunca troca.
+const kernelPatches = currentList(lines, "BR2_LINUX_KERNEL_PATCH");
 for (const kernelPatch of args.kernelPatches) {
   if (!kernelPatch) continue;
   if (!existsSync(kernelPatch)) {
@@ -274,14 +282,28 @@ if (dtsPaths.length > 0) {
 // (`Config.in:700-716`). É o que permite acrescentar o patch de rotação ao
 // SDL2 sem fork da árvore, e o `buildroot-external/patches/sdl2/` é onde ele
 // mora — `BR2_GLOBAL_PATCH_DIR=<repo>/buildroot-external/patches`.
-const globalPatchDirs = [];
+//
+// ACRESCENTA à lista que o defconfig já declara, nunca substitui. Não é
+// zelo: o `qemu_aarch64_virt_defconfig` traz
+// `BR2_GLOBAL_PATCH_DIR="board/qemu/patches"`, e o hash do
+// `linux-6.12.9.tar.xz` que ele usa mora LÁ — o `linux/linux.hash` da árvore
+// só tem o 6.12.19. Com `BR2_DOWNLOAD_FORCE_CHECK_HASHES=y` e a lista
+// sobrescrita, o build do qemu morre em
+//
+//   ERROR: No hash found for linux-6.12.9.tar.xz
+//
+// e o x55 passa, porque não declara a variável — um verde e um vermelho na
+// mesma matriz, e o vermelho apontando para um arquivo do kernel. É o §7 do
+// AGENTS (post-build/post-image) aplicado a esta variável.
+const globalPatchDirs = currentList(lines, "BR2_GLOBAL_PATCH_DIR");
 for (const dir of args["global-patch-dir"] ? [args["global-patch-dir"]] : []) {
   if (!dir) continue;
   if (!existsSync(dir)) {
     throw new Error(`Diretório de patches não encontrado: ${dir}`);
   }
   rejectSpaces("Diretório de patches", dir);
-  globalPatchDirs.push(path.resolve(dir));
+  const resolved = path.resolve(dir);
+  if (!globalPatchDirs.includes(resolved)) globalPatchDirs.push(resolved);
 }
 if (globalPatchDirs.length > 0) {
   lines = setKey(lines, "BR2_GLOBAL_PATCH_DIR", quote(globalPatchDirs.join(" ")));
@@ -306,7 +328,7 @@ if (args["package-override"]) {
 // fragmento de kernel: caminho absoluto. A utilidade prática é desligar applet
 // que não compila contra os headers do kernel escolhido — o `tc` do busybox
 // 1.36.1 usa TCA_CBQ_*, removido no 6.12, e derruba o build inteiro.
-const busyboxFragments = [];
+const busyboxFragments = currentList(lines, "BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES");
 for (const busyboxFragment of args.busyboxFragments) {
   if (!busyboxFragment) continue;
   if (!existsSync(busyboxFragment)) {
