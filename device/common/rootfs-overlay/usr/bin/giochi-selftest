@@ -311,8 +311,14 @@ for _f in /proc/device-tree/*/panel*/rotation; do
     esac
     [ -n "$ROT_DT" ] && break
 done
-# O arquivo que o post-build gera a partir do DTB — é o contrato para os apps.
+# O arquivo que o post-build gera a partir do DTB. Duas chaves, e a diferença
+# importa: `painel_graus` é o hardware (o que comparar com o DT), `graus` é o
+# que o APP precisa girar — 0 quando o `libSDL2` desta imagem já gira (§12.95).
+# Imagem anterior ao patch não tem `painel_graus`, e ali `graus` era o painel.
+ROT_PAINEL=$(sed -n 's/^painel_graus=//p' /etc/giochi/rotacao 2>/dev/null | head -n 1)
 ROT_ARQ=$(sed -n 's/^graus=//p' /etc/giochi/rotacao 2>/dev/null | head -n 1)
+ROT_SDL=$(sed -n 's/^sdl=//p' /etc/giochi/rotacao 2>/dev/null | head -n 1)
+[ -n "$ROT_PAINEL" ] || ROT_PAINEL="$ROT_ARQ"
 
 # Quem de fato pegou o console. MEDIDO NO X55 (08/11/2026): com
 # CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y — ligado de propósito para não
@@ -368,8 +374,18 @@ if [ -n "$FBCON_ROT" ]; then
             else
                 warn "rotação do painel (DTB) ${ROT_DT}° pede fbcon $ROT_ESPERADA, mas fbcon/rotate=$FBCON_ROT — alguma cmdline `fbcon=rotate:` ou override sobrou (§12.88)"
             fi
-            if [ -n "$ROT_ARQ" ] && [ "$ROT_ARQ" != "$ROT_DT" ]; then
-                warn "/etc/giochi/rotacao diz ${ROT_ARQ}° e o DTB diz ${ROT_DT}° — arquivo de build velho"
+            if [ -n "$ROT_PAINEL" ] && [ "$ROT_PAINEL" != "$ROT_DT" ]; then
+                warn "/etc/giochi/rotacao diz painel ${ROT_PAINEL}° e o DTB diz ${ROT_DT}° — arquivo de build velho"
+            fi
+            # `graus` (o que o app gira) só pode divergir do painel por um
+            # motivo: o SDL2 desta imagem apresenta girado. Qualquer outra
+            # combinação é contrato quebrado, e o sintoma seria app 180° fora.
+            if [ -n "$ROT_SDL" ] && [ "$ROT_SDL" != "0" ]; then
+                if [ "$ROT_ARQ" != "0" ]; then
+                    warn "/etc/giochi/rotacao: o SDL gira ${ROT_SDL}° e manda o app girar ${ROT_ARQ}° — os dois juntos dão 180° fora (§12.95)"
+                else
+                    say "        SDL2 apresenta girado ${ROT_SDL}°: os apps NÃO devem girar (graus=0, painel=${ROT_DT}°)"
+                fi
             fi
             # Painel retrato com `rotation = <0>` no DT é configuração, não
             # sintoma: o sistema faz o que o DT manda e a tela sai deitada. É a

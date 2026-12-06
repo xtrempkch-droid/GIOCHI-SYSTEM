@@ -101,8 +101,25 @@ orientacao_por_modo() {
     echo "sem conector DSI legivel"
 }
 
-graus_contrato() {
+# O arquivo tem DUAS rotações, e confundi-las foi o defeito que o patch do
+# SDL2 (§12.95) criou:
+#
+#   graus=        o que o APP precisa girar. Vira 0 quando o toolkit gira.
+#   painel_graus= a rotação do painel, do DTB — o fato do hardware.
+#
+# A comparação com o device tree é sobre o PAINEL. Usar `graus` aqui daria
+# "contrato diverge do DTB" em todo aparelho com o patch, que é o oposto da
+# verdade. Imagem antiga não tem `painel_graus`: aí `graus` era a do painel.
+graus_painel_contrato() {
+    _p=$(sed -n 's/^painel_graus=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1)
+    if [ -n "$_p" ]; then echo "$_p"; return; fi
     sed -n 's/^graus=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
+}
+
+# Quanto o toolkit (SDL2) já gira sozinho. >0 significa que o app não deve
+# girar nada, e é o que explica `graus=0` com `painel_graus=270`.
+graus_sdl_contrato() {
+    sed -n 's/^sdl=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
 }
 
 fbcon_valor() { cat "$FBCON_ROTATE" 2>/dev/null; }
@@ -124,7 +141,8 @@ fbcon_assumiu() {
 
 # ── leitura e veredito ─────────────────────────────────────────────────────
 DT=$(graus_dt)
-CONTRATO=$(graus_contrato)
+CONTRATO=$(graus_painel_contrato)
+SDL_GIRA=$(graus_sdl_contrato)
 FBCON=$(fbcon_valor)
 MODO=$(orientacao_por_modo)
 if fbcon_assumiu; then ASSUMIU=sim; else ASSUMIU=nao; fi
@@ -139,6 +157,7 @@ esac
 if [ "$JSON" = 1 ]; then
     echo "dtb_graus=${DT:-indefinido}"
     echo "contrato_graus=${CONTRATO:-ausente}"
+    echo "sdl_graus=${SDL_GIRA:-0}"
     echo "fbcon_rotate=${FBCON:-indefinido}"
     echo "fbcon_assumiu=$ASSUMIU"
     echo "painel=$MODO"

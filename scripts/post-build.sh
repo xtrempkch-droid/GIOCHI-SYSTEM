@@ -253,6 +253,10 @@ fi
 #
 # A pergunta e' pela CONSEQUENCIA: o `libSDL2` desta imagem sabe ler a
 # propriedade DRM? A string literal `panel orientation` so' existe com o patch.
+#
+# E o resultado vira FATO para o resto do arquivo: `SDL2_GIRA=1` quando o
+# toolkit gira sozinho. `/etc/giochi/rotacao` depende disso (ver mais abaixo).
+SDL2_GIRA=0
 verifica_rotacao_sdl2() {
     local lib=""
     for d in "$TARGET_DIR/usr/lib" "$TARGET_DIR/lib"; do
@@ -265,7 +269,7 @@ verifica_rotacao_sdl2() {
 
     # O patch mexe SO' no backend KMSDRM, entao a exigencia vale so' onde ele
     # foi compilado. `KMSDRM` e' o nome que o proprio backend registra
-    # (`SDL_kmsdrmvideo.c:317`) — o SDL compara o hint `SDL_VIDEODRIVER` sem
+    # (`SDL_kmsdrmvideo.c:317`) — o hint `SDL_VIDEODRIVER` e' comparado sem
     # caixa, e por isso `kmsdrm` funciona. Sem essa string nao ha' caminho de
     # video KMSDRM: e' o caso do qemu-aarch64, que nao tem mesa/GBM, e la' o
     # patch e' inerte — a ausencia nao e' defeito.
@@ -276,6 +280,9 @@ verifica_rotacao_sdl2() {
 
     if grep -aq 'panel orientation' "$lib"; then
         echo "post-build: SDL2 sabe girar o painel (patch de rotacao aplicado)"
+        # Fato consumido por `/etc/giochi/rotacao`: este SDL gira sozinho, entao
+        # o APP nao deve girar de novo. Ver o bloco da rotacao, mais abaixo.
+        SDL2_GIRA=1
         return 0
     fi
 
@@ -411,12 +418,36 @@ if [ -n "$ROT_DTB_FILE" ]; then
     fi
 
     mkdir -p "$TARGET_DIR/etc/giochi"
+    # ── o que o app TEM de girar, e por que pode ser 0 ──────────
+    #
+    # `graus` é a resposta acionável: "quanto VOCÊ precisa girar". Era a
+    # rotação do painel, e continua sendo quando o toolkit não gira — no X55
+    # com SDL2 de antes do patch, ou em qualquer app que fale DRM direto.
+    #
+    # Com o patch do KMSDRM (§12.95) o SDL2 apresenta girado e **entrega uma
+    # janela de 1280x720** onde o painel é 720x1280. Um app que girasse de
+    # novo ficaria 180° fora — e todos os apps de hoje leem esta chave ou o
+    # `GIOCHI_ROTATE` que o `giochi-init` exporta dela, então `graus=0` é o
+    # que os corrige SEM mudança de código do lado deles.
+    #
+    # O fato do hardware não se perde: `painel_graus` é o DTB, e `sdl` diz
+    # quanto o toolkit aplica sozinho. Quem desenha no buffer cru (um app de
+    # KMS direto, o `drm-capture`, o `giochi-orientacao`) lê `painel_graus`.
+    if [ "${SDL2_GIRA:-0}" = "1" ]; then
+        ROT_APPS=0
+        ROT_SDL="$ROT_DTB"
+    else
+        ROT_APPS="$ROT_DTB"
+        ROT_SDL=0
+    fi
     {
-        echo "graus=$ROT_DTB"
+        echo "graus=$ROT_APPS"
+        echo "painel_graus=$ROT_DTB"
+        echo "sdl=$ROT_SDL"
         echo "fbcon=$((ROT_DTB / 90))"
         echo "origem=dtb"
     } >"$TARGET_DIR/etc/giochi/rotacao"
-    echo "post-build: /etc/giochi/rotacao — ${ROT_DTB}° do DTB (fbcon $((ROT_DTB / 90)))"
+    echo "post-build: /etc/giochi/rotacao — painel ${ROT_DTB}°, apps ${ROT_APPS}° (SDL gira ${ROT_SDL}°, fbcon $((ROT_DTB / 90)))"
 fi
 
 # ── /etc/os-release: o nome da distro é o que terceiros leem ──

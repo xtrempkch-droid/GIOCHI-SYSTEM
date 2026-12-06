@@ -216,7 +216,14 @@ test("o post-build compara DTB × device.json e grava o contrato §12.88", () =>
 
 // ── giochi-selftest: o resultado, comparado com a fonte ────────────────────
 
-function rodaBlocoSelftest({ rotDt = null, rotate = 3, modo = "720x1280", rotArq = null } = {}) {
+function rodaBlocoSelftest({
+  rotDt = null,
+  rotate = 3,
+  modo = "720x1280",
+  rotArq = null,
+  painelArq = null,
+  sdlArq = null,
+} = {}) {
   const sh = shBin();
   if (!sh) return null;
 
@@ -240,7 +247,16 @@ function rodaBlocoSelftest({ rotDt = null, rotate = 3, modo = "720x1280", rotArq
   }
   if (rotArq !== null) {
     mkdirSync(p("etc-giochi"), { recursive: true });
-    writeFileSync(p("etc-giochi/rotacao"), `graus=${rotArq}\nfbcon=${rotArq / 90}\norigem=dtb\n`);
+    // Formato novo: `graus` é o que o APP gira (0 quando o SDL gira) e
+    // `painel_graus` é o hardware. Quando `painelArq` não é dado, `graus` faz
+    // o papel de painel — que é o formato ANTIGO, e o teste cobre os dois.
+    const painel = painelArq ?? rotArq;
+    writeFileSync(
+      p("etc-giochi/rotacao"),
+      `graus=${rotArq}\n` +
+        (sdlArq !== null ? `painel_graus=${painel}\nsdl=${sdlArq}\n` : "") +
+        `fbcon=${rotArq / 90}\norigem=dtb\n`,
+    );
   }
 
   const texto = readFileSync(SELFTEST, "utf8");
@@ -294,7 +310,34 @@ test("o selftest compara fbcon/rotate com a rotação do DTB", (t) => {
   // O caminho na saída é o da bancada (o script foi copiado com sed), então a
   // asserção olha o texto que importa — os dois valores — e não o prefixo.
   const velho = rodaBlocoSelftest({ rotDt: 270, rotate: 3, rotArq: 90 });
-  assert.match(velho, /WARN .*rotacao diz 90° e o DTB diz 270°/, `saída: ${velho}`);
+  assert.match(velho, /WARN .*rotacao diz painel 90° e o DTB diz 270°/, `saída: ${velho}`);
+});
+
+test("o selftest entende as DUAS rotações do contrato: painel e app", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+
+  // (a) o estado do X55 com o patch do SDL2 (§12.95): o painel é 270° e o app
+  // não gira nada. Comparar o DT com `graus` daria "contrato velho" num
+  // aparelho correto — foi o defeito que este caso prende.
+  const comPatch = rodaBlocoSelftest({ rotDt: 270, rotate: 3, rotArq: 0, painelArq: 270, sdlArq: 270 });
+  assert.doesNotMatch(comPatch, /arquivo de build velho/, `saída: ${comPatch}`);
+  assert.match(comPatch, /SDL2 apresenta girado 270°: os apps NÃO devem girar/,
+    `saída: ${comPatch}`);
+
+  // (b) o estado que seria 180° fora: o SDL gira e o arquivo ainda manda o app
+  // girar. É o que aconteceria se alguém gravasse `graus=270` com o patch na
+  // imagem, e o sintoma é a interface de cabeça para baixo.
+  const duplo = rodaBlocoSelftest({ rotDt: 270, rotate: 3, rotArq: 270, painelArq: 270, sdlArq: 270 });
+  assert.match(duplo, /os dois juntos dão 180° fora/, `saída: ${duplo}`);
+
+  // (c) imagem antiga, sem as chaves novas: `graus` É a do painel, e o teste
+  // não pode inventar divergência nem falar de SDL.
+  const antigo = rodaBlocoSelftest({ rotDt: 270, rotate: 3, rotArq: 270 });
+  assert.doesNotMatch(antigo, /180° fora/, `saída: ${antigo}`);
+  assert.doesNotMatch(antigo, /SDL2 apresenta girado/, `saída: ${antigo}`);
 });
 
 test("sem DT, o selftest mantém o critério antigo (modo do conector)", (t) => {
@@ -331,7 +374,7 @@ function blocoPostBuild() {
   return texto.slice(ini, fim);
 }
 
-function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false } = {}) {
+function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false, sdlGira = false } = {}) {
   const sh = shBin();
   if (!sh) return null;
 
@@ -358,6 +401,7 @@ function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false } 
     `BINARIES_DIR=${q(images)}\n` +
     `GIOCHI_DEVICE_JSON=${q(deviceJson)}\n` +
     `POST_BUILD_DIR=${q(path.join(ROOT, "device/common"))}\n` +
+    (sdlGira ? "SDL2_GIRA=1\n" : "") +
     blocoPostBuild();
 
   const r = spawnSync(sh, ["-c", script], { encoding: "utf8", env: ambientePosix() });
@@ -374,9 +418,29 @@ test("post-build: DTB e declaração iguais gravam /etc/giochi/rotacao", (t) => 
   }
   const r = rodaBlocoPostBuild({ declarada: 270, dtb: 270 });
   assert.equal(r.status, 0, r.stderr);
+  // Sem o patch do SDL2 na imagem, o app gira: `graus` é a do painel.
   assert.match(r.contrato ?? "", /^graus=270$/m);
+  assert.match(r.contrato ?? "", /^painel_graus=270$/m);
+  assert.match(r.contrato ?? "", /^sdl=0$/m);
   assert.match(r.contrato ?? "", /^fbcon=3$/m);
   assert.match(r.contrato ?? "", /^origem=dtb$/m);
+});
+
+test("post-build: com o patch do SDL2, `graus` vira 0 e o painel fica em painel_graus", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  // O estado do X55 a partir de 06/12/2026: o SDL2 apresenta girado e entrega
+  // janela 1280x720. Um app que girasse de novo ficaria 180° fora — e todos os
+  // apps leem `graus`/`GIOCHI_ROTATE`, então é aqui que eles são corrigidos
+  // sem mudança de código.
+  const r = rodaBlocoPostBuild({ declarada: 270, dtb: 270, sdlGira: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.contrato ?? "", /^graus=0$/m, "o app NÃO gira: o toolkit já gira");
+  assert.match(r.contrato ?? "", /^painel_graus=270$/m, "o fato do hardware se mantém");
+  assert.match(r.contrato ?? "", /^sdl=270$/m, "e o build diz quanto o SDL aplica");
+  assert.match(r.contrato ?? "", /^fbcon=3$/m);
 });
 
 test("post-build: divergência entre DTB e device.json FALHA o build", (t) => {
@@ -402,4 +466,26 @@ test("post-build: DTB declarado que não existe FALHA em vez de pular o contrato
   assert.notEqual(r.status, 0, "pulou o contrato em silêncio");
   assert.match(r.stderr, /declara o DTB 'teste\.dtb'/);
   assert.equal(r.contrato, null);
+});
+
+test("quem compara com o DTB lê painel_graus, não a rotação do app", () => {
+  // A classe do defeito que o patch do SDL2 criou: DUAS rotações no mesmo
+  // arquivo. Quem comparasse com o device tree usando `graus` acusaria
+  // "contrato velho" em todo aparelho com o patch — o oposto da verdade, num
+  // aparelho que está certo. A invariante é simples: quem fala do DT lê a
+  // chave do painel.
+  for (const bin of ["giochi-orientacao", "giochi-selftest"]) {
+    const fonte = readFileSync(
+      path.join(ROOT, "device/common/rootfs-overlay/usr/bin", bin),
+      "utf8",
+    );
+    assert.ok(
+      fonte.includes("s/^painel_graus=//p"),
+      `${bin} não lê painel_graus: compararia a rotação do APP com o device tree`,
+    );
+    assert.ok(
+      fonte.includes("s/^sdl=//p"),
+      `${bin} não lê sdl=: não consegue explicar graus=0 com painel_graus!=0`,
+    );
+  }
 });

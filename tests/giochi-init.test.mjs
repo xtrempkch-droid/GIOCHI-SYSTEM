@@ -440,6 +440,28 @@ test("o init exporta a rotação do DTB para o launcher (§12.88)", async () => 
   await rm(dir, { recursive: true, force: true });
 });
 
+test("com o patch do SDL2, o init exporta GIOCHI_ROTATE=0 (§12.95)", async () => {
+  // É a metade que faz a frota de hoje funcionar sem recompilar app nenhum.
+  // O `libSDL2` desta imagem apresenta girado e entrega janela 1280x720; um
+  // app que girasse de novo ficaria 180° fora. Todos os apps leem
+  // `GIOCHI_ROTATE` (ou o `graus=` de onde ele sai), então o 0 chega neles.
+  const dir = await montaRaiz({
+    comLauncher: true,
+    corpoLauncher:
+      '#!/bin/sh\nprintf "%s" "${GIOCHI_ROTATE:-vazio}" >"$(dirname "$0")/rot.txt"\nexit 0\n',
+  });
+  const rotacao = path.join(dir, "rotacao");
+  await writeFile(rotacao, "graus=0\npainel_graus=270\nsdl=270\nfbcon=3\norigem=dtb\n");
+
+  await roda(dir, 4000, { GIOCHI_ROTACAO_FILE: rotacao });
+
+  const lida = (
+    await readFile(path.join(dir, "opt/giochi/apps/launcher/bin/rot.txt"), "utf8")
+  ).trim();
+  assert.equal(lida, "0", "o launcher tem de saber que não precisa girar");
+  await rm(dir, { recursive: true, force: true });
+});
+
 test("o arquivo de rotação do USUÁRIO vence o do sistema", async () => {
   // O launcher lê `GIOCHI_ROTATE` antes do arquivo do usuário; se o init
   // exportasse sempre, a escolha do usuário seria ignorada no arranque.
