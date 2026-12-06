@@ -636,7 +636,23 @@ rodar() {
     # para aquele processo — o `trap`/`wait` daqui continuaria com o HOME velho.
     HOME="$RA_HOME" "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
     _pid=$!
-    trap 'kill "$_pid" 2>/dev/null' TERM INT HUP
+    # TERM, prazo e KILL — nunca só TERM. Um app SDL que ignora o sinal vira
+    # órfão segurando o `/dev/dri/card0`, e o sintoma é o próximo lançamento
+    # responder "o card0 já está aberto por: <pid>" (§12.78). Medido no PPSSPP
+    # em 06/12/2026; o RetroArch usa a mesma pilha e o mesmo risco.
+    _encerrando=0
+    _encerrar() {
+        [ "$_encerrando" = 1 ] && return 0
+        _encerrando=1
+        kill -TERM "$_pid" 2>/dev/null
+        _i=0
+        while [ "$_i" -lt 30 ] && kill -0 "$_pid" 2>/dev/null; do
+            sleep 0.1 2>/dev/null || sleep 1
+            _i=$((_i + 1))
+        done
+        kill -KILL "$_pid" 2>/dev/null
+    }
+    trap _encerrar TERM INT HUP
     if [ "${GIOCHI_RETRO_VERBOSO:-0}" = "1" ]; then
         # Espelha na tela para quem depura por SSH; o `tail -f` sai junto.
         tail -n +1 -f "$_tmp_log" 2>/dev/null & _tail=$!
@@ -656,7 +672,7 @@ rodar() {
     # a cada Ctrl-C ensina o operador a ignorar a cauda (§12.45). O código de
     # saída continua sendo devolvido.
     case "$_rc" in
-        130|143) ;;
+        130|137|143) ;;
         0) ;;
         *)
             aviso "o RetroArch saiu com $_rc — últimas linhas de $LOG:"

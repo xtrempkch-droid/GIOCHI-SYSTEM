@@ -1,0 +1,276 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile, mkdtemp, mkdir, writeFile, chmod, readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import os from "node:os";
+import path from "node:path";
+
+import { ROOT } from "../scripts/lib/devices.mjs";
+
+const CLI = path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-psp");
+const RETRO = path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-retro");
+const ler = (p) => readFile(p, "utf8");
+const exec = promisify(execFile);
+
+// O `controls.ini` do PPSSPP aponta para o gamepad, e o número que ele usa **não
+// é índice nenhum**: é o `InputDeviceID` lido com `atoi(parts[0])`
+// (`Common/Input/InputState.cpp:96`). E esses ids não são contíguos
+// (`Common/Input/InputState.h`):
+//
+//     0  DEVICE_ID_DEFAULT
+//     1  DEVICE_ID_KEYBOARD      <- o `1-54` que vinha no pacote: teclado
+//     10 DEVICE_ID_PAD_0         <- primeiro pad
+//     11 DEVICE_ID_PAD_1         <- segundo
+//
+// Quem monta o id é `SDLJoystick.cpp`: `key.deviceId = DEVICE_ID_PAD_0 +
+// getDeviceIndex(...)`. Ou seja **10 + índice do SDL** — nem o `jsN` do sysfs,
+// nem um contador 1-based, nem o índice puro.
+//
+// Medido no X55 em 06/12/2026: `joysticks vistos pelo SDL: 2` — `[0]
+// adc-joystick`, `[1] Giochi Gamepad`. O mapa tem de sair `11-…`.
+//
+// Sem esta trava, o sintoma volta inteiro e é invisível: o PPSSPP loga
+// `found control pad: Giochi Gamepad`, carrega o `controls.ini` sem um erro, e
+// **nenhum botão responde** — porque os keycodes estavam no device do teclado.
+
+const NKCODE = {
+  BTN_2: 189, // SDL A  (BTN_SOUTH)  -> `b:b0` no buttons.map
+  BTN_3: 190, // SDL B  (BTN_EAST)   -> `a:b1`
+  BTN_4: 191, // SDL X  (BTN_NORTH)  -> `x:b2`
+  BTN_1: 188, // SDL Y  (BTN_WEST)   -> `y:b3`
+  BTN_5: 192, // SDL RB (BTN_TR)     -> `rightshoulder:b5`
+  BTN_6: 193, // SDL LB (BTN_TL)     -> `leftshoulder:b4`
+  BTN_7: 197, // SDL START
+  BTN_8: 196, // SDL BACK
+};
+
+// Bancada: sysfs falso com os `js*` do X55 — três nós, dos quais **um** é
+// descartado pelo SDL por não ter botão... perdão, por não ter `ABS_X`+`ABS_Y`
+// (`SDL_EVDEV_GuessDeviceClass`). É o `gpio-keys-control`, que tem 17 botões e
+// zero eixos: ele **não** entra na lista do SDL, e por isso o índice não pode
+// ser derivado do `jsN`.
+async function bancada({ semGamepad = false, semAssets = false } = {}) {
+  const raiz = await mkdtemp(path.join(os.tmpdir(), "psp-"));
+  const sys = path.join(raiz, "sys");
+  const pp = path.join(raiz, "pp");
+  const jogos = path.join(pp, "jogos");
+
+  // js0 = adc-joystick (eixos, zero botões)  -> índice 0 do SDL
+  // js1 = gpio-keys-control (botões, zero eixos) -> DESCARTADO
+  // js2 = Giochi Gamepad (os dois)          -> índice 1 do SDL
+  const nos = [
+    ["js0", "adc-joystick", "000000000000000f"],
+    ["js1", "gpio-keys-control", "0000000000000000"],
+    ...(semGamepad ? [] : [["js2", "Giochi Gamepad", "000000000000001f"]]),
+  ];
+  for (const [js, nome, abs] of nos) {
+    const dir = path.join(sys, js, "device");
+    await mkdir(path.join(dir, "capabilities"), { recursive: true });
+    await writeFile(path.join(dir, "name"), nome + "\n");
+    await writeFile(path.join(dir, "capabilities/abs"), abs + "\n");
+  }
+
+  await mkdir(jogos, { recursive: true });
+  await mkdir(path.join(pp, "assets"), { recursive: true });
+  await mkdir(path.join(pp, "bin"), { recursive: true });
+  if (!semAssets) {
+    await writeFile(path.join(pp, "assets/Roboto-Regular.ttf"), "x");
+    await writeFile(path.join(pp, "assets/font_atlas.zim"), "x");
+  }
+  // ELF aarch64 de mentira: o `--rodar` confere `e_machine` no offset 18.
+  const elf = Buffer.alloc(64);
+  elf.write("\x7fELF", 0, "binary");
+  elf[4] = 2; // ELFCLASS64
+  elf[5] = 1; // little-endian
+  elf.writeUInt16LE(0xb7, 18); // EM_AARCH64
+  await writeFile(path.join(pp, "bin/PPSSPPSDL"), elf);
+  await chmod(path.join(pp, "bin/PPSSPPSDL"), 0o755);
+
+  await writeFile(path.join(jogos, "a.iso"), "");
+  await writeFile(path.join(jogos, "b.cso"), "");
+  await writeFile(path.join(jogos, "c.ISO"), "");
+
+  const env = {
+    ...process.env,
+    GIOCHI_PSP_DIR: pp,
+    GIOCHI_INPUT_SYSFS: sys,
+    GIOCHI_PSP_ESTADO: path.join(raiz, "estado"),
+    GIOCHI_PROC_DIR: path.join(raiz, "proc"),
+  };
+  return { raiz, pp, sys, jogos, env };
+}
+
+const rodar = async (env, args) => {
+  try {
+    const { stdout, stderr } = await exec("sh", [CLI, ...args], { env, timeout: 20000 });
+    return { code: 0, out: stdout + stderr };
+  } catch (e) {
+    return { code: e.code ?? 1, out: (e.stdout || "") + (e.stderr || "") };
+  }
+};
+
+const ini = async (pp) =>
+  ler(path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini"));
+
+test("o controls.ini usa o InputDeviceID (10 + índice do SDL), não um índice", async () => {
+  const { pp, env } = await bancada();
+  const r = await rodar(env, ["--controle"]);
+  assert.equal(r.code, 0, r.out);
+  const texto = await ini(pp);
+  // O `Giochi Gamepad` é o [1] do SDL, então 10+1 = 11.
+  assert.match(texto, /^Cross = 11-190$/m, `Cross errado:\n${texto}`);
+  assert.match(texto, /^Circle = 11-189$/m);
+  // E **nunca** 1: `DEVICE_ID_KEYBOARD = 1` transforma o mapa inteiro em teclado.
+  assert.doesNotMatch(texto, /^Cross = 1-/m, "device 1 é DEVICE_ID_KEYBOARD — é o defeito original");
+  assert.doesNotMatch(texto, /^Cross = 2-/m, "device 2 não existe na enumeração do PPSSPP");
+});
+
+test("o mapa usa NKCODE de gamepad (188..197) e não de teclado", async () => {
+  const { pp, env } = await bancada();
+  await rodar(env, ["--controle"]);
+  const texto = await ini(pp);
+
+  const valor = (nome) => {
+    const m = texto.match(new RegExp(`^${nome.replace(/\./g, "\\.")} = \\d+-(\\d+)$`, "m"));
+    return m ? Number(m[1]) : null;
+  };
+
+  // Os três que vinham errados no pacote: 54/52/29 são Z/X/A no teclado.
+  assert.equal(valor("Cross"), NKCODE.BTN_3, "Cross = o `a` do projeto = BTN_EAST = SDL B = 190");
+  assert.equal(valor("Circle"), NKCODE.BTN_2, "Circle = o `b` = BTN_SOUTH = SDL A = 189");
+  assert.equal(valor("Square"), NKCODE.BTN_4);
+  assert.equal(valor("Triangle"), NKCODE.BTN_1);
+  assert.equal(valor("L"), NKCODE.BTN_6);
+  assert.equal(valor("R"), NKCODE.BTN_5);
+  assert.equal(valor("Start"), NKCODE.BTN_7);
+  assert.equal(valor("Select"), NKCODE.BTN_8);
+
+  for (const [nome, v] of Object.entries({
+    Cross: valor("Cross"), Circle: valor("Circle"), Square: valor("Square"), Triangle: valor("Triangle"),
+  })) {
+    assert.ok(v >= 188 && v <= 197, `${nome} = ${v} não é NKCODE de gamepad (188..197)`);
+    assert.ok(![29, 52, 54].includes(v), `${nome} = ${v} é teclado (A/X/Z), foi o defeito de 05/12`);
+  }
+});
+
+test("os eixos do nub usam AXIS_BIND_NKCODE_START (4000 + axis*2 + dir)", async () => {
+  const { pp, env } = await bancada();
+  await rodar(env, ["--controle"]);
+  const texto = await ini(pp);
+  // Stick esquerdo: X = axis 0 -> 4000/4001, Y = axis 1 -> 4002/4003.
+  // `An.Up` é o Y **negativo**, e o sinal mora no `+1` da fórmula.
+  assert.match(texto, /^An\.Up = 11-4003$/m, texto);
+  assert.match(texto, /^An\.Down = 11-4002$/m);
+  assert.match(texto, /^An\.Left = 11-4001$/m);
+  assert.match(texto, /^An\.Right = 11-4000$/m);
+});
+
+test("o índice pula o device sem ABS_X/ABS_Y (js1 não conta)", async () => {
+  const { pp, env } = await bancada();
+  await rodar(env, ["--controle"]);
+  // Se o índice viesse do `jsN`, o `Giochi Gamepad` seria 2 (ou 12) — ele é o
+  // `js2` do sysfs e o segundo da lista do SDL. O `gpio-keys-control` do `js1`
+  // tem botões e **zero eixos**, e o `SDL_EVDEV_GuessDeviceClass` o descarta.
+  const texto = await ini(pp);
+  assert.match(texto, /^Cross = 11-190$/m, `o índice não pode vir do jsN:\n${texto}`);
+});
+
+test("sem o pad virtual, --controle falha ALTO e diz o serviço", async () => {
+  const { env } = await bancada({ semGamepad: true });
+  const r = await rodar(env, ["--controle"]);
+  assert.notEqual(r.code, 0, "sem o Giochi Gamepad não pode sair 0");
+  assert.match(r.out, /S52gamepad/, "tem de nomear o serviço que cria o pad");
+  assert.match(r.out, /UINPUT/i, "e o símbolo do kernel, senão o operador procura no lugar errado");
+});
+
+test("--jogos numera, e --rodar <numero> resolve pelo MESMO criterio", async () => {
+  const { env } = await bancada();
+  const lista = await rodar(env, ["--jogos"]);
+  assert.equal(lista.code, 0, lista.out);
+  assert.match(lista.out, /^\s+1\s+a\.iso/m, lista.out);
+  assert.match(lista.out, /^\s+2\s+b\.cso/m);
+  assert.match(lista.out, /^\s+3\s+c\.ISO/m);
+  assert.match(lista.out, /--rodar <numero>/, "a listagem tem de dizer como jogar");
+
+  // A ordem tem de casar: se `--jogos` ordena por nome e o `--rodar` por
+  // tamanho, `--rodar 2` abre outro jogo e ninguém percebe até o save errado.
+  const r = await rodar(env, ["--rodar", "2"]);
+  assert.match(r.out, /b\.cso/, `--rodar 2 não foi para o b.cso:\n${r.out}`);
+  assert.doesNotMatch(r.out, /a\.iso/, "--rodar 2 abriu o primeiro da lista");
+});
+
+test("--rodar aceita número, nome e caminho — e recusa o que não existe", async () => {
+  const { env, jogos } = await bancada();
+
+  const porNome = await rodar(env, ["--rodar", "b.cso"]);
+  assert.match(porNome.out, /b\.cso/, porNome.out);
+
+  const porCaminho = await rodar(env, ["--rodar", path.join(jogos, "c.ISO")]);
+  assert.match(porCaminho.out, /c\.ISO/, porCaminho.out);
+
+  const fora = await rodar(env, ["--rodar", "9"]);
+  assert.notEqual(fora.code, 0, "posição inexistente não pode sair 0");
+  assert.match(fora.out, /posição 9/, fora.out.length > 500 ? fora.out.slice(0, 500) : fora.out);
+
+  const inexistente = await rodar(env, ["--rodar", "nao-existe.iso"]);
+  assert.notEqual(inexistente.code, 0);
+  assert.match(inexistente.out, /não achei/);
+});
+
+test("aplicar_controle é idempotente e guarda o ini anterior", async () => {
+  const { pp, env } = await bancada();
+  const alvo = path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini");
+  await mkdir(path.dirname(alvo), { recursive: true });
+  await writeFile(alvo, "[ControlMapping]\nCross = 1-54\n");
+
+  assert.equal((await rodar(env, ["--controle"])).code, 0);
+  assert.match(await ini(pp), /^Cross = 11-190$/m);
+  // O original NÃO pode sumir: é a única cópia do mapa que o usuário tinha.
+  assert.match(await ler(alvo + ".antes-do-giochi"), /^Cross = 1-54$/m);
+
+  // Rodar de novo não duplica nem cria um `.novo` órfão.
+  assert.equal((await rodar(env, ["--controle"])).code, 0);
+  const texto = await ini(pp);
+  assert.equal(texto.match(/^Cross/gm).length, 1, "duas linhas Cross = o ini foi anexado");
+  const sobras = (await readdir(path.dirname(alvo))).filter((f) => f.endsWith(".novo"));
+  assert.deepEqual(sobras, [], "ficou um .novo para trás");
+});
+
+test("--status confere o mapa e nomeia a consequência quando ele está errado", async () => {
+  const { pp, raiz, env } = await bancada();
+  const alvo = path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini");
+  await mkdir(path.dirname(alvo), { recursive: true });
+  await writeFile(alvo, "[ControlMapping]\nCross = 11-190\n");
+
+  const bom = await rodar(env, ["--status"]);
+  assert.match(bom.out, /controle: Giochi Gamepad = device 11 do PPSSPP/, bom.out);
+  assert.match(bom.out, /mapa do projeto aplicado/);
+
+  // O caso do pacote: `1-54` — device do TECLADO com keycode de letra. O PPSSPP
+  // carrega sem um erro, o jogo abre e nenhum botão responde; quem lê o status
+  // tem de saber que o problema é esse e não "o gamepad quebrou".
+  await writeFile(alvo, "[ControlMapping]\nCross = 1-54\n");
+  const ruim = await rodar(env, ["--status"]);
+  assert.notEqual(ruim.code, 0, "mapa apontando para teclado tem de reprovar o status");
+  assert.match(ruim.out, /DEVICE_ID_KEYBOARD/, "tem de nomear o que o `1` significa");
+  assert.match(ruim.out, /giochi-psp --controle/, "e dar o comando que conserta");
+  assert.ok(raiz, "bancada");
+});
+
+test("o trap do --rodar manda TERM *e* KILL: o PPSSPP ignora SIGTERM", async () => {
+  // Medido no X55 em 06/12/2026: `kill -TERM` num PPSSPPSDL vivo, 3 s depois ele
+  // continua lá; só `kill -9` o tira. Um órfão segura o /dev/dri/card0, o
+  // launcher não sobe e a tela fica congelada — o §12.78 pela terceira vez.
+  for (const arquivo of [CLI, RETRO]) {
+    const fonte = await ler(arquivo);
+    assert.match(fonte, /kill -TERM "\$_pid"/, `${path.basename(arquivo)}: tem de tentar o jeito limpo`);
+    assert.match(fonte, /kill -KILL "\$_pid"/, `${path.basename(arquivo)}: e tem de insistir — TERM é ignorado`);
+    // A ordem importa: KILL sem TERM antes perde o shutdown limpo do app; TERM
+    // sem KILL deixa o órfão. E a espera entre os dois é o que dá tempo.
+    const iTerm = fonte.indexOf("kill -TERM \"$_pid\"");
+    const iKill = fonte.indexOf("kill -KILL \"$_pid\"");
+    assert.ok(iTerm < iKill, `${path.basename(arquivo)}: TERM antes de KILL`);
+    assert.match(fonte.slice(iTerm, iKill), /kill -0 "\$_pid"/, "tem de ESPERAR o processo sair entre um e outro");
+  }
+});

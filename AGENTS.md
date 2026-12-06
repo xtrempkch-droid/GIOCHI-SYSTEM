@@ -172,7 +172,7 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 
 | Verificação | Resultado |
 | --- | --- |
-| `node tests/run-all.mjs` | **918/918 + 1 skip**, 86 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
+| `node tests/run-all.mjs` | **928/928 + 1 skip**, 87 arquivos (host-compat 6, dongle 7, buttons-map, cmdline, bootlog, base-system, boot-layer, launcher-deps, panel-diag 17, gamepad-virtual 12, selftest-contract 22, issues-vizinhos 6, portmaster 7, panfrost-reset 6, …) |
 | `node scripts/validate-devices.mjs` | OK — 7 devices, 1 habilitado |
 | `node scripts/list-devices.mjs --github-matrix` | matriz com `qemu-aarch64` |
 | matriz com `--device powkiddy-x55 --allow-draft` | devolve **só** o X55 |
@@ -545,7 +545,7 @@ si (§12.4), mas provavelmente **não** era a causa dos 3 s.
 
 ```bash
 node scripts/validate-devices.mjs
-node tests/run-all.mjs                          # 918 testes + 1 skip
+node tests/run-all.mjs                          # 928 testes + 1 skip
 node scripts/list-devices.mjs
 node scripts/list-devices.mjs --github-matrix
 node scripts/list-devices.mjs --github-matrix --device powkiddy-x55 --allow-draft
@@ -596,7 +596,7 @@ absoluto** do host — §12.40).
 
 ## 10. Testes
 
-`node tests/run-all.mjs` → **918/918 + 1 skip**, em **86 arquivos**. A tabela abaixo é uma
+`node tests/run-all.mjs` → **928/928 + 1 skip**, em **87 arquivos**. A tabela abaixo é uma
 seleção dos que prendem contratos de projeto; a lista completa é `ls tests/` e
 `tests/runner-coverage.test.mjs` **falha** se algum arquivo existir sem estar
 importado no `run-all.mjs` — foi assim que dois testes desta revisão quase
@@ -621,6 +621,7 @@ ficaram fora da contagem.
 | `tests/kmsdrm-flip-probe.test.mjs` | 14 | a sonda da issue #20 (§12.86): mede `draw`, `swap` e `frame` em séries SEPARADAS (o pedido era separar os ingredientes), `glGetUniformLocation` fora do laço e shader lendo `gl_FragCoord` (§12.63), `--help` saindo antes de abrir `/dev/dri`, o A/B do swap interval com o valor APLICADO reportado, a proibição de ligar `SDL_VIDEO_DOUBLE_BUFFER` (que dobra a espera), o build com um `ls` por caminho (§12.34), o `BindInterface` do §12.64, e a curva MEDIDA do R35S (as linhas da tabela, a invariante `draw + swap` e o A/B do `--sem-vsync`), que não pode sumir do documento nem ser reescrita de memória |
 | `tests/gpu-bench.test.mjs` | 16 | as seis formas de o benchmark mentir (§12.63): shader de cor constante, laço afim colapsado, tile não reescrito, `glGetUniformLocation` no laço, `300 es` no compute, e a subtração de custo fixo por diferencial (que mede desenho eliminado) |
 | `tests/audio-alerta.test.mjs` | 3 | a duração anunciada chega ao probe e nenhum aparelho está cravado no script (§12.65) |
+| `tests/giochi-psp.test.mjs` | 10 | o `controls.ini` do PPSSPP (§12.94): o device é o `InputDeviceID` (`10 + índice do SDL`), **nunca** o `1` do teclado nem o `2` que eu tentei; os `NKCODE` são de gamepad (188..197) e não `54`/`52`/`29`; os eixos usam `4000 + axis*2 + dir`; o índice **pula** o `js1` sem `ABS_X`/`ABS_Y`; `--jogos` e `--rodar <numero>` usam a MESMA ordenação; `aplicar_controle` é idempotente e guarda o `.antes-do-giochi`; e o trap manda TERM **e** KILL, porque o PPSSPP ignora SIGTERM |
 | `tests/base-system.test.mjs` | 19 | contrato do sistema base: udhcpd, RNDIS (não ECM), `os_desc` completo, `PermitRootLogin`/`UseDNS`, dropbear ausente, recusa de build com pacote removido |
 | `tests/post-build-harfbuzz.test.mjs` | 5 | o gate do harfbuzz roda no `EXTRA_ENV` REAL do Buildroot (sem nenhum `BR2_*`); reprova biblioteca presente + `sdl2_ttf` sem ela, e aceita "não pediu" |
 | `tests/flash-guards.test.mjs` | 4 | a classe inteira: `flash-sd.sh` **e** `flash-dd.sh` recusam o disco de `/` e `/boot`, antes do `dd` |
@@ -7560,6 +7561,152 @@ trabalho de app, não deste repositório.
 **O que NÃO foi medido:** o R35S e o X35H (painéis paisagem, onde nada deve
 mudar — o teste cobre o caso, o hardware não), e o giro por shader de ponta a
 ponta num jogo.
+
+### 12.94 O `controls.ini` do PPSSPP não usa índice — usa `InputDeviceID`, e `1` é TECLADO
+
+O dono do projeto relatou em 06/12/2026: *"ppsspp nao funciona o gamepad"*. O
+pacote do PPSSPP que instalamos trazia o `controls.ini` assim:
+
+```ini
+[ControlMapping]
+Cross = 1-54
+Circle = 1-52
+Square = 1-29
+Start = 1-62
+L = 1-45
+```
+
+Lido como "device 1, keycode 54" isso parece razoável. E está errado por duas
+camadas independentes, cada uma suficiente para matar o controle.
+
+#### Camada 1 — o primeiro número é o `InputDeviceID`, e os ids não são contíguos
+
+`Common/Input/InputState.cpp:96`:
+
+```cpp
+InputDeviceID deviceId = (InputDeviceID)(atoi(std::string(parts[0]).c_str()));
+InputKeyCode keyCode = (InputKeyCode)atoi(std::string(parts[1]).c_str());
+```
+
+E `Common/Input/InputState.h`:
+
+```cpp
+DEVICE_ID_DEFAULT  = 0,   // Old Android
+DEVICE_ID_KEYBOARD = 1,   // PC keyboard, android keyboards
+DEVICE_ID_PAD_0    = 10,  // Generic joypads
+DEVICE_ID_PAD_1    = 11,  // these should stay as contiguous numbers
+...
+DEVICE_ID_PAD_9    = 19,
+```
+
+**`1` é o teclado.** O `controls.ini` que veio no pacote mapeava os botões do
+PSP para teclas de letra, em todos os aparelhos, desde sempre.
+
+#### Camada 2 — `54`, `52`, `29` são `NKCODE_Z`, `NKCODE_X`, `NKCODE_A`
+
+`SDL/SDLJoystick.cpp:121-153` (`getKeycodeForButton`) traduz botão do SDL para
+`NKCODE`: A→189, B→190, X→191, Y→188, LB→193, RB→192, START→197, BACK→196,
+D-pad→19/20/21/22. `54` não é nenhum deles — é tecla de teclado mesmo.
+
+#### Quem decide o id de um pad de verdade
+
+```cpp
+// SDLJoystick.cpp — o caminho dos EVENTOS
+key.deviceId = DEVICE_ID_PAD_0 + getDeviceIndex(event.cbutton.which);
+InputDeviceID deviceId = DEVICE_ID_PAD_0 + getDeviceIndex(event.caxis.which);
+```
+
+Ou seja: **`10 + índice do SDL`**. Medido no X55 com o `sdl-input-probe`:
+
+```text
+joysticks vistos pelo SDL: 2
+  [0] adc-joystick
+  [1] Giochi Gamepad
+```
+
+`adc-joystick` = 10, `Giochi Gamepad` = **11**. O `controls.ini` tem de sair
+`Cross = 11-190`.
+
+#### A mensagem do log que me enganou, e ela é literal no fonte
+
+O caminho de conexão também chama `KeyMap::NotifyPadConnected((InputDeviceID)
+deviceIndex, ...)` — com um `// NOTE: The cast to InputDeviceID here is wrong,
+we should do some kind of lookup.` do próprio autor. E o log imprime:
+
+```cpp
+if (controllers.size() > 0) {
+    INFO_LOG(Log::System, "pad 1 has been assigned to control pad: %s",
+             SDL_GameControllerName(controllers.front()));
+}
+```
+
+**`"pad 1"` é string fixa** e o nome é o do **primeiro** controller. Lendo isso
+como "o device 1 é o adc-joystick, então o próximo é 2", escrevi `2-190`; e a
+primeira tentativa tinha sido `1-190`. As duas erradas: `1` é teclado e `2` não
+existe na enumeração. Os três números que aparecem na investigação — `js2` do
+sysfs, `1` do índice do SDL, `11` do `InputDeviceID` — são coisas diferentes, e
+o `giochi-psp` agora imprime os três:
+
+```text
+ok   controle: Giochi Gamepad é o device 11 do PPSSPP (js2, índice 1 do SDL)
+```
+
+#### O segundo defeito, que só apareceu com o `timeout`: órfão segurando o DRM
+
+Ao testar com `timeout 15 giochi-psp --rodar 3`, o `PPSSPPSDL` ficava vivo e a
+execução seguinte respondia:
+
+```text
+giochi-psp: o card0 já está aberto por: 5247
+```
+
+Medido: **o PPSSPP ignora SIGTERM** — `kill -TERM <pid>`, 3 s depois ele
+continua; só `kill -9` o tira. O `trap 'kill "$_pid"'` mandava TERM e desistia.
+Um órfão com o `card0` aberto deixa o launcher sem subir e a tela congelada no
+jogo — o §12.78 pela terceira vez.
+
+`giochi-psp` **e** `giochi-retro` passaram a fazer TERM → espera de até 3 s em
+passos de 0,1 → KILL. Verificado no aparelho: `timeout -s TERM 15` no script, e
+**zero** donos do `card0` depois.
+
+#### O resto do pedido: listar os jogos
+
+`--jogos` existia, mas o `--rodar` exigia caminho completo. Agora:
+
+```text
+giochi-psp --jogos
+   1  mhp3rd.iso    1151.2 MiB
+   2  teste.iso        0.0 MiB
+   3  tekken8.cso    824.6 MiB
+
+  para jogar: giochi-psp --rodar <numero>   (ou o nome do arquivo)
+```
+
+Listagem e resolução usam a **mesma** função de ordenação — se divergirem,
+`--rodar 2` abre outro jogo e ninguém percebe até o save errado.
+
+#### O que os testes prendem, e as cinco mutações
+
+`tests/giochi-psp.test.mjs` (9 casos) roda o script **de verdade** numa raiz
+falsa com os três `js*` do X55:
+
+| Mutação | Resultado |
+| --- | --- |
+| `PAD_BASE=1` (o defeito do teclado) | 4 fail |
+| `PAD_BASE=2` (o 1-based que eu tentei) | 4 fail |
+| não pular o device sem `ABS_X`/`ABS_Y` | 4 fail |
+| trap só com TERM, sem KILL | 1 fail |
+| `Cross = …-54` (teclado) | 4 fail |
+
+O caso do índice é o que fecha a confusão: o `gpio-keys-control` (`js1`) tem 17
+botões e **zero eixos**, o `SDL_EVDEV_GuessDeviceClass` o descarta, e o `jsN`
+deixa de corresponder ao índice. Derivar o id do `jsN` dá `12` e o controle
+volta a não responder.
+
+**O que NÃO foi medido:** um botão apertado com o jogo aberto. O que está provado
+é a cadeia dos dois lados — `evtest`/`entrada-probe` no device virtual (§12.75),
+`sdl-input-probe` no SDL, e o `+ getDeviceIndex` no fonte do PPSSPP; o dedo é a
+única peça que falta, e ela é de quem tem o aparelho na mão.
 
 ## 13. Aparelhos
 

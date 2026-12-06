@@ -255,12 +255,20 @@ test("o giochi-psp não deixa o emulador órfão segurando o DRM", async () => {
   // A mesma lição do `giochi-retro` (§12.89): filho em primeiro plano faz o
   // `trap` não rodar, o script morre no TERM e o emulador fica segurando o
   // card0 — a execução seguinte falha com "Error when switching mode".
+  //
+  // E o trap **não basta mandar TERM**: medido no X55 em 06/12/2026, o
+  // `PPSSPPSDL` ignora SIGTERM (`kill -TERM`, 3 s depois continua vivo; só
+  // `kill -9` o tira). O órfão então segura o card0 e a execução seguinte
+  // responde "o card0 já está aberto por: <pid>" — §12.94.
   const t = await readFile(CLI, "utf8");
   assert.match(t, /_pid=\$!/, "o filho tem de ir para background");
-  assert.match(t, /trap 'kill "\$_pid"/, "e o trap tem de matá-lo");
+  assert.match(t, /trap _encerrar TERM INT HUP/, "e o trap tem de encerrar de verdade");
+  assert.match(t, /kill -TERM "\$_pid"/, "tentando o jeito limpo primeiro");
+  assert.match(t, /kill -KILL "\$_pid"/, "e insistindo — TERM é ignorado pelo PPSSPP");
   assert.match(t, /wait "\$_pid"/, "com wait");
-  // E o log não pode despejar a cauda em SIGTERM (§12.45).
-  assert.match(t, /130\|143/, "130/143 não são falha");
+  // E o log não pode despejar a cauda em SIGTERM (§12.45). 137 é o filho morto
+  // pelo KILL do nosso próprio trap.
+  assert.match(t, /130\|137\|143/, "130/137/143 não são falha");
 });
 
 test("nenhum script do rootfs usa `stat` — o applet não existe nesta imagem", async () => {

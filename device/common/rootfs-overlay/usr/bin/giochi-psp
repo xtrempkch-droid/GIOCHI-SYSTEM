@@ -6,8 +6,9 @@
 # Uso:
 #   giochi-psp --status              # está instalado? dá para rodar?
 #   giochi-psp --instalar <tar.gz>   # confere o sha256 e instala em /user
-#   giochi-psp --jogos               # o que há em /user/ppsspp/jogos
-#   giochi-psp --rodar <jogo.iso>    # abre o PPSSPP com o jogo
+#   giochi-psp --jogos               # o que há em /user/ppsspp/jogos (numerado)
+#   giochi-psp --rodar <num|nome>    # abre o PPSSPP com o jogo
+#   giochi-psp --controle            # mapeia o 'Giochi Gamepad' (o controls.ini)
 #   giochi-psp --log [--seguir]      # a última execução
 # giochi-system:help:end
 #
@@ -62,6 +63,189 @@ ok()    { echo "  ok   $*"; }
 _tam_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
 _tam_kib()   { _b=$(_tam_bytes "$1"); [ -n "$_b" ] && echo "$((_b / 1024)) KiB" || echo "?"; }
 _tam_mib()   { _b=$(_tam_bytes "$1"); [ -n "$_b" ] && awk -v b="$_b" 'BEGIN{printf "%.1f MiB", b/1048576}' || echo "?"; }
+
+# ── 0. o controle: o `controls.ini` do PPSSPP ───────────────────────────────
+#
+# ## Por que isto existe, e o que estava medido
+#
+# No X55 em 05/12/2026 o PPSSPP abria o jogo e **nenhum botão respondia**. O
+# log dele dizia o contrário:
+#
+#   found control pad: adc-joystick, loading mapping      ← device 0
+#   found control pad: Giochi Gamepad, loading mapping    ← device 1
+#
+# e o `PSP/SYSTEM/controls.ini` mapeava o **device 1** com keycodes de
+# **teclado**:
+#
+#   Cross = 1-54     ← NKCODE_Z (54) — não é botão de gamepad
+#   Circle = 1-52    ← NKCODE_X
+#   Square = 1-29    ← NKCODE_A
+#   Start = 1-62     ← NKCODE_SPACE
+#   L = 1-45         ← NKCODE_Q
+#
+# Ou seja: o arquivo é o mapa WASD/ZXCV do **desktop**, apontando para o device
+# do gamepad. O SDL manda NKCODE 188–197 para botão (medido em
+# `SDL/SDLJoystick.cpp`, `getKeycodeForButton`), então nada casava.
+#
+# ## O que o PPSSPP espera, e como o mapa é derivado
+#
+# O `SDLJoystick::getKeycodeForButton` traduz o botão do SDL para NKCODE:
+#
+#   SDL A → 189   SDL B → 190   SDL X → 191   SDL Y → 188
+#   SDL LEFTSHOULDER → 193   SDL RIGHTSHOULDER → 192
+#   SDL START → 197   SDL BACK → 196   SDL DPAD → 19/20/21/22
+#
+# E o eixo é `4000 + axis*2 + (dir < 0)` (`InputState.h`, AXIS_BIND_NKCODE_START
+# = 4000): X+/X− = 4000/4001, Y+/Y− = 4002/4003.
+#
+# A ponte com o `gamecontrollerdb.txt` do projeto é direta porque o mapa do SDL
+# e o do PPSSPP falam a mesma língua. Como o `a` do projeto é `b1` (BTN_EAST, o
+# botão da direita — a convenção do §12.74), `a` chega ao PPSSPP como SDL B =
+# 190, e é ele que vira **Cross** (confirmar).
+#
+# ## Por que o índice do device é calculado, não cravado
+#
+# O PPSSPP usa o índice do **SDL**, e ele não é o `jsN`: o `adc-joystick` é
+# `js0` (0), o `gpio-keys-control` é `js1` e é **descartado** por não ter
+# ABS_X+ABS_Y, e o `Giochi Gamepad` é `js2` mas ocupa o índice **1**. É o mesmo
+# cálculo do `giochi-retro` (§12.89), e cravar `2` deixaria o mapa no device
+# errado — que é exatamente o defeito original por outro caminho.
+
+IPUT_DIR="${GIOCHI_INPUT_SYSFS:-/sys/class/input}"
+PAD_NOME="${GIOCHI_PAD_NOME:-Giochi Gamepad}"
+CONTROLS="$CFG_DIR/PSP/SYSTEM/controls.ini"
+
+# O SDL só aceita como joystick o device com ABS_X e ABS_Y (`SDL_evdev_
+# capabilities.c`). Os bits 0/1 da palavra 0 de `capabilities/abs`; o sysfs
+# publica as palavras da mais alta para a mais baixa, então a palavra 0 é a
+# ÚLTIMA, e os 2 bits cabem no último dígito hexadecimal — sem `strtonum`, que
+# o awk do busybox não tem (§12.20).
+_tem_xy() {
+    _palavras=$(cat "$1/device/capabilities/abs" 2>/dev/null) || return 1
+    [ -n "$_palavras" ] || return 1
+    for _w in $_palavras; do _ult=$_w; done
+    _d=${_ult#"${_ult%?}"}
+    case "$_d" in 3|7|b|B|f|F|d|D) return 0 ;; esac
+    return 1
+}
+
+# Publica PAD_IDX/PAD_ID/PAD_NO em globais: `$(...)` roda em subshell e o que a
+# função atribui lá dentro não volta para o pai (§12.76).
+#
+# **São três números diferentes, e trocá-los é o defeito que custou esta sessão:**
+#
+#   jsN      o nome no sysfs (`js2`). Muda com o probe do kernel e **não** é
+#            índice de nada que o app use.
+#   PAD_IDX  a posição na lista do SDL, 0-based. É `[1]` no `sdl-input-probe`.
+#   PAD_ID    o número que vai no `controls.ini`, e **não é índice nenhum**: é o
+#            `InputDeviceID` do PPSSPP, que o `controls.ini` lê com
+#            `atoi(parts[0])` (`Common/Input/InputState.cpp:96`).
+#
+# E os `InputDeviceID` (`Common/Input/InputState.h`) não são contíguos:
+#
+#     DEVICE_ID_DEFAULT  = 0
+#     DEVICE_ID_KEYBOARD = 1     <- o `1` do `controls.ini` original
+#     DEVICE_ID_PAD_0    = 10    <- primeiro pad
+#     DEVICE_ID_PAD_1    = 11    <- segundo
+#
+# Quem monta o id do evento é `SDLJoystick.cpp`:
+#     key.deviceId = DEVICE_ID_PAD_0 + getDeviceIndex(event.cbutton.which);
+#     InputDeviceID deviceId = DEVICE_ID_PAD_0 + getDeviceIndex(event.caxis.which);
+# ou seja **10 + índice do SDL**.
+#
+# Consequência medida: o `controls.ini` que vinha com o pacote tinha
+# `Cross = 1-54`, `Circle = 1-52`, `Square = 1-29` — `1` é KEYBOARD, e 54/52/29
+# são `NKCODE_Z`/`NKCODE_X`/`NKCODE_A`. O controle nunca teve chance: os botões
+# estavam mapeados como **teclas de letras**, e o sintoma era "o PPSSPP não vê o
+# gamepad" com `found control pad: Giochi Gamepad` no log dele.
+#
+# Medido no X55 (06/12/2026), `sdl-input-probe`:
+#     joysticks vistos pelo SDL: 2   ->  [0] adc-joystick   [1] Giochi Gamepad
+# logo `adc-joystick` = 10 e `Giochi Gamepad` = **11**.
+#
+# A mensagem `pad 1 has been assigned to control pad: X` do log **não** diz o
+# id: ela é literal no fonte (`"pad 1 ..."`, sempre) e mostra `controllers.front()`.
+# Foi por ela que a primeira correção usou `1-190` — errado do mesmo jeito.
+PAD_IDX=""
+PAD_ID=""
+PAD_NO=""
+PAD_BASE=10   # DEVICE_ID_PAD_0 em Common/Input/InputState.h
+_achar_pad() {
+    PAD_IDX=""
+    PAD_ID=""
+    PAD_NO=""
+    _n=0
+    for _js in $(for _j in "$IPUT_DIR"/js*; do
+                     echo "${_j##*/js}:${_j}"
+                 done 2>/dev/null | sort -n -t: -k1); do
+        _num=${_js%%:*}
+        _caminho=${_js#*:}
+        _tem=$(_tem_xy "$_caminho" && echo 1)
+        [ "$_tem" = 1 ] || continue
+        _nome=$(cat "$_caminho/device/name" 2>/dev/null)
+        if [ "$_nome" = "$PAD_NOME" ]; then
+            PAD_IDX="$_n"
+            PAD_ID="$(($PAD_BASE + _n))"
+            PAD_NO="js$_num"
+            return 0
+        fi
+        _n=$((_n + 1))
+    done
+    return 1
+}
+
+# O mapa do projeto, com o `InputDeviceID` interpolado. `$1` é o PAD_ID (10+).
+#
+# Nota sobre o `[ControlMapping]`: o arquivo é INI de seção única e o PPSSPP o
+# reescreve inteiro ao salvar config pela UI. Por isso `aplicar_controle` guarda
+# uma cópia do original e compara **os valores**, não um marcador de comentário
+# — marcador o PPSSPP apagaria na primeira gravação dele.
+_controls_do_projeto() {
+    _d="$1"
+    cat <<EOF
+[ControlMapping]
+Up = $_d-19
+Down = $_d-20
+Left = $_d-21
+Right = $_d-22
+Cross = $_d-190
+Circle = $_d-189
+Square = $_d-191
+Triangle = $_d-188
+L = $_d-193
+R = $_d-192
+Start = $_d-197
+Select = $_d-196
+An.Up = $_d-4003
+An.Down = $_d-4002
+An.Left = $_d-4001
+An.Right = $_d-4000
+EOF
+}
+
+aplicar_controle() {
+    [ -d "$CFG_DIR/PSP/SYSTEM" ] || mkdir -p "$CFG_DIR/PSP/SYSTEM" 2>/dev/null || {
+        aviso "não consegui criar $CFG_DIR/PSP/SYSTEM"; return 1; }
+    if ! _achar_pad; then
+        aviso "não achei o '$PAD_NOME' em $IPUT_DIR/js*"
+        aviso "  o pad virtual é o S52gamepad (CONFIG_INPUT_UINPUT); sem ele o"
+        aviso "  PPSSPP fica sem device com botão — e o sintoma é 'nada responde'"
+        return 1
+    fi
+    # Já está com o mapa do projeto? Comparar o Cross é suficiente: se ele tem
+    # o NKCODE 190 no pad certo, o resto foi escrito pela mesma função.
+    _atual=$(sed -n 's/^Cross[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
+    if [ "$_atual" = "$PAD_ID-190" ]; then
+        return 0
+    fi
+    if [ -f "$CONTROLS" ] && [ ! -f "$CONTROLS.antes-do-giochi" ]; then
+        cp "$CONTROLS" "$CONTROLS.antes-do-giochi" 2>/dev/null \
+            && echo "  guardei o controls.ini anterior em $CONTROLS.antes-do-giochi" >&2
+    fi
+    _controls_do_projeto "$PAD_ID" >"$CONTROLS.novo" 2>/dev/null || return 1
+    mv "$CONTROLS.novo" "$CONTROLS" || { aviso "falha ao gravar $CONTROLS"; return 1; }
+    return 0
+}
 
 # ── 1. o binário ────────────────────────────────────────────────────────────
 existe_bin() { [ -f "$BIN" ] && [ -x "$BIN" ]; }
@@ -156,6 +340,15 @@ instalar() {
     fi
     ok "instalado em $RAIZ"
     preparar_pastas
+    # O mapa do controle logo depois, e é a mesma regra do `giochi-retro
+    # --instalar`: instalar sem mapear entrega um emulador que abre e não
+    # responde ao botão — o defeito medido em 05/12/2026, com o `controls.ini`
+    # apontando keycodes de **teclado** para o device do gamepad.
+    if aplicar_controle; then
+        ok "controle: $PAD_NOME é o device $PAD_ID do PPSSPP ($PAD_NO), mapa do projeto"
+    else
+        aviso "instalou, mas o controle ficou sem mapa — rode --controle"
+    fi
     mostrar_status
 }
 
@@ -190,14 +383,37 @@ rodar() {
         aviso "  o pacote do ppsspp-build.sh já traz; reinstale com --instalar"
         return 1
     }
-    [ -n "$_jogo" ] || { aviso "uso: giochi-psp --rodar <jogo.iso>"; return 2; }
-    # Caminho relativo é procurado em /user/ppsspp/jogos: o usuário digita o
-    # nome do arquivo, não o caminho inteiro.
+    [ -n "$_jogo" ] || {
+        aviso "uso: giochi-psp --rodar <numero|nome|caminho>"
+        listar_jogos >&2
+        return 2
+    }
+    # Três formas, e a ordem importa: número (o da lista), caminho absoluto, e
+    # nome relativo dentro de $JOGOS. Testar o número ANTES de tratar como
+    # caminho evita que `--rodar 2` vire `/user/ppsspp/jogos/2`.
     case "$_jogo" in
         /*) ;;
-        *)  _jogo="$JOGOS/$_jogo" ;;
+        *[!0-9]*) case "$_jogo" in */*) ;; *) _jogo="$JOGOS/$_jogo" ;; esac ;;
+        *)  _resolvido=$(_jogo_por_numero "$_jogo") || {
+                aviso "não existe jogo na posição $_jogo"
+                listar_jogos >&2
+                return 1
+            }
+            _jogo="$_resolvido" ;;
     esac
-    [ -f "$_jogo" ] || { aviso "não achei o jogo: $_jogo"; return 1; }
+    if [ ! -f "$_jogo" ]; then
+        aviso "não achei o jogo: $_jogo"
+        listar_jogos >&2
+        return 1
+    fi
+
+    # O mapa do controle **antes** de abrir: sem ele o jogo abre e nenhum botão
+    # responde (medido em 05/12/2026 — o `controls.ini` apontava keycodes de
+    # teclado para o device do gamepad). Falhar aqui é um aviso, não um erro:
+    # o PPSSPP abre, e o usuário vê a mensagem no lugar de um silêncio.
+    if ! aplicar_controle; then
+        aviso "seguindo SEM o mapa de controle do projeto — os botões podem não responder"
+    fi
 
     mkdir -p "$CAIXA" 2>/dev/null || true
     _donos=$(donos_do_drm)
@@ -253,7 +469,26 @@ rodar() {
 
     HOME="$RAIZ" "$BIN" "$_jogo" >>"$LOG" 2>&1 &
     _pid=$!
-    trap 'kill "$_pid" 2>/dev/null' TERM INT HUP
+    # **O PPSSPP ignora SIGTERM** — medido no X55 em 06/12/2026: `kill -TERM`
+    # num `PPSSPPSDL` vivo, 3 s depois ele continua lá; só `kill -9` o tira. E
+    # um PPSSPP órfão **segura o `/dev/dri/card0`**: o launcher não sobe, a tela
+    # fica congelada no jogo, e a próxima execução responde
+    #     "o card0 já está aberto por: <pid>"
+    # A primeira versão do trap mandava só TERM e saía — o filho ficava. Então
+    # TERM, prazo, e KILL: encerrar de verdade é o que libera o DRM (§12.78).
+    _encerrando=0
+    _encerrar() {
+        [ "$_encerrando" = 1 ] && return 0
+        _encerrando=1
+        kill -TERM "$_pid" 2>/dev/null
+        _i=0
+        while [ "$_i" -lt 30 ] && kill -0 "$_pid" 2>/dev/null; do
+            sleep 0.1 2>/dev/null || sleep 1
+            _i=$((_i + 1))
+        done
+        kill -KILL "$_pid" 2>/dev/null
+    }
+    trap _encerrar TERM INT HUP
     if [ "${GIOCHI_PSP_VERBOSO:-0}" = "1" ]; then
         tail -n +1 -f "$LOG" 2>/dev/null & _tail=$!
         wait "$_pid"; _rc=$?
@@ -266,7 +501,7 @@ rodar() {
     # 130/143 é SIGTERM/SIGINT: quem encerrou foi alguém. Despejar a cauda a
     # cada Ctrl-C ensina a ignorar o log (§12.45).
     case "$_rc" in
-        0|130|143) ;;
+        0|130|137|143) ;;
         *)
             aviso "o PPSSPP saiu com $_rc — últimas linhas de $LOG:"
             tail -n 15 "$LOG" >&2 ;;
@@ -338,6 +573,34 @@ mostrar_status() {
         echo "       log: ainda não há ($LOG)"
     fi
 
+    # O controle é o item que motivou o §12.94, e o veredito é pela
+    # CONSEQUÊNCIA: o `controls.ini` tem de apontar para o device do pad virtual
+    # com keycode de gamepad. Um ini apontando para o teclado (`1-…`) carrega
+    # sem um erro e o jogo abre com **nenhum** botão respondendo — o pior tipo.
+    if _achar_pad; then
+        _cross=$(sed -n 's/^Cross[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
+        if [ "$_cross" = "$PAD_ID-190" ]; then
+            ok "controle: $PAD_NOME = device $PAD_ID do PPSSPP ($PAD_NO), mapa do projeto aplicado"
+        elif [ -z "$_cross" ]; then
+            aviso "controle: o PPSSPP não tem mapa ($CONTROLS vazio) — os botões não respondem"
+            aviso "  conserte com: giochi-psp --controle"
+            _falhas=$((_falhas + 1))
+        else
+            # Nomear a consequência: quem lê "1-54" não vê que é teclado.
+            aviso "controle: o controls.ini aponta para '$_cross', e o pad é '$PAD_ID-…'"
+            case "$_cross" in
+                1-*) aviso "  device 1 é DEVICE_ID_KEYBOARD no PPSSPP — os botões estão como TECLAS" ;;
+                2-*) aviso "  device 2 não existe: os pads são DEVICE_ID_PAD_0 (10) em diante" ;;
+                *)   aviso "  o mapa é de outro device — os botões não chegam ao jogo" ;;
+            esac
+            aviso "  conserte com: giochi-psp --controle"
+            _falhas=$((_falhas + 1))
+        fi
+    else
+        aviso "controle: sem '$PAD_NOME' — o pad virtual é o S52gamepad (CONFIG_INPUT_UINPUT)"
+        _falhas=$((_falhas + 1))
+    fi
+
     echo
     if [ "$_falhas" -eq 0 ]; then
         echo "estado: pronto"
@@ -347,15 +610,43 @@ mostrar_status() {
     return 1
 }
 
+# A lista é **numerada** porque é ela que o `--rodar` aceita: `--rodar 2` é
+# mais curto de digitar que `/user/ppsspp/jogos/mhp3rd.iso`, e num aparelho sem
+# teclado isso conta. A numeração é a mesma que a função `_jogo_por_numero`
+# usa, e as duas iteram os MESMOS padrões na MESMA ordem — duas listas que
+# divergem transformam "rodar o 2" em "abriu outro jogo".
+_padroes_jogos() {
+    for _p in "$JOGOS"/*.iso "$JOGOS"/*.cso "$JOGOS"/*.ISO "$JOGOS"/*.CSO; do
+        [ -f "$_p" ] && printf '%s\n' "$_p"
+    done
+}
+
+_jogo_por_numero() {
+    _i=0
+    _quero="$1"
+    for _p in $(_padroes_jogos); do
+        _i=$((_i + 1))
+        if [ "$_i" -eq "$_quero" ]; then
+            printf '%s' "$_p"
+            return 0
+        fi
+    done
+    return 1
+}
+
 listar_jogos() {
     [ -d "$JOGOS" ] || { aviso "sem a pasta de jogos: $JOGOS"; return 1; }
     _n=0
-    for _f in "$JOGOS"/*.iso "$JOGOS"/*.cso "$JOGOS"/*.ISO "$JOGOS"/*.CSO; do
-        [ -f "$_f" ] || continue
+    for _f in $(_padroes_jogos); do
         _n=$((_n + 1))
-        printf '  %-40s %s\n' "${_f##*/}" "$(_tam_mib "$_f")"
+        printf '  %2d  %-42s %s\n' "$_n" "${_f##*/}" "$(_tam_mib "$_f")"
     done
-    [ "$_n" -eq 0 ] && echo "  (nenhum) — copie os .iso/.cso do jogo para $JOGOS"
+    if [ "$_n" -eq 0 ]; then
+        echo "  (nenhum) — copie os .iso/.cso do jogo para $JOGOS"
+        return 1
+    fi
+    echo
+    echo "  para jogar: giochi-psp --rodar <numero>   (ou o nome do arquivo)"
     return 0
 }
 
@@ -397,6 +688,13 @@ case "${1:-}" in
     --instalar) shift; instalar "${1:-}"; exit $? ;;
     --rodar) shift; rodar "${1:-}"; exit $? ;;
     --jogos) listar_jogos; exit $? ;;
+    --controle)
+        if aplicar_controle; then
+            ok "controle: $PAD_NOME é o device $PAD_ID do PPSSPP ($PAD_NO, índice $PAD_IDX do SDL)"
+            ok "mapa: $CONTROLS (Cross=190, Circle=189, L=193, R=192)"
+            exit 0
+        fi
+        exit 1 ;;
     --log)
         shift
         mostrar_log "${1:-}"
