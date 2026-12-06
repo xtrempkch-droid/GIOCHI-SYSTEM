@@ -243,6 +243,48 @@ if ! verifica_harfbuzz; then
     exit 1
 fi
 
+# ── gate: o patch de rotacao do SDL2 chegou na imagem? ──────────────────────
+#
+# Patch que NAO aplica e' build VERDE (§12.1). O patch mora em
+# `buildroot-external/patches/sdl2/` e chega por `BR2_GLOBAL_PATCH_DIR`; se
+# alguem mexer no caminho, no `prepare-config` ou na versao do SDL2, o
+# `pkg-patches-dirs` simplesmente nao o acha — e a imagem sai sem rotacao, com
+# os apps deitados no X55, sem uma linha de erro.
+#
+# A pergunta e' pela CONSEQUENCIA: o `libSDL2` desta imagem sabe ler a
+# propriedade DRM? A string literal `panel orientation` so' existe com o patch.
+verifica_rotacao_sdl2() {
+    local lib=""
+    for d in "$TARGET_DIR/usr/lib" "$TARGET_DIR/lib"; do
+        for f in "$d"/libSDL2-2.0.so.0.*; do
+            [ -f "$f" ] && { lib="$f"; break; }
+        done
+        [ -n "$lib" ] && break
+    done
+    [ -n "$lib" ] || return 0   # aparelho sem SDL2: nada a verificar
+
+    if grep -aq 'panel orientation' "$lib"; then
+        echo "post-build: SDL2 sabe girar o painel (patch de rotacao aplicado)"
+        return 0
+    fi
+
+    echo "post-build: ERRO — o libSDL2 desta imagem NAO tem o patch de rotacao." >&2
+    echo "  Efeito: num painel retrato (X55, 720x1280) os apps SDL desenham" >&2
+    echo "          720 de largura e o usuario ve tudo deitado; o console e o" >&2
+    echo "          splash continuam certos, o que faz parecer bug do app." >&2
+    echo "  Causa: o patch nao foi encontrado. Ele mora em" >&2
+    echo "          buildroot-external/patches/sdl2/ e chega por" >&2
+    echo "          BR2_GLOBAL_PATCH_DIR — 'buildroot-external/package/sdl2/' NAO" >&2
+    echo "          e' lido para pacote que mora na arvore do Buildroot." >&2
+    echo "  Conferir: grep BR2_GLOBAL_PATCH_DIR no .config do build, e o" >&2
+    echo "            config.log do sdl2 para 'Applying ... 0001-kmsdrm-rotacao'." >&2
+    return 1
+}
+
+if ! verifica_rotacao_sdl2; then
+    exit 1
+fi
+
 # ## Por que este bloco vem ANTES do inittab
 #
 # A primeira versão ficou no fim do arquivo, e não rodava em build RETOMADO: o

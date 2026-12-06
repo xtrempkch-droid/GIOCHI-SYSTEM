@@ -150,3 +150,81 @@ test("o patch mora em patches/<pkg>/, nao em package/<pkg>/", async () => {
   await assert.rejects(access(path.join(ROOT, "buildroot-external/package/sdl2")),
     "nao pode existir buildroot-external/package/sdl2 — o Buildroot nao le' patches dali");
 });
+
+test("o post-build REPROVA a imagem quando o patch nao chegou", async () => {
+  // Patch que nao aplica e' build verde (§12.1). O gate pergunta pela
+  // CONSEQUENCIA — a string `panel orientation` so' existe com o patch — e
+  // falha alto, com a causa e o caminho a conferir.
+  const pb = await readFile(path.join(ROOT, "scripts/post-build.sh"), "utf8");
+  assert.match(pb, /verifica_rotacao_sdl2/, "tem de existir o gate");
+  assert.match(pb, /grep -aq 'panel orientation'/, "a prova e' a string no binario");
+  assert.match(pb, /if ! verifica_rotacao_sdl2; then\s*\n\s*exit 1/,
+    "e falhar o build, nao so' avisar");
+  // Aparelho sem SDL2 nao pode reprovar: o gate so' olha quem tem a lib.
+  assert.match(pb, /\[ -n "\$lib" \] \|\| return 0/, "sem SDL2, nada a verificar");
+  // A mensagem tem de dizer o caminho ERRADO, que e' onde alguem vai cair:
+  // `buildroot-external/package/sdl2/` nao e' lido.
+  assert.match(pb, /package\/sdl2/, "nomear o caminho que NAO funciona");
+});
+
+test("o gate do post-build FALHA de verdade quando o libSDL2 nao tem o patch", async () => {
+  // O caso acima le o texto; este EXECUTA. A diferenca importa: um gate que
+  // existe no arquivo e nunca e' chamado e' o defeito do §12.59/1 (o do
+  // harfbuzz, que tinha a mensagem certa e a primeira linha o desligava).
+  const { mkdtemp, mkdir, writeFile, chmod, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const { fileURLToPath } = await import("node:url");
+  const run = promisify(execFile);
+  const POST_BUILD = path.join(fileURLToPath(new URL("..", import.meta.url)), "scripts/post-build.sh");
+
+  // Target minimo: o post-build exige /etc/inittab e um giochi-init +x antes
+  // de chegar aos gates.
+  async function target(conteudoSdl2) {
+    const dir = await mkdtemp(path.join(tmpdir(), "giochi-rot-"));
+    await mkdir(path.join(dir, "etc"), { recursive: true });
+    await mkdir(path.join(dir, "usr/lib"), { recursive: true });
+    await mkdir(path.join(dir, "usr/bin"), { recursive: true });
+    await writeFile(path.join(dir, "etc/inittab"), "::sysinit:/etc/init.d/rcS\n");
+    const init = path.join(dir, "usr/bin/giochi-init");
+    await writeFile(init, "#!/bin/sh\n");
+    await chmod(init, 0o755);
+    if (conteudoSdl2 !== null) {
+      await writeFile(path.join(dir, "usr/lib/libSDL2-2.0.so.0.2800.5"), conteudoSdl2);
+    }
+    return dir;
+  }
+
+  const dirs = [];
+  try {
+    // (a) com o patch: passa
+    let dir = await target("xx alsa yy panel orientation zz\n");
+    dirs.push(dir);
+    await run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } });
+
+    // (b) sem o patch: FALHA, e a mensagem nomeia o caminho que nao funciona
+    dir = await target("xx alsa yy somente-driver-de-display zz\n");
+    dirs.push(dir);
+    await assert.rejects(
+      run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } }),
+      (erro) => {
+        const saida = `${erro.stderr ?? ""}${erro.stdout ?? ""}`;
+        assert.match(saida, /NAO tem o patch de rotacao/,
+          "sem o patch tem de reprovar o build, nao so' logar");
+        assert.match(saida, /BR2_GLOBAL_PATCH_DIR/,
+          "a mensagem tem de dizer por onde o patch chega");
+        assert.match(saida, /deitado/,
+          "e qual e' a consequencia para quem esta' com o aparelho na mao");
+        return true;
+      },
+    );
+
+    // (c) aparelho sem SDL2: nao reprova — o gate so' olha quem tem a lib
+    dir = await target(null);
+    dirs.push(dir);
+    await run("sh", [POST_BUILD], { env: { ...process.env, TARGET_DIR: dir } });
+  } finally {
+    for (const d of dirs) await rm(d, { recursive: true, force: true });
+  }
+});
