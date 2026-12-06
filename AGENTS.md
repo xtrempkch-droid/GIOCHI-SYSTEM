@@ -8006,6 +8006,27 @@ isso na saída (`SDL2 sem backend KMSDRM — o patch e' inerte aqui`). O quarto
 caso comportamental é exatamente o caminho do qemu. Mutação: desligar a guarda
 (`if false; then`) reprova **dois** casos.
 
+#### Medido na imagem PUBLICADA, não no `target/`
+
+Run `47607002240` (`commit=96f15ba`), verde nos dois aparelhos, publicado na
+release (`47623492524`). O `libSDL2` foi lido **de dentro do `rootfs.ext4` que
+está na página de download** (`debugfs -R "dump …"`), não do build:
+
+```text
+SHA256 do rootfs baixado : 8eef2ca91100b8c3…   (= linha rootfs.ext4 do SHA256SUMS)
+/usr/lib/libSDL2-2.0.so.0.3000.12  (1367184 B)
+
+strings:  KMSDRM                16
+          panel orientation      1     ← só existe com o patch
+          painel                 2
+          apresentando em        1
+          SDL_VIDEO_KMSDRM_ROTATE 2     ← a variável de A/B
+```
+
+É a diferença entre "o teste passa" e "o arquivo saiu": o `post-build` roda no
+`target/`, e o que o usuário baixa é o ext4. Sem esta leitura, um gate verde
+provava só que o gate rodou.
+
 A lição que fica, e é a terceira vez que ela aparece em `prepare-config`: **o
 que o defconfig declara é entrada, não default.** A regra do §7 do AGENTS
 (post-build/post-image) vale para toda variável de lista — e a lista das
