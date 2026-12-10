@@ -8457,6 +8457,31 @@ leitura de fonte não respondem.** Só que a resposta foi "o blit roda e nada
 chega ao scanout" — o que apontou para a arquitetura (quem apresenta), não para
 o desenho.
 
+#### `cp` trunca antes de escrever — e um reboot no meio deixa o arquivo vazio
+
+Ao instalar o `giochi-psp` novo no aparelho com `cp giochi-psp /usr/bin/giochi-psp`,
+o X55 reiniciou no meio (bateria em 0%, §12.58 P3) e o resultado foi um arquivo de
+**0 byte** no lugar do script. O sintoma não aponta para a cópia: `giochi-psp
+--status` saía com **exit 0 e zero linhas**, porque um script vazio é shell válido.
+
+`cp` abre o destino com `O_TRUNC` **antes** de ler a origem. Entre o truncar e o
+último byte existe uma janela em que o arquivo está incompleto — e num aparelho
+que reinicia sozinho essa janela é real, não teórica.
+
+Regra: instalar arquivo em aparelho é **escrever ao lado e renomear**, porque o
+`mv` no mesmo filesystem é atômico:
+
+```sh
+cp /user/novo /usr/bin/.giochi-psp.novo   # arquivo temporário, nome escondido
+chmod 755 /usr/bin/.giochi-psp.novo
+mv /usr/bin/.giochi-psp.novo /usr/bin/giochi-psp
+```
+
+É a mesma família do §12.27 e §12.49: o código que "instala" precisa sobreviver a
+ser interrompido no meio. E vale para o `--instalar` do `giochi-psp`, que já
+extrai para um diretório temporário e só então troca — o caminho manual é que não
+tinha essa proteção.
+
 #### O que continua sem medição
 
 Um **jogo 3D de verdade** com o giro aplicado. A medição é do menu/cutscene do
