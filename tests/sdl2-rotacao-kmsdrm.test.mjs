@@ -118,7 +118,15 @@ test("nenhum defconfig liga rotacao por aparelho: a fonte e' o device tree", asy
   const exec = promisify(execFile);
   // Um `SDL_VIDEO_KMSDRM_ROTATE=270` cravado num overlay faria o R35S girar
   // 270 num painel que ja' esta' paisagem — o defeito ao contrario.
-  const { stdout } = await exec("grep", ["-rl", "SDL_VIDEO_KMSDRM_ROTATE", "device/", "config/"], { cwd: ROOT }).catch(() => ({ stdout: "" }));
+  //
+  // **`=0` nao e' angulo, e' "nao gire".** Ele e' legitimo e necessario num
+  // caso: o app que apresenta por fora do `SDL_GL_SwapWindow` (o PPSSPP troca o
+  // buffer por `eglSwapBuffers` direto) nao e' alcancado pelo FBO do toolkit, e
+  // gira o proprio conteudo a partir do `painel_graus` do device tree
+  // (AGENTS §12.99-A). Fixar o giro dele no toolkit da' TELA PRETA — medido.
+  // O que a regra proibe e' cravar um ANGULO (90/180/270) no overlay.
+  const { stdout } = await exec("grep", ["-rnE", "SDL_VIDEO_KMSDRM_ROTATE=(90|180|270)", "device/", "config/"],
+    { cwd: ROOT }).catch(() => ({ stdout: "" }));
   const arquivos = stdout.split("\n").filter(Boolean);
   assert.deepEqual(arquivos, [],
     `a rotacao tem de vir do device tree, nao de configuracao fixa: ${arquivos.join(", ")}`);

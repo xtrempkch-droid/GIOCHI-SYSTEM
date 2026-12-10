@@ -150,7 +150,8 @@ test("as opções do CMake foram LIDAS do fonte, não deduzidas", async () => {
     assert.doesNotMatch(t, proibida, `opção inexistente no PPSSPP: ${proibida}`);
   }
   for (const obrigatoria of [
-    /-DUSE_FFMPEG=OFF/,      // a imagem não tem ffmpeg (GPL no Buildroot)
+    /-DUSE_FFMPEG=ON/,       // o videocodec precisa dele; vem do tarball (§ abaixo)
+    /-DUSE_SYSTEM_FFMPEG=OFF/, // e NÃO do sistema, que é GPL
     /-DUSING_EGL=OFF/,      // o contexto vem do SDL (ver o teste do EGL)
     /-DUSING_GLES2=ON/,
     /-DUSE_SYSTEM_LIBZIP=OFF/, // a imagem não tem libzip; o tarball traz ext/libzip
@@ -322,24 +323,344 @@ test("nenhum script do rootfs usa `stat` — o applet não existe nesta imagem",
 
 test("o pacote NÃO é instalado pelo build da imagem", async () => {
   // O pedido é "pré-pronto e DESATIVADO". A prova disso é negativa: nenhum
-  // caminho de build fala com o PPSSPP. Se alguém acrescentar um passo, este
-  // teste falha junto com o de GPL — os dois perguntam a mesma coisa por lados
-  // diferentes, e é de propósito.
-  const { readdir: rd, readFile: rf } = await import("node:fs/promises");
-  const arquivos = [];
-  for (const f of await rd(path.join(ROOT, "scripts"))) arquivos.push(path.join(ROOT, "scripts", f));
+  // caminho de build fala com o PPSSPP.
+  //
+  // **A primeira versão deste teste varria `scripts/*` inteiro e pegou prosa.**
+  // O `sdl-rotacao-probe.sh` diz, na mensagem de erro, "o SDL3 vem do build do
+  // PPSSPP; rode `ppsspp-build.sh` primeiro" — e foi reprovado por CITAR o que
+  // existe para diagnosticar. É o §12.34 na letra: a pergunta certa não é "alguém
+  // menciona o PPSSPP?", é "o caminho que produz a IMAGEM o executa?".
+  //
+  // O universo, então, é o fecho transitivo: `build-device.sh`, `post-build.sh`
+  // e os workflows — mais **todo script que eles citam**, para que um passo novo
+  // entre na verificação sozinho (sem lista à mão, §12.50).
+  const ler = async (rel) => {
+    try { return await readFile(path.join(ROOT, rel), "utf8"); } catch { return ""; }
+  };
+
+  const raizes = [
+    "scripts/build-device.sh",
+    "scripts/post-build.sh",
+    ".github/workflows/build-linux-arm64.yml",
+    ".github/workflows/publicar-release.yml",
+    ".github/workflows/validate.yml",
+  ];
+
+  const vistos = new Set();
+  const fila = [...raizes];
   const culpados = [];
-  for (const p of arquivos) {
-    if (p.endsWith("ppsspp-build.sh")) continue;
-    let t;
-    try {
-      t = await rf(p, "utf8");
-    } catch {
-      continue;
+  const alvo = /ppsspp-build|giochi-psp|ppsspp\.tar/;
+
+  while (fila.length) {
+    const rel = fila.shift();
+    if (vistos.has(rel)) continue;
+    vistos.add(rel);
+    const txt = await ler(rel);
+    if (!txt) continue;
+    if (alvo.test(txt)) culpados.push(rel);
+    // Todo `scripts/<algo>.sh` / `.mjs` citado entra no fecho. É o que faz um
+    // passo novo ser coberto sem ninguém lembrar de acrescentá-lo aqui.
+    for (const m of txt.matchAll(/scripts\/([A-Za-z0-9_.-]+\.(?:sh|mjs))/g)) {
+      fila.push(`scripts/${m[1]}`);
     }
-    if (/ppsspp-build|giochi-psp/.test(t)) culpados.push(path.basename(p));
   }
+
   assert.deepEqual(culpados, [],
-    "outro script invoca o PPSSPP: " + culpados.join(", ") +
+    "o build da imagem fala com o PPSSPP: " + culpados.join(", ") +
     "\n  ele é GPL e tem de ficar desligado até a decisão de produto");
+  // O fecho não pode ser vazio: um teste que não leu nada passa sempre.
+  assert.ok(vistos.size >= raizes.length,
+    `o fecho tem de cobrir as ${raizes.length} raízes, leu ${vistos.size}`);
+});
+
+// ── 2.0 (09/12/2026): SDL3, e o patch de rotação que a 2.0 exige ────────────
+//
+// A 2.0 é a maior release em anos (XMB, LLE de vídeo/fonte, JIT só-IR), e traz
+// uma consequência de empacotamento: **o PPSSPP passou a exigir SDL3**.
+// Medido no `CMakeLists.txt` dela: `find_package(SDL3 QUIET)` e
+// `FATAL_ERROR "SDL3 not found"` — não há mais caminho SDL2.
+//
+// O Buildroot 2025.02 não empacota `sdl3`, então ele é compilado pelo
+// `ppsspp-deps.sh` e viaja **dentro do pacote**. A imagem continua com SDL2:
+// nada de `BR2_PACKAGE_SDL3` (que não existe) nem de biblioteca nova no rootfs.
+
+const DEPS = path.join(ROOT, "scripts/ppsspp-deps.sh");
+const PATCH_SDL3 = path.join(ROOT, "patches/sdl3/0001-kmsdrm-rotacao-do-painel.patch");
+
+test("o build fixa versão e hash dos TRÊS fontes (PPSSPP, SDL3, SDL3_ttf)", async () => {
+  const t = await readFile(BUILD, "utf8");
+  for (const v of [
+    /PP_SOURCE_SHA256="[0-9a-f]{64}"/,
+    /SDL3_SHA256="[0-9a-f]{64}"/,
+    /SDL3_TTF_SHA256="[0-9a-f]{64}"/,
+  ]) {
+    assert.match(t, v, `falta hash fixo: ${v}`);
+  }
+  // O hash tem de ser CONFERIDO, não só declarado — senão ele vira comentário.
+  assert.match(t, /baixa_e_confere\(\)/, "uma função só de download+hash (§12.49)");
+  assert.match(t, /sha256 do fonte de \$rotulo não confere/, "e falhar alto");
+});
+
+test("o SDL3 e o SDL3_ttf viajam no pacote — a imagem não os tem", async () => {
+  // A consequência: sem `lib/` no pacote, o binário 2.x morre em
+  //   error while loading shared libraries: libSDL3.so.0: cannot open...
+  // e a mensagem cita a biblioteca, não o pacote incompleto.
+  const t = await readFile(BUILD, "utf8");
+  assert.match(t, /NO_PACOTE="libSDL3\.so\.0 libSDL3_ttf\.so\.0"/, "as duas são do pacote");
+  assert.match(t, /\$PKG\/ppsspp\/lib/, "e são copiadas para ppsspp/lib");
+  // SONAME conferido: nome que existe e loader que não acha é o §12.15.
+  assert.match(t, /SONAME/, "o SONAME tem de ser conferido contra o nome do arquivo");
+
+  const cli = await readFile(CLI, "utf8");
+  assert.match(cli, /LD_LIBRARY_PATH="\$RAIZ\/lib/, "o --rodar tem de apontar o loader para lá");
+  assert.match(cli, /export LD_LIBRARY_PATH/, "e exportar");
+  // Antes do binário, e o teste prende a ordem.
+  const iLd = cli.indexOf("export LD_LIBRARY_PATH");
+  const iBin = cli.indexOf('HOME="$RAIZ" "$BIN"');
+  assert.ok(iLd > 0 && iBin > iLd, "o LD_LIBRARY_PATH vem ANTES do binário");
+});
+
+test("o patch de rotação do SDL3 existe e é o irmão do patch do SDL2", async () => {
+  // Dois arquivos, uma regra: a detecção é pela propriedade DRM `panel
+  // orientation`, que vem do device tree — **não** por lista de aparelhos. Sem
+  // a propriedade (R35S/X35H, 640x480 paisagem) nada muda de comportamento.
+  const p = await readFile(PATCH_SDL3, "utf8");
+  for (const trecho of [
+    /panel_rotation/,
+    /panel orientation/,
+    /KMSDRM_LogicalWidth/,
+    /glGenFramebuffers/,      // o FBO do tamanho lógico
+    /glGenBuffers/,           // e o VBO: o Mesa recusa client-side arrays
+    /SDL_VIDEO_KMSDRM_ROTATE/, // o A/B
+  ]) {
+    assert.match(p, trecho, `o patch do SDL3 perdeu ${trecho}`);
+  }
+  // A armadilha medida no SDL2 em 05/12/2026: sem o FBO no CreateContext o app
+  // desenha no FB 0 e o swap apresenta textura vazia — tela preta, glGetError 0.
+  assert.match(p, /KMSDRM_GLES_CreateContext/, "o FBO tem de nascer no CreateContext");
+  // O oposto: **código** que escolhe por nome de aparelho seria a regra errada
+  // (§12.95). Testar a prosa é o §12.37 — o cabeçalho cita X55/R35S/X35H de
+  // propósito, para explicar por que a detecção NÃO é por aparelho.
+  const codigoAdicionado = p
+    .split("\n")
+    .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+    .map((l) => l.slice(1))
+    .filter((l) => !/^\s*(\/\*|\*|\/\/)/.test(l) && l.trim() !== "")
+    .join("\n");
+  assert.doesNotMatch(
+    codigoAdicionado,
+    /"(powkiddy|r35s|x35h)[^"]*"|\bstrcmp\s*\([^)]*(powkiddy|r35s|x35h)/i,
+    "o patch não pode escolher dispositivo por nome — quem manda é a propriedade DRM",
+  );
+  // E a fonte da decisão tem de estar no código, não só no comentário.
+  assert.match(codigoAdicionado, /"panel orientation"/, "a detecção lê a propriedade DRM");
+
+  // O deps.sh aplica os patches de `patches/sdl3/`, e confere a consequência.
+  const d = await readFile(DEPS, "utf8");
+  assert.match(d, /patches\/sdl3/, "o deps.sh tem de aplicar os patches");
+  assert.match(d, /patch -p1 --dry-run/, "e testar antes (patch é tudo-ou-nada)");
+  // §12.53: `strings | grep -q` sob pipefail reprova o caso BOM (SIGPIPE).
+  // Só CÓDIGO, nunca o comentário que explica o defeito — é o §12.37, e a
+  // primeira versão deste teste caiu nele (o comentário cita o comando errado).
+  const codigo = d
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  assert.doesNotMatch(codigo, /strings[^\n|]*\|\s*grep -q/, "grep -q fecha o pipe: use grep -c");
+  assert.match(codigo, /grep -c -- "\$marca"/, "o gate do patch conta, não para no primeiro");
+});
+
+test("o giochi-psp usa o InputDeviceID da versão INSTALADA (2.x força pad 0)", async () => {
+  // Medido no fonte da 2.0, `SDL/SDLJoystick.cpp:226` e `:237`:
+  //   const int padId = 0;  // for now we force all pads to pad0
+  //   key.deviceId = DEVICE_ID_PAD_0 + padId;
+  // Ou seja: no 2.x TODO pad é o device **10**. O `11` que o 1.20.4 usava
+  // neste aparelho (10 + índice 1 do SDL) deixa de casar em silêncio, e o
+  // sintoma é o mesmo de sempre: abre e nenhum botão responde.
+  const t = await readFile(CLI, "utf8");
+  assert.match(t, /_pp_versao/, "a versão instalada tem de ser lida");
+  assert.match(t, /_usa_pad_fixo/, "e virar decisão sobre o id");
+  assert.match(t, /_usa_pad_fixo && PAD_ID="\$PAD_BASE"/, "2.x: sempre DEVICE_ID_PAD_0");
+  assert.match(t, /PAD_BASE=10/, "o id base é 10 (DEVICE_ID_PAD_0)");
+  // Sem o arquivo VERSION, o pacote é 1.x — é o que existe em aparelho hoje.
+  assert.match(t, /VERSION/, "o pacote carrega a versão em /user/ppsspp/VERSION");
+  assert.match(t, /pacote sem arquivo VERSION \(tratado como 1\.x\)|tratado como 1\.x/,
+    "e a ausência tem de ter uma regra declarada");
+
+  const b = await readFile(BUILD, "utf8");
+  assert.match(b, /printf '%s\\n' "\$PP_VERSION" > "\$PKG\/ppsspp\/VERSION"/,
+    "o build grava a versão dentro do pacote");
+});
+
+test("a 2.0 não tem USING_QT_UI, e o gate não pode cobrá-la", async () => {
+  // O 1.20.4 tinha `USING_QT_UI`; a 2.0 removeu (grep no CMakeLists.txt dele).
+  // O gate de opções órfãs reprovaria o build — e ele está certo em reprovar;
+  // quem tem de estar certo é a lista.
+  const t = await readFile(BUILD, "utf8");
+  const opts = t.split("\n").filter((l) => /^\s*-D/.test(l)).join("\n");
+  assert.doesNotMatch(opts, /-DUSING_QT_UI=/, "opção que não existe mais na 2.0");
+  // `*_DIR` é UNINITIALIZED por natureza; punir isso daria falso positivo.
+  assert.match(t, /\*_DIR\)/, "o gate tem de tratar *_DIR como caso próprio");
+  // E a consequência de "achou o SDL3": o log do configure diz.
+  assert.match(t, /Using SDL3 and SDL3_ttf/, "o gate pergunta ao log, não ao cache");
+});
+
+test("o probe de rotacao existe e mede os quatro cantos, nao o log", async () => {
+  // O log diz "apresentar girado 270 graus" — isso é a INTENÇÃO do toolkit.
+  // Um sinal trocado na fórmula dá 270 no sentido errado, e o sintoma (tela de
+  // cabeça para baixo) parece igual a "não girou" numa cena de jogo qualquer.
+  // Medido no X55 em 10/12/2026 com este probe: VERMELHO sup-esq, VERDE
+  // sup-dir, AZUL inf-esq, MAGENTA inf-dir, barra branca no topo.
+  const probe = path.join(ROOT, "scripts/sdl-rotacao-probe.c");
+  const sh = path.join(ROOT, "scripts/sdl-rotacao-probe.sh");
+  const c = await readFile(probe, "utf8");
+  const s = await readFile(sh, "utf8");
+
+  // Quatro cores distinguíveis MAIS uma marca assimétrica: cor sozinha não
+  // separa 90 de 270 quando os quadrantes são simétricos (§12.37).
+  for (const cor of ["VERMELHO", "VERDE", "AZUL", "MAGENTA"]) {
+    assert.match(c, new RegExp(cor), `a legenda tem de nomear ${cor}`);
+  }
+  assert.match(c, /barra/i, "a barra do topo é o 'para cima' do app");
+  assert.match(c, /espelhado|marca/i, "e a marca separa girado de espelhado");
+
+  // Linka no SDL3 do PACOTE: o sysroot do Buildroot 2025.02 não tem SDL3.
+  assert.match(s, /out\/ppsspp\/deps\/usr/, "o SDL3 medido é o do pacote, não o do sysroot");
+  assert.match(s, /-lSDL3\b/, "linka no SDL3");
+  assert.doesNotMatch(s, /-lSDL2\b/, "e não no SDL2");
+});
+
+test("o FFmpeg do videocodec vem LIGADO, e do tarball — não do sistema", async () => {
+  // Medido no X55 em 10/12/2026, com o pacote que tinha `-DUSE_FFMPEG=OFF`:
+  //
+  //   built without ffmpeg                          3
+  //   decode on a context that was never opened  1769
+  //   unreasonable frame size 0x0                1770
+  //   AT3+ (sceAudiocodecDecode NULL)            1271
+  //
+  // A cadeia é: `sceVideocodecOpen` chama `AvcDecoder::IsAvailable()`
+  // (Core/HW/AvcDecoder.cpp:127 — `#ifdef USE_FFMPEG return true #else false`),
+  // devolve -1, e o contexto **nunca entra** em `g_videocodecCtxs`. Todo
+  // `Decode` seguinte cai em "context that was never opened", o descritor
+  // YCbCr fica zerado e `CopyYCbCr` responde "frame size 0x0". O jogo então
+  // converte memória zerada e a imagem sai destruída — YUV(0,0,0) na fórmula
+  // BT.601 dá RGB(0,135,0), **verde uniforme**, que é a "tela verde" do §4-B.
+  //
+  // Com o FFmpeg ligado: 0, 0, 1 (o primeiro quadro, antes de qualquer picture
+  // ser publicada — desenho do upstream) e 0.
+  const t = await readFile(BUILD, "utf8");
+  const opts = t.split("\n").filter((l) => /^\s*-D/.test(l)).join("\n");
+
+  assert.match(opts, /-DUSE_FFMPEG=ON/,
+    "sem o FFmpeg o videocodec não abre e a imagem sai verde/destruída " +
+    "(medido: 1769 'context that was never opened' + 1770 'frame size 0x0')");
+  assert.match(opts, /-DUSE_SYSTEM_FFMPEG=OFF/,
+    "e tem de ser o do tarball (ext/ffmpeg, LGPL): o do sistema é GPL e não está na imagem");
+  assert.doesNotMatch(opts, /-DUSE_FFMPEG=OFF/, "a linha antiga não pode voltar");
+
+  // A razão de a versão importar: no 1.20.4 o `ext/ffmpeg` **não existia** e
+  // `USE_FFMPEG=ON` exigia o ffmpeg do sistema (find_package(FFmpeg REQUIRED)).
+  // A 2.0 vendorizou. Mesmo nome de opção, consequência invertida.
+  assert.match(t, /1\.20\.4/,
+    "o comentário tem de registrar que no 1.20.4 a mesma opção significava outra coisa");
+});
+
+test("a tela verde do §4-B está explicada pela aritmética do YUV zerado", async () => {
+  // A hipótese "cutscene" do §4-B ficou meses em aberto. Não é mistério de
+  // driver: YUV420 zerado, passado pela conversão BT.601 limitada, dá
+  // RGB(0,135,0). O documento tem de trazer a conta — sem ela, a próxima
+  // pessoa procura bug de GPU outra vez.
+  const doc = await readFile(DOC, "utf8");
+  assert.match(doc, /0,\s*135,\s*0|135, 0/,
+    "o doc tem de trazer o número que explica a cor");
+  assert.match(doc, /BT\.601|YUV\(0,0,0\)/i, "e a fórmula de onde ele sai");
+  assert.match(doc, /USE_FFMPEG/, "e a opção que desliga o decodificador");
+});
+
+test("o patch do SDL3 redireciona glBindFramebuffer(0), senao a imagem congela", async () => {
+  // Medido no X55 em 10/12/2026: som tocando e duas capturas do scanout com
+  // 25 s de diferenca **identicas byte a byte** (0,00% dos pixels mudaram).
+  //
+  // O PPSSPP apresenta ligando ao framebuffer 0 (`g_defaultFBO = 0`,
+  // GLQueueRunner.cpp:38). O FBO de rotacao do patch so vale para quem desenha
+  // no framebuffer CORRENTE, entao o jogo desenhava na janela e o swap
+  // apresentava o FBO vazio. Sem um erro no log: E[G3D]/E[GPU] = zero.
+  //
+  // O conserto tem de estar no patch (classe: vale para RetroArch, ports...),
+  // e nao num `if (ppsspp)` em algum script.
+  const patch = await readFile(PATCH_SDL3, "utf8");
+  assert.match(patch, /src\/video\/SDL_video\.c/,
+    "o redirecionamento mora no SDL_GL_GetProcAddress (src/video/SDL_video.c)");
+  assert.match(patch, /SDL_strcmp\(proc, "glBindFramebuffer"\)/,
+    "e intercepta esse nome especificamente");
+  assert.match(patch, /rot_fbo_ativo/,
+    "o wrapper precisa do FBO de rotacao corrente");
+  assert.match(patch, /rot_bind_real/,
+    "e do ponteiro real, para repassar todo bind que nao seja 0");
+
+  // O gate do build pergunta pela CONSEQUENCIA: a marca so existe no .so com o
+  // patch aplicado (§12.59).
+  const deps = await readFile(path.join(ROOT, "scripts/ppsspp-deps.sh"), "utf8");
+  assert.match(deps, /glBindFramebuffer\(0\) redirecionado/,
+    "o gate do deps tem de exigir a marca do redirecionamento");
+});
+
+test("o blit de rotacao liga a TEXTURA e aponta o sampler, senao a tela sai preta", async () => {
+  // Medido no X55 em 10/12/2026, com o PPSSPP 2.0 e o som tocando: TELA TODA
+  // PRETA e `glGetError` devolvendo 0x0 — nenhum erro para denunciar.
+  //
+  // Duas causas no mesmo blit:
+  //   1. o `texture2D` do shader le o unit 0, que e estado GLOBAL — um motor
+  //      grafico deixa la' a ultima textura que usou, quase sempre vazia;
+  //   2. a textura do FBO nunca era ligada antes do `glDrawArrays`.
+  //
+  // O `glClear` magenta que provou isso era diagnostico e nao pode sobrar: ele
+  // pintaria de magenta a tela de QUALQUER app que use o caminho.
+  const patch = await readFile(PATCH_SDL3, "utf8");
+  assert.match(patch, /glActiveTexture/,
+    "o blit tem de ativar o unit 0 explicitamente");
+  assert.match(patch, /glBindTexture\(RGL_TEXTURE_2D, \(rot_uint\) windata->rot_tex\)/,
+    "e ligar a textura do FBO antes de desenhar");
+  assert.match(patch, /glUniform1i/,
+    "o sampler `u_tex` tem de apontar o unit 0 ao linkar o programa");
+  assert.doesNotMatch(patch, /glClearColor\(1\.f, 0\.f, 1\.f, 1\.f\)/,
+    "o magenta de diagnostico nao pode ficar no patch");
+
+  const deps = await readFile(path.join(ROOT, "scripts/ppsspp-deps.sh"), "utf8");
+  assert.match(deps, /glActiveTexture/, "e o gate tem de exigir a marca");
+});
+
+test("o giochi-psp gira o jogo pelo PROPRIO PPSSPP e proibe o SDL de girar", async () => {
+  // O caminho do toolkit NAO alcanca o PPSSPP: em Linux ele troca o buffer por
+  // `eglSwapBuffers` direto (`SetSwapFunction` em SDLGLGraphicsContext.cpp),
+  // nao por `SDL_GL_SwapWindow` — entao o `rot_apresenta` do patch nunca roda.
+  // Medido no X55 em 10/12/2026: com a rotacao do SDL ligada a tela fica
+  // PRETA; com `SDL_VIDEO_KMSDRM_ROTATE=0` a imagem aparece.
+  //
+  // A rotacao entao e' feita pelo proprio PPSSPP (`iInternalScreenRotation` ->
+  // `CalculateDisplayOutputRect`), que e' a regra do §12.97: cada app de tela
+  // cheia gira o proprio conteudo.
+  const psp = await readFile(
+    path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-psp"), "utf8");
+
+  assert.match(psp, /^aplicar_rotacao\(\)/m, "existe a funcao que fixa a rotacao");
+  assert.match(psp, /SDL_VIDEO_KMSDRM_ROTATE=0/,
+    "e o SDL tem de ser PROIBIDO de girar, senao a tela fica preta");
+  assert.match(psp, /export SDL_VIDEO_KMSDRM_ROTATE/,
+    "a variavel precisa ser exportada para chegar ao binario");
+
+  // `painel_graus`, nao `graus`: nesta imagem `graus=0` porque o toolkit gira
+  // (§12.97), e o PPSSPP e' justamente quem nao pode confiar nisso.
+  assert.match(psp, /s\/\^painel_graus=/,
+    "a fonte e' o fato do hardware, nao o que o toolkit ja' faz");
+  assert.match(psp, /ROTATION_LOCKED_VERTICAL/,
+    "o valor 2 e' documentado pelo nome do enum, nao por numero solto");
+  assert.match(psp, /DisplayOffsetY = 0\.500000/,
+    "o offset tem de ser 0.5 nas DUAS secoes — o padrao Portrait e' 0.25 (topo)");
+
+  // Ordem: configurar antes de abrir. Depois nao ha' janela para configurar.
+  const iRot = psp.indexOf("aplicar_rotacao || true");
+  const iExec = psp.indexOf('HOME="$RAIZ" "$BIN"');
+  assert.ok(iRot > 0 && iExec > iRot,
+    "a rotacao tem de ser aplicada ANTES de lancar o binario");
 });

@@ -43,6 +43,8 @@ JOGOS="$RAIZ/jogos"
 # Linux — as flags `--config`/`--save-data`/`--memstick` não existem neste
 # build, medido em 05/12/2026). `HOME` é apontado para $RAIZ na hora de rodar.
 CFG_DIR="$RAIZ/.config/ppsspp"
+PSP_INI="$CFG_DIR/PSP/SYSTEM/ppsspp.ini"
+ROTACAO_ARQ="${GIOCHI_ROTACAO_ARQ:-/etc/giochi/rotacao}"
 SAVE_DIR="$CFG_DIR/PSP/SAVEDATA"
 MEM_DIR="$CFG_DIR/PSP"
 # O mapa do SDL que dá a convenção do projeto (A = BTN_EAST). Sem ele o SDL usa
@@ -166,10 +168,48 @@ _tem_xy() {
 # A mensagem `pad 1 has been assigned to control pad: X` do log **não** diz o
 # id: ela é literal no fonte (`"pad 1 ..."`, sempre) e mostra `controllers.front()`.
 # Foi por ela que a primeira correção usou `1-190` — errado do mesmo jeito.
+#
+# ## 2.0 (09/12/2026): o id deixou de ser 10+índice — é **sempre 10**
+#
+# Lido no fonte da 2.0, `SDL/SDLJoystick.cpp:226` e `:237`:
+#
+#     const int padId = 0;  // previously getDeviceIndex(...), but for now we
+#                           // force all pads to pad0 for config compatibility
+#     key.deviceId = DEVICE_ID_PAD_0 + padId;
+#
+# Ou seja: **todo** gamepad chega como `DEVICE_ID_PAD_0` (10). Um `controls.ini`
+# com `11-190` (o que servia ao 1.20.4 neste aparelho) deixa de casar em silêncio,
+# e o sintoma é o mesmo de antes: o jogo abre e nenhum botão responde.
+#
+# Como o script tem de servir às duas versões — a de campo (1.20.4, que usa
+# 10+índice) e a nova —, o pacote passa a levar um arquivo `VERSION`, e é dele
+# que sai a regra. Pacote sem o arquivo é tratado como 1.x, que é o que existe
+# hoje em aparelho: **o comportamento antigo continua correto para o que já está
+# instalado**, e o novo vale para o que for instalado daqui em diante.
 PAD_IDX=""
 PAD_ID=""
 PAD_NO=""
 PAD_BASE=10   # DEVICE_ID_PAD_0 em Common/Input/InputState.h
+
+# A versão instalada, do arquivo que o pacote carrega. Vazio = pacote antigo.
+_pp_versao() {
+    if [ -f "$RAIZ/VERSION" ]; then
+        head -n 1 "$RAIZ/VERSION" 2>/dev/null | tr -d ' \r\n'
+    elif [ -f "$BIN" ] && strings "$BIN" 2>/dev/null | grep -q "PPSSPP v2\."; then
+        # Reserva: sem o arquivo, o binário ainda diz a versão.
+        strings "$BIN" 2>/dev/null | sed -n 's/.*PPSSPP v\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    fi
+}
+
+# 2.x força pad 0; 1.x usa 10+índice (o `getDeviceIndex` do fonte antigo).
+_usa_pad_fixo() {
+    _v="$(_pp_versao)"
+    [ -n "$_v" ] || return 1
+    _maior="${_v%%.*}"
+    case "$_maior" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_maior" -ge 2 ]
+}
+
 _achar_pad() {
     PAD_IDX=""
     PAD_ID=""
@@ -187,6 +227,10 @@ _achar_pad() {
             PAD_IDX="$_n"
             PAD_ID="$(($PAD_BASE + _n))"
             PAD_NO="js$_num"
+            # O índice do SDL continua sendo calculado (é ele que aparece no
+            # `--status` e no `sdl-input-probe`); quem o **descarta** para o
+            # `controls.ini` é a versão 2.x, não a detecção.
+            _usa_pad_fixo && PAD_ID="$PAD_BASE"
             return 0
         fi
         _n=$((_n + 1))
@@ -221,6 +265,97 @@ An.Down = $_d-4002
 An.Left = $_d-4001
 An.Right = $_d-4000
 EOF
+}
+
+# ## Por que a rotação é do APP, e não do toolkit
+#
+# O painel do X55 é 720x1280 **retrato**. O SDL3 tem o patch de rotação do
+# projeto (`patches/sdl3/`, §12.95) e ele funciona para quem apresenta pelo
+# `SDL_GL_SwapWindow` — o `sdl-rotacao-probe` desenha os 4 quadrantes certos
+# por esse caminho, medido no X55.
+#
+# **O PPSSPP não passa por ali.** Em Linux ele troca o buffer com `eglSwapBuffers`
+# direto (`SDL/SDLGLGraphicsContext.cpp`, `SetSwapFunction`), não pelo SDL. O
+# resultado medido no X55 em 10/12/2026: com o patch ligado a tela fica
+# **preta** (o `rot_apresenta` do SDL nunca é chamado; e o FBO onde o app
+# desenha não é o buffer que o EGL apresenta) — e com `SDL_VIDEO_KMSDRM_ROTATE=0`
+# a imagem aparece.
+#
+# A rotação então é feita **pelo próprio PPSSPP**, que sabe fazer isso desde
+# sempre (`iInternalScreenRotation` → `CalculateDisplayOutputRect`). É a regra
+# do §12.97 na letra: cada app de tela cheia gira o próprio conteúdo; o sistema
+# entrega a informação (`/etc/giochi/rotacao`).
+#
+# Os três valores abaixo foram medidos, não deduzidos:
+#
+#   InternalScreenRotation = 2   ROTATION_LOCKED_VERTICAL (Core/ConfigValues.h)
+#   DisplayOffsetX/Y = 0.5       centraliza; o padrão de fábrica da seção
+#                                Portrait é `DisplayOffsetY = 0.25`, que
+#                                **ancora no topo** — medido: 720x954 de
+#                                conteúdo com 326 px pretos só embaixo
+#   DisplayStretch = False       mantém a proporção (4:3 do PSP)
+#
+# Com os três, o conteúdo passou a ocupar **1270 de 1280 linhas e 720 de 720
+# colunas** (medido na mesma sessão). Sem o offset, o mesmo conteúdo ficava
+# ancorado no topo.
+aplicar_rotacao() {
+    # **`painel_graus`, não `graus`.** `graus` é o que o app precisa girar
+    # quando usa o toolkit, e vale `0` nesta imagem porque o patch do SDL3 gira
+    # (§12.97). O PPSSPP é a exceção: ele apresenta por `eglSwapBuffers` direto,
+    # fora do `SDL_GL_SwapWindow`, então o giro do toolkit **não o alcança** —
+    # ele tem de girar sozinho, e para isso precisa do fato do hardware.
+    # `graus` fica como reserva para imagem anterior à separação dos dois campos.
+    _graus=""
+    if [ -f "$ROTACAO_ARQ" ]; then
+        _graus=$(sed -n 's/^painel_graus=//p' "$ROTACAO_ARQ" 2>/dev/null | head -n 1 | tr -d ' \r')
+        [ -n "$_graus" ] || _graus=$(sed -n 's/^graus=//p' "$ROTACAO_ARQ" 2>/dev/null | head -n 1 | tr -d ' \r')
+    fi
+    if [ -z "$_graus" ]; then
+        aviso "sem $ROTACAO_ARQ — rotação do jogo fica a do PPSSPP por padrão"
+        return 1
+    fi
+    if [ "$_graus" = "0" ]; then
+        # Painel paisagem nativo (R35S, X35H): não há o que girar. Zera a
+        # config para o padrão do upstream, senão uma imagem anterior deixaria
+        # o jogo deitado num aparelho que não precisa de giro.
+        _rot=1
+    else
+        case "$_graus" in
+            90|270) _rot=2 ;;   # ROTATION_LOCKED_VERTICAL
+            180)    _rot=3 ;;   # ROTATION_LOCKED_HORIZONTAL180
+            *)      _rot=2 ;;
+        esac
+    fi
+    [ -f "$PSP_INI" ] || mkdir -p "$(dirname "$PSP_INI")" 2>/dev/null
+    [ -f "$PSP_INI" ] || : >"$PSP_INI"
+    if [ ! -f "$PSP_INI.antes-do-giochi" ]; then
+        cp "$PSP_INI" "$PSP_INI.antes-do-giochi" 2>/dev/null || true
+    fi
+    # Editar as DUAS seções de layout: o PPSSPP escolhe a seção pela orientação
+    # do jogo, e deixar uma delas com o padrão de fábrica faz o mesmo jogo abrir
+    # centralizado ou no topo conforme o título.
+    for _sec in Landscape Portrait; do
+        if ! grep -q "^\[DisplayLayout\.$_sec\]" "$PSP_INI" 2>/dev/null; then
+            printf '\n[DisplayLayout.%s]\nInternalScreenRotation = %s\nDisplayOffsetX = 0.500000\nDisplayOffsetY = 0.500000\nDisplayStretch = False\n' \
+                "$_sec" "$_rot" >>"$PSP_INI"
+        else
+            sed -i "/^\[DisplayLayout\.$_sec\]/,/^\[/{
+                s/^InternalScreenRotation = .*/InternalScreenRotation = $_rot/
+                s/^DisplayOffsetX = .*/DisplayOffsetX = 0.500000/
+                s/^DisplayOffsetY = .*/DisplayOffsetY = 0.500000/
+                s/^DisplayStretch = .*/DisplayStretch = False/
+            }" "$PSP_INI"
+            # Chave ausente na seção: acrescenta logo depois do cabeçalho.
+            for _kv in "InternalScreenRotation = $_rot" "DisplayOffsetX = 0.500000" \
+                       "DisplayOffsetY = 0.500000" "DisplayStretch = False"; do
+                _k=${_kv%% =*}
+                if ! sed -n "/^\[DisplayLayout\.$_sec\]/,/^\[/p" "$PSP_INI" | grep -q "^$_k ="; then
+                    sed -i "/^\[DisplayLayout\.$_sec\]/a $_kv" "$PSP_INI"
+                fi
+            done
+        fi
+    done
+    return 0
 }
 
 aplicar_controle() {
@@ -415,6 +550,14 @@ rodar() {
         aviso "seguindo SEM o mapa de controle do projeto — os botões podem não responder"
     fi
 
+    # A rotação **antes** de abrir, e o SDL proibido de girar: o PPSSPP troca
+    # o buffer por `eglSwapBuffers`, fora do `SDL_GL_SwapWindow`, então o patch
+    # de rotação do SDL3 não tem onde agir — e com ele ligado a tela fica
+    # preta (medido no X55 em 10/12/2026). Ver o comentário de `aplicar_rotacao`.
+    aplicar_rotacao || true
+    SDL_VIDEO_KMSDRM_ROTATE=0
+    export SDL_VIDEO_KMSDRM_ROTATE
+
     mkdir -p "$CAIXA" 2>/dev/null || true
     _donos=$(donos_do_drm)
     [ -n "$_donos" ] && {
@@ -467,6 +610,21 @@ rodar() {
         export SDL_GAMECONTROLLERCONFIG
     fi
 
+    # ## `LD_LIBRARY_PATH` para o SDL3 que viaja no pacote
+    #
+    # A 2.0 exige SDL3 e o Buildroot 2025.02 não o empacota; a imagem fica com
+    # SDL2 de propósito (é o que launcher, RetroArch e PortMaster usam). O SDL3
+    # e o SDL3_ttf vão em `$RAIZ/lib` e só este processo os vê — **não** é
+    # `ldconfig`, não toca em `/usr/lib`, e desinstalar o app não deixa rastro.
+    #
+    # Sem isto o binário morre com
+    #   error while loading shared libraries: libSDL3.so.0: cannot open...
+    # que cita a biblioteca e não diz que ela deveria estar ao lado do binário.
+    if [ -d "$RAIZ/lib" ]; then
+        LD_LIBRARY_PATH="$RAIZ/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH
+    fi
+
     HOME="$RAIZ" "$BIN" "$_jogo" >>"$LOG" 2>&1 &
     _pid=$!
     # **O PPSSPP ignora SIGTERM** — medido no X55 em 06/12/2026: `kill -TERM`
@@ -513,6 +671,12 @@ rodar() {
 mostrar_status() {
     _falhas=0
     echo "PPSSPP"
+    _versao="$(_pp_versao)"
+    if [ -n "$_versao" ]; then
+        ok "versão: $_versao (pacote instalado)"
+    else
+        echo "       versão: pacote sem arquivo VERSION (tratado como 1.x)"
+    fi
     if existe_bin; then
         # `wc -c` e não `stat`: nesta imagem o applet `stat` do busybox está
         # desligado (`stat: not found`, medido em 05/12/2026), e a versão com
@@ -537,6 +701,28 @@ mostrar_status() {
         # falta é a fonte — o menu abre sem uma letra.
         aviso "sem assets em $RAIZ/assets — o MENU abre sem texto nenhum"
         _falhas=$((_falhas + 1))
+    fi
+
+    if [ -d "$RAIZ/lib" ]; then
+        # A consequência: sem estas duas o binário 2.x nem sai do lugar, e a
+        # mensagem do loader cita a biblioteca, não o pacote incompleto.
+        _libs_falta=""
+        for _l in libSDL3.so.0 libSDL3_ttf.so.0; do
+            [ -e "$RAIZ/lib/$_l" ] || _libs_falta="$_libs_falta $_l"
+        done
+        if [ -z "$_libs_falta" ]; then
+            ok "lib/: SDL3 e SDL3_ttf presentes (vão com o app; o sistema tem SDL2)"
+        else
+            aviso "lib/ sem:$_libs_falta — o binário 2.x não abre sem elas"
+            aviso "  o pacote do ppsspp-build.sh traz as duas; reinstale com --instalar"
+            _falhas=$((_falhas + 1))
+        fi
+    elif [ -n "$_versao" ]; then
+        case "$_versao" in
+            2.*|3.*)
+                aviso "pacote $_versao sem lib/ — o SDL3 deveria ter vindo junto"
+                _falhas=$((_falhas + 1)) ;;
+        esac
     fi
 
     if user_e_particao; then

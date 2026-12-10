@@ -8217,6 +8217,251 @@ PARTUUID 47494f43-02 — o extlinux e a tabela casam
 `make-sd-image.sh` **derive** o `PARTUUID` do `DISK_ID` em vez de repetir um
 literal. Verificado por mutação: renomear `verifica_partuuid` reprova o primeiro.
 
+### 12.99 O PPSSPP 2.0 exige SDL3 — e o Buildroot não tem SDL3
+
+A release **v2.0** saiu em 09/12/2026. É a maior em anos (XMB com firmware
+instalável, LLE de vídeo e de fonte, JITs só-IR), e as notas falam de recursos.
+O que muda o nosso desenho não está nelas: está no `CMakeLists.txt`.
+
+```cmake
+find_package(SDL3 QUIET)
+if(NOT SDL3_FOUND)
+    message(FATAL_ERROR "SDL3 not found")
+endif()
+```
+
+**Não há mais caminho SDL2.** Até a 1.20.4 existia `SDL2` alternativo; a 2.0
+removeu. E o Buildroot 2025.02 empacota `sdl`/`sdl2` — `package/sdl3` **não
+existe**, e a imagem tem só `libSDL2*`. Ou seja: atualizar o `PPSSPP_VERSION`
+sem mais nada produz um build que morre no configure, com uma mensagem que
+aponta para biblioteca e não para "o Buildroot não tem".
+
+Três decisões saíram daí, e as três foram medidas.
+
+#### 1. O SDL3 e o SDL3_ttf vão DENTRO do pacote
+
+`scripts/ppsspp-deps.sh` compila os dois contra o sysroot do Buildroot e instala
+em `out/ppsspp/deps/usr`; o empacotamento copia os `.so` reais para
+`ppsspp/lib/`, e o `giochi-psp --rodar` exporta `LD_LIBRARY_PATH=/user/ppsspp/lib`.
+**Nada no rootfs muda**: a imagem continua com SDL2 (launcher, RetroArch,
+PortMaster), e remover `/user/ppsspp` remove o emulador por inteiro. É o mesmo
+raciocínio do §15 que manteve o `libmali` fora da imagem — e é o que permite um
+app de loja precisar de uma ABI que a imagem não tem.
+
+Duas armadilhas do configure, as duas com mensagem que aponta para outro lugar:
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| `SDL could not find X11 or Wayland development libraries` | o SDL3 exige um backend de janela; sem servidor gráfico ele aborta | `-DSDL_UNIX_CONSOLE_BUILD=ON` (documentada no `docs/README-cmake.md` dele) |
+| SDL3_ttf: `SDL3 not found` com `CMAKE_PREFIX_PATH` apontado | o `find_package(SDL3)` da config do ttf não usa o prefixo | `-DSDL3_DIR=<prefix>/lib/cmake/SDL3` explícito |
+
+#### 2. O patch de rotação teve de ser PORTADO, e o port foi provado no pixel
+
+O SDL3 já **lê** a propriedade DRM `panel orientation` (expõe como
+`SDL_PROP_DISPLAY_KMSDRM_PANEL_ORIENTATION_NUMBER`) mas **não gira** nada no
+KMSDRM — igual ao SDL2. `patches/sdl3/0001-kmsdrm-rotacao-do-painel.patch` é o
+irmão do patch do SDL2: FBO do tamanho lógico, shader + VBO de apresentação,
+`KMSDRM_GLES_CreateContext` próprio (porque *"creating a context is assumed to
+make it current"*, `SDL_video.c:4104`) e o giro aplicado nas três variantes de
+swap.
+
+**Portar a fórmula sem provar que ela apresenta igual é o §12.26** — herdar a
+conclusão de outro artefato. O §12.95 verificou o patch do SDL2 com um probe de
+quatro quadrantes que **nunca foi versionado**; o do SDL3 é outro arquivo.
+
+`scripts/sdl-rotacao-probe.{c,sh}` fecha isso. Ele desenha quatro quadrantes com
+cores nomeadas **mais uma barra branca no topo com uma marca preta no canto** —
+cor sozinha não separa 90° de 270° quando os quadrantes são simétricos; a
+assimetria, sim (§12.37: o BMP prova o conteúdo, não a posição). Linka no SDL3
+**do pacote**, porque é esse o objeto da medição.
+
+Medido no X55 em 10/12/2026, na vista girada para o usuário:
+
+| Ponto | Medido | Esperado |
+| --- | --- | --- |
+| superior esquerdo | **VERMELHO** | VERMELHO |
+| superior direito | **VERDE** | VERDE |
+| inferior esquerdo | **AZUL** | AZUL |
+| inferior direito | **MAGENTA** | MAGENTA |
+| topo, meio | **BRANCO** | a barra |
+| canto 3%/3% | **PRETO** | a marca |
+
+Quatro de quatro cantos, barra no topo, marca no canto. O SDL3 apresenta a mesma
+transformação do SDL2. E com o jogo: `1277 de 1280 linhas, 720 de 720 colunas` —
+preenche a tela, sem tarja.
+
+#### 3. A 2.0 crava `padId = 0`, e o `InputDeviceID` muda de 11 para 10
+
+```cpp
+// SDL/SDLJoystick.cpp:226 e :237  (2.0)
+const int padId = 0;  // previously getDeviceIndex(...), but for now we
+                      // force all pads to pad0 for config compatibility.
+key.deviceId = DEVICE_ID_PAD_0 + padId;
+```
+
+No 1.20.4 era `10 + getDeviceIndex(...)`, que neste aparelho dava **11**. Um
+`controls.ini` com `11-…` deixa de casar **em silêncio**, e o sintoma é o mesmo
+do §12.94: abre e nenhum botão responde. É o §12.30 na terceira roupa — o número
+estava certo para a versão que existia, e a versão mudou.
+
+O `giochi-psp` decide pela **versão instalada** (`/user/ppsspp/VERSION`, que o
+pacote agora carrega). Pacote **sem** o arquivo é 1.x — que é o que existe em
+aparelho hoje, e é a reserva certa: o campo tem prioridade sobre a suposição.
+
+#### Quatro defeitos meus, todos achados por EXECUÇÃO e nenhum por leitura
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| `strings "$SO" \| grep -q` dava **falso negativo** num `.so` que tinha a string | `grep -q` fecha o pipe; o `strings` morre de SIGPIPE (141) e com `set -o pipefail` a pipeline inteira falha | `grep -c` — conta em vez de parar no primeiro |
+| build do dia anterior recusado com `CMAKE_HOME_DIRECTORY` diferente | o diretório de build não levava a versão, então o CMake reusava o cache do 1.20.4 | `build-<device>-<versão>` + checagem do `CMAKE_HOME_DIRECTORY` |
+| o gate de opções órfãs reprovava `SDL3_DIR`/`SDL3_ttf_DIR` | `*_DIR` fica `UNINITIALIZED` no cache por natureza — é o CMake, não erro | caso próprio no gate; e a pergunta virou "o log diz `Using SDL3 and SDL3_ttf`?" |
+| o teste de GPL reprovou o probe de rotação | a varredura era `scripts/*` inteiro, e o probe **cita** `ppsspp-build.sh` numa mensagem de erro | o universo passou a ser o **fecho transitivo** de `build-device.sh`/`post-build.sh`/workflows (§12.34) |
+
+O primeiro é o mais instrutivo, e é o mesmo erro do §12.53 e do §12.59/2: uma
+linha que **funciona na maior parte do tempo** e falha exatamente quando a
+string é grande (o `strings` enche o buffer do pipe antes do `grep` sair).
+Reproduzido isoladamente antes de trocar.
+
+O último é o §12.34 de novo, com uma volta: o teste perguntava "algum script
+menciona o PPSSPP?", e a pergunta que importa é "o caminho que produz a IMAGEM o
+executa?". A versão nova percorre o **fecho** — todo `scripts/<x>.sh` citado por
+`build-device.sh` ou `post-build.sh` entra na verificação sozinho, sem lista à
+mão (§12.50). Verificado por mutação: acrescentar `bash scripts/ppsspp-build.sh`
+ao `build-device.sh` reprova; restaurar passa.
+
+#### O patch de rotação congelava a imagem dos apps que ligam ao framebuffer 0
+
+O sintoma que chegou foi *"ouço o jogo executando mas continua o bug"* — som
+normal, imagem errada. A medição que separou "imagem ruim" de "imagem parada"
+foi barata: **duas capturas do scanout com 25 s de diferença, `0,00%` dos
+pixels alterados** (byte a byte idênticas). O jogo rodava; a tela não.
+
+Causa, lida no fonte: o PPSSPP liga explicitamente ao framebuffer 0 na
+apresentação — `GLuint g_defaultFBO = 0;`
+(`Common/GPU/OpenGL/GLQueueRunner.cpp:38`) e
+`glBindFramebuffer(GL_FRAMEBUFFER, g_defaultFBO)` (linhas 1840-1875). O FBO de
+rotação só vale para quem desenha no framebuffer **corrente**, e o bind de 0
+devolve a janela. Então o app desenhava na janela (720x1280) e o swap
+apresentava o **FBO de rotação**, que ninguém tinha tocado — imagem parada, sem
+um único erro: `E[G3D]`/`E[GPU]` no log verbose, zero.
+
+É o §12.30 na terceira roupa. O patch perguntava *"o app desenha no default?"*;
+a pergunta que decide é *"o que o app LIGA é o default?"*.
+
+**A correção é no toolkit, e vale para a classe.** O SDL entrega as funções GL
+ao app por `SDL_GL_GetProcAddress`, e o PPSSPP usa exatamente esse caminho
+(`ResolveSwitchGLSymbols(&SDL_GL_GetProcAddress)`,
+`SDL/SDLGLGraphicsContext.cpp:449`). Então `SDL_GL_GetProcAddress` passou a
+devolver um `glBindFramebuffer` que redireciona o **0** para o FBO de rotação
+quando ele existe; qualquer outro id vai direto. O patch toca um quarto arquivo
+(`src/video/SDL_video.c`) e o gate do `ppsspp-deps.sh` ganhou a terceira marca
+(`glBindFramebuffer(0) redirecionado`), porque um patch recusado em silêncio
+daria biblioteca "compilada" e tela parada.
+
+O mesmo defeito atingiria **qualquer** app que ligue ao 0 — RetroArch, os ports
+SDL, o próprio launcher se mudar de ideia. É a razão de o conserto ser no
+binding e não num `if` por aplicativo.
+
+#### O que o aparelho mostrou que não é desta mudança
+
+O log do MHP3rd com a 2.0 traz três mensagens que já existiam e agora têm
+evidência:
+
+| Mensagem | O que é |
+| --- | --- |
+| `sceVideocodecOpen ... built without ffmpeg, can't decode video` | as cutscenes são AVC; sem ffmpeg não decodificam |
+| `sceVideocodecCopyYCbCr ... unreasonable frame size 0x0` | consequência do anterior: não há quadro para converter |
+| `sceAudiocodecDecode ... got NULL pointer` (AT3+) | o áudio do jogo é ATC3/AT3+, sem decodificador aqui |
+
+As duas primeiras **separam as hipóteses da "tela verde"** do §4-B: o caminho do
+vídeo está ativo e falhando, então a hipótese da cutscene deixa de ser
+plausível — mas o verde continua sem explicação completa, porque a conversão
+YUV→RGB nem chega a rodar. Falta a captura do scanout durante a cutscene, que
+não foi feita. E nenhuma das três tem correção barata: ffmpeg é GPL (§15) e o
+AT3+ exigiria o decodificador da Sony. São **limite do caminho de app de loja**,
+não defeito de empacotamento.
+
+#### O tmpfs de 983 MB, e por que a bancada errou primeiro
+
+`/tmp` do X55 é tmpfs de **983 MB**. O ISO do MHP3rd tem 1,2 GB: a cópia para
+`/tmp` falhou por espaço, e o caminho certo é `/user/ppsspp/jogos/` (58 s a
+~21 MB/s por SSH). Vale para qualquer jogo grande — e o sintoma (`No space left
+on device`) num emulador que "não abre" é indistinguível de pacote quebrado.
+
+### 12.99-A O PPSSPP não passa pelo toolkit, e o giro do SDL3 o deixava com a tela preta
+
+Três sintomas em sequência no X55 (10/12/2026), cada um com uma causa
+diferente, e cada um mandando a investigação para o lugar errado. Ficam juntos
+porque **a leitura errada de um produz o outro**.
+
+| # | Sintoma | Causa | Medição que separou |
+| --- | --- | --- | --- |
+| 1 | imagem **congelada**, som normal | `g_defaultFBO = 0` (GLQueueRunner.cpp:38) — o FBO de rotação do toolkit só vale para quem desenha no framebuffer **corrente** | 2 capturas do scanout com 25 s: **0,00%** dos pixels mudaram |
+| 2 | **tela preta** depois de corrigir o bind | o `glClear` do blit de rotação apagava o que o jogo desenhara na janela | `drm-capture --bandas`: `0 de 1280 linhas` |
+| 3 | **tela preta** mesmo com o blit correto | **o PPSSPP nunca chama o swap do SDL** — em Linux ele usa `eglSwapBuffers` direto (`SetSwapFunction`) | `glClear` magenta + `glGetError`: `err=0x0`, `fbo=1 tex=1 prog=3`, e a tela preta |
+
+O terceiro é o que fecha os outros dois: `rot_apresenta`, no patch do SDL3, só é
+chamado nos caminhos de swap do SDL. Para o PPSSPP ele **nunca roda** — e o FBO
+onde o jogo desenha não é o buffer que o EGL apresenta.
+
+**A correção não é no toolkit, é no app** — e é a regra do §12.97 na letra: cada
+app de tela cheia gira o próprio conteúdo, o sistema entrega a informação.
+
+`giochi-psp` passou a aplicar, antes de abrir e nas **duas** seções de layout:
+
+| Chave | Valor | Por quê |
+| --- | --- | --- |
+| `InternalScreenRotation` | `2` = `ROTATION_LOCKED_VERTICAL` (`Core/ConfigValues.h:110`) | 90°; `painel_graus` 270/90 → 2, 180 → 3, 0 → 1 |
+| `DisplayOffsetX`/`Y` | `0.500000` | centraliza — o padrão de fábrica da seção Portrait é **`0.25`**, que ancora no topo |
+| `DisplayStretch` | `False` | proporção 4:3 do PSP |
+
+E o SDL é **proibido** de girar: `SDL_VIDEO_KMSDRM_ROTATE=0` exportado. Com o
+patch ligado a tela fica preta; sem ele a imagem aparece.
+
+Medido, antes → depois, no mesmo aparelho e no mesmo jogo:
+
+| | conteúdo no buffer 720x1280 | tarja |
+| --- | --- | --- |
+| padrão (`offsetY 0.25`) | 720x**954**, ancorado no topo | 326 px pretos só embaixo |
+| `offsetY 0.5` | **1270 de 1280 linhas, 720 de 720 colunas** | 5 px em cima e 5 embaixo |
+| rotação do SDL ligada | **0 de 1280**, tela toda preta | — |
+
+O `--rodar` com o script novo reproduziu `1270/1280 × 720/720` e **zero `E[`**
+no log. E o A/B que isolou a causa: com `SDL_VIDEO_KMSDRM_ROTATE=0` a imagem
+animou (**873 420** pixels mudaram entre duas capturas).
+
+**A fonte é `painel_graus`, não `graus`.** Nesta imagem `graus=0` porque o
+toolkit gira (§12.97), e o PPSSPP é justamente quem **não pode** confiar nisso.
+É o §12.30 pela enésima vez: a pergunta que o arquivo responde ("quanto o app
+gira?") não é a que este app precisa ("para onde é o painel?").
+
+#### Dois defeitos meus no blit, os dois medidos
+
+O patch do SDL3 ficou (ele **vale para os outros apps** — o `sdl-rotacao-probe`
+desenha os 4 quadrantes certos por ele), mas ganhou duas correções que só a tela
+preta revelou:
+
+1. **o `texture2D` do shader lê o unit 0, que é estado GLOBAL.** Um motor
+   gráfico deixa ali a última textura que usou; no PPSSPP ela é vazia. O blit
+   nunca ligava `windata->rot_tex` — agora liga (`glActiveTexture` +
+   `glBindTexture`) e o sampler `u_tex` aponta o unit 0 no link
+   (`glUniform1i`), não no estado herdado.
+2. **o `glClear` do blit apagava o desenho do app.** Com o
+   `glBindFramebuffer(0)` redirecionado para o FBO, o blit limpava o próprio
+   destino antes de amostrá-lo. É o §12.37 na forma de ordem: o alvo do blit e
+   a fonte eram o mesmo buffer.
+
+E a lição de método, que é a terceira vez na mesma sessão: **um `glClear` de
+cor berrante e um `glGetError` custam cinco minutos e respondem o que horas de
+leitura de fonte não respondem.** Só que a resposta foi "o blit roda e nada
+chega ao scanout" — o que apontou para a arquitetura (quem apresenta), não para
+o desenho.
+
+#### O que continua sem medição
+
+Um **jogo 3D de verdade** com o giro aplicado. A medição é do menu/cutscene do
+MHP3rd; o `tekken8.cso` (60 fps no §4-B) não foi reexecutado depois.
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |

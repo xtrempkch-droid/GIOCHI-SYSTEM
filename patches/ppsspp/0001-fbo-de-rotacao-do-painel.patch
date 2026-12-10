@@ -1,0 +1,112 @@
+PPSSPP — o FBO de rotacao do painel como framebuffer "0" (Giochi System)
+========================================================================
+
+O SDL3 do KMSDRM gira o painel apresentando um FBO do tamanho LOGICO: o app
+desenha 1280x720 e o swap entrega girado no buffer do painel (720x1280, ver
+`patches/sdl3/0001-kmsdrm-rotacao-do-painel.patch` no GIOCHI-SYSTEM).
+
+Isso vale para quem desenha no framebuffer CORRENTE. O PPSSPP liga
+explicitamente ao 0 na hora de apresentar:
+
+    Common/GPU/OpenGL/GLQueueRunner.cpp:38   GLuint g_defaultFBO = 0;
+    Common/GPU/OpenGL/GLQueueRunner.cpp:1840 glBindFramebuffer(GL_FRAMEBUFFER, g_defaultFBO);
+
+e o 0 e' a JANELA. Sem esta correcao o jogo desenha na janela, o swap apresenta
+o FBO de rotacao (que ninguem tocou) e a imagem CONGELA — com o som tocando e
+zero erro no log.
+
+Medido no X55 em 10/12/2026: duas capturas do scanout com 25 s de diferenca,
+**0,00% dos pixels alterados** (byte a byte identicas). Nao era "imagem ruim":
+era imagem PARADA.
+
+Por que aqui e nao no SDL: no GLES o PPSSPP carrega o GL por GLEW
+(`eglGetProcAddress` direto), e nao por `SDL_GL_GetProcAddress` — o
+`ResolveSwitchGLSymbols(&SDL_GL_GetProcAddress)` de
+`SDL/SDLGLGraphicsContext.cpp` so existe no ramo `PPSSPP_PLATFORM(SWITCH)`.
+O `headless` do proprio PPSSPP ja faz exatamente isto (`g_defaultFBO = fbo_`),
+entao a cooperacao e' a forma que o projeto previu.
+
+A propriedade `SDL.window.kmsdrm.rotation_fbo` e' publicada pelo patch do SDL3
+com a API de propriedades do SDL (sem variavel de ambiente, sem simbolo global).
+Sem ela — SDL sem o patch, ou painel paisagem — o valor e' 0 e nada muda.
+
+--- a/SDL/SDLGLGraphicsContext.cpp
++++ b/SDL/SDLGLGraphicsContext.cpp
+@@ -490,6 +490,27 @@
+ 		return false;
+ 	}
+ 	glContext_ = glContext;
++	{
++		/* Giochi System (PPSSPP nao entra na imagem, §15):
++		 *
++		 * O SDL do KMSDRM, quando gira o painel, apresenta um FBO do tamanho
++		 * LOGICO. Quem desenha no framebuffer corrente cai nele; o PPSSPP liga
++		 * explicitamente ao 0 (`g_defaultFBO`, GLQueueRunner.cpp:38), e o 0 e' a
++		 * JANELA — o swap apresentaria o FBO vazio e a imagem CONGELARIA (som
++		 * normal, `E[G3D]` zero; medido no X55 em 10/12/2026).
++		 *
++		 * Hoje o `giochi-psp` desliga a rotacao do SDL (`SDL_VIDEO_KMSDRM_ROTATE=0`)
++		 * e o proprio PPSSPP gira o conteudo — ver `aplicar_rotacao` la. Isto
++		 * fica como guarda: se alguem religar o FBO do toolkit, o app acompanha
++		 * em vez de congelar em silencio.
++		 */
++		extern GLuint g_defaultFBO;
++		Sint64 rotFbo = SDL_GetNumberProperty(SDL_GetWindowProperties(window),
++		                                      "SDL.window.kmsdrm.rotation_fbo", 0);
++		if (rotFbo > 0) {
++			g_defaultFBO = (GLuint) rotFbo;
++		}
++	}
+ 
+ 	// Finally we can do the regular initialization.
+ 	CheckGLExtensions();
+--- a/Common/GPU/OpenGL/GLQueueRunner.cpp
++++ b/Common/GPU/OpenGL/GLQueueRunner.cpp
+@@ -1820,6 +1820,26 @@
+ 	CHECK_GL_ERROR_IF_DEBUG();
+ 	GLuint *cached;
+ 	GLenum target = fbo_get_fb_target(read, &cached);
++	/* Giochi System: o "framebuffer default" deste app NAO e' a janela.
++	 *
++	 * O painel do X55 e' 720x1280 retrato e o SDL do KMSDRM gira a apresentacao
++	 * num FBO do tamanho LOGICO (1280x720). Quem desenha no framebuffer
++	 * corrente cai nele sozinho; o PPSSPP liga explicitamente ao 0, e o 0 e' a
++	 * janela. O resultado medido no X55 em 10/12/2026: imagem CONGELADA (duas
++	 * capturas com 25 s de diferenca identicas byte a byte), som normal,
++	 * `E[G3D]` zero.
++	 *
++	 * Tem de ser aqui E em `fbo_unbind`: o blit final da apresentacao liga ao 0
++	 * por este caminho (`step.blit.dst->handle` == 0). Quando so'
++	 * `fbo_unbind` redirecionava, o app desenhava na janela, o blit de rotacao
++	 * do SDL limpava a janela e desenhava a textura do FBO vazio — TELA PRETA
++	 * com o audio tocando, medido no X55 na mesma sessao.
++	 *
++	 * Com o `0` mapeado nos dois pontos, a janela nao e' mais destino de
++	 * ninguem e o unico conteudo apresentado e' o FBO girado. */
++	if (name == 0 && g_defaultFBO != 0) {
++		name = g_defaultFBO;
++	}
+ 	if (*cached != name) {
+ 		if (gl_extensions.ARB_framebuffer_object || gl_extensions.IsGLES) {
+ 			glBindFramebuffer(target, name);
+@@ -1835,6 +1855,7 @@
+ 
+ void GLQueueRunner::fbo_unbind() {
+ 	CHECK_GL_ERROR_IF_DEBUG();
++	/* Giochi System: ver o comentario de `fbo_bind_fb_target`. */
+ #ifndef USING_GLES2
+ 	if (gl_extensions.ARB_framebuffer_object || gl_extensions.IsGLES) {
+ 		glBindFramebuffer(GL_FRAMEBUFFER, g_defaultFBO);
+@@ -1845,8 +1866,10 @@
+ 	glBindFramebuffer(GL_FRAMEBUFFER, g_defaultFBO);
+ #endif
+ 
+-	currentDrawHandle_ = 0;
+-	currentReadHandle_ = 0;
++	/* O cache tem de guardar o que esta LIGADO, nao o nome que o app pediu —
++	   senao o proximo `fbo_bind_fb_target(0)` acha que ja' esta no lugar. */
++	currentDrawHandle_ = g_defaultFBO;
++	currentReadHandle_ = g_defaultFBO;
+ 	CHECK_GL_ERROR_IF_DEBUG();
+ }
+ 

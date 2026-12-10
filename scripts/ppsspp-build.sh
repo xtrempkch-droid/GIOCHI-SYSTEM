@@ -23,7 +23,7 @@
 #
 # ## Por que compilar, e não usar o AppImage oficial
 #
-# O AppImage existe (`PPSSPP-v1.20.4-anylinux-aarch64.AppImage`, 48,6 MB) e é o
+# O AppImage existe (`PPSSPP-v2.0-anylinux-aarch64.AppImage`, 60,9 MB) e é o
 # caminho de 10 minutos. Ele depende de **FUSE**, e `CONFIG_FUSE_FS` é `=m` nos
 # três aparelhos sem autoload — medido no X55 em 05/12/2026: `fuse.ko` em
 # `/lib/modules`, nada carregado, `/dev/fuse` ausente. O sintoma é
@@ -74,9 +74,28 @@ IMAGE="${GIOCHI_BUILDER_IMAGE:-giochi-builder:2}"
 # meio — a lição do `buildroot.sha256` (§9). O tarball do release **inclui os
 # submódulos** (`ext/libzip` com 131 arquivos, `ext/freetype`, …), então o build
 # não precisa de rede depois do download.
-PP_VERSION="${GIOCHI_PPSSPP_VERSION:-1.20.4}"
+#
+# ## 2.0 (09/12/2026): o PPSSPP passou a exigir SDL3
+#
+# Medido no `CMakeLists.txt` da 2.0: `find_package(SDL3 QUIET)` e
+# `FATAL_ERROR "SDL3 not found"` — **não há mais caminho SDL2**. E o Buildroot
+# 2025.02 não tem pacote `sdl3` (só `sdl`/`sdl2`), então ele é compilado aqui e
+# vai **dentro do pacote do app**, em `/user/ppsspp/lib`. A imagem continua com
+# SDL2, intocada — é o §15 na letra: nada de GPL nem de biblioteca nova no
+# rootfs por causa de um app de loja.
+#
+# O SDL3 leva o patch de rotação do painel (`patches/sdl3/`), senão o X55
+# desenha em retrato e o usuário vê tudo deitado (§12.95/§12.99).
+PP_VERSION="${GIOCHI_PPSSPP_VERSION:-2.0}"
 PP_URL="https://github.com/hrydgard/ppsspp/releases/download/v${PP_VERSION}/ppsspp-${PP_VERSION}.tar.xz"
-PP_SOURCE_SHA256="4de21db3105d9d81a465a8a7e78c68ee3c0e0bf6597d1c1d530f7555f3ad8b31"
+PP_SOURCE_SHA256="c0950f209c62284e7c2429d8668a42ab0c3d2a65c9402440a76475499d40d2da"
+
+SDL3_VERSION="${GIOCHI_SDL3_VERSION:-3.4.22}"
+SDL3_URL="https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz"
+SDL3_SHA256="60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+SDL3_TTF_VERSION="${GIOCHI_SDL3_TTF_VERSION:-3.2.2}"
+SDL3_TTF_URL="https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL3_TTF_VERSION}/SDL3_ttf-${SDL3_TTF_VERSION}.tar.gz"
+SDL3_TTF_SHA256="63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d"
 
 SYSROOT="$WORK/build/host/aarch64-buildroot-linux-gnu/sysroot"
 TARGET="$WORK/build/target"
@@ -99,23 +118,32 @@ TOOLCHAIN="$WORK/build/host/share/buildroot/toolchainfile.cmake"
 
 mkdir -p "$OUT"
 SRC_TAR="$OUT/v${PP_VERSION}.tar.xz"
+SDL3_TAR="$OUT/SDL3-${SDL3_VERSION}.tar.gz"
+SDL3_TTF_TAR="$OUT/SDL3_ttf-${SDL3_TTF_VERSION}.tar.gz"
 
-if [ ! -f "$SRC_TAR" ]; then
-    echo "baixando $PP_URL"
-    curl -fsSL --retry 3 -o "$SRC_TAR.part" "$PP_URL" || {
-        echo "ERRO: falhou o download de $PP_URL" >&2; exit 1; }
-    mv "$SRC_TAR.part" "$SRC_TAR"
-fi
+baixa_e_confere() {
+    local url="$1" destino="$2" esperado="$3" rotulo="$4"
+    if [ ! -f "$destino" ]; then
+        echo "baixando $url"
+        curl -fsSL --retry 3 -o "$destino.part" "$url" || {
+            echo "ERRO: falhou o download de $url" >&2; exit 1; }
+        mv "$destino.part" "$destino"
+    fi
+    local sha
+    sha="$(sha256sum "$destino" | awk '{print $1}')"
+    if [ "$sha" != "$esperado" ]; then
+        echo "ERRO: sha256 do fonte de $rotulo não confere" >&2
+        echo "  esperado: $esperado" >&2
+        echo "  obtido:   $sha" >&2
+        echo "  Se a versão foi trocada de propósito, atualize o hash." >&2
+        exit 1
+    fi
+    echo "fonte:     $destino (sha256 OK)"
+}
 
-SHA="$(sha256sum "$SRC_TAR" | awk '{print $1}')"
-if [ "$SHA" != "$PP_SOURCE_SHA256" ]; then
-    echo "ERRO: sha256 do fonte não confere para $PP_VERSION" >&2
-    echo "  esperado: $PP_SOURCE_SHA256" >&2
-    echo "  obtido:   $SHA" >&2
-    echo "  Se a versão foi trocada de propósito, atualize PP_SOURCE_SHA256." >&2
-    exit 1
-fi
-echo "fonte:     $SRC_TAR (sha256 OK)"
+baixa_e_confere "$PP_URL"        "$SRC_TAR"      "$PP_SOURCE_SHA256" "PPSSPP $PP_VERSION"
+baixa_e_confere "$SDL3_URL"      "$SDL3_TAR"     "$SDL3_SHA256"      "SDL3 $SDL3_VERSION"
+baixa_e_confere "$SDL3_TTF_URL"  "$SDL3_TTF_TAR" "$SDL3_TTF_SHA256"  "SDL3_ttf $SDL3_TTF_VERSION"
 
 # ── a árvore de build carrega caminho ABSOLUTO, e trocar de layout a invalida ─
 #
@@ -128,12 +156,26 @@ echo "fonte:     $SRC_TAR (sha256 OK)"
 # — a mensagem acusa um header de SDL e a causa é o layout (§12.40/§12.47, a
 # mesma que o `retroarch-build.sh` teve de tratar). Aqui o cache é jogado fora
 # quando a raiz do toolchain muda: são segundos de CMake contra meia hora de C++.
-PP_BUILD="$OUT/build-$DEVICE"
+PP_BUILD="$OUT/build-$DEVICE-$PP_VERSION"
+# Onde o SDL3/SDL3_ttf do pacote são instalados. **Fora** do `$WORK`: eles não
+# são da imagem e viajam dentro do `.tar.gz` do app (`ppsspp/lib/`).
+SDL3_PREFIX="$OUT/deps/usr"
 if [ -f "$PP_BUILD/CMakeCache.txt" ]; then
     if [ "$LOCAL" -eq 0 ]; then _esperado="/cache/work/$DEVICE"; else _esperado="$WORK"; fi
     _cache_root="$(sed -n 's|^CMAKE_C_COMPILER:FILEPATH=\(.*\)/host/bin/.*|\1|p' "$PP_BUILD/CMakeCache.txt" | head -n 1)"
+    _cache_src="$(sed -n 's|^CMAKE_HOME_DIRECTORY:INTERNAL=\(.*\)$|\1|p' "$PP_BUILD/CMakeCache.txt" | head -n 1)"
     if [ -n "$_cache_root" ] && [ "$_cache_root" != "$_esperado" ]; then
         echo "build:     árvore configurada para '$_cache_root', não '$_esperado' — limpando"
+        rm -rf "$PP_BUILD"
+    elif [ -n "$_cache_src" ] && [ "$_cache_src" != "$OUT/ppsspp-$PP_VERSION" ]; then
+        # A **versão** do fonte também muda a árvore, e o CMake recusa reusar o
+        # cache de outra ("does not match the source ... used to generate
+        # cache"). Foi o que aconteceu ao subir de 1.20.4 para 2.0: o diretório
+        # `build-<device>` era o mesmo e o build morreu no configure, citando
+        # dois caminhos — o sintoma aponta para o fonte e a causa é o cache.
+        # O nome do diretório passou a levar a versão, e isto é a rede de
+        # segurança para quem tiver um `out/ppsspp` de antes.
+        echo "build:     cache de '$(basename "$_cache_src")', não de ppsspp-$PP_VERSION — limpando"
         rm -rf "$PP_BUILD"
     fi
 fi
@@ -180,36 +222,53 @@ PP_CMAKE_OPTS=(
     -DUSING_GLES2=ON
     -DUSING_EGL=OFF
     -DUSING_FBDEV=OFF
+    # 2.0: sem X11 **declarado**. O `PPSSPP_NO_X11` existe desde a 2.0 e é o que
+    # troca o `#else` do `EGL_Open`/`SDLGLGraphicsContext` por erro em vez de
+    # `XOpenDisplay` — o defeito medido no 1.20.4 (item 3 da tabela do
+    # `docs/evaluacao-ppsspp.md`) deixa de poder acontecer por acidente.
+    -DPPSSPP_NO_X11=ON
     -DUSING_X11_VULKAN=OFF
     -DUSE_WAYLAND_WSI=OFF
     -DUSE_VULKAN_DISPLAY_KHR=OFF
-    -DUSING_QT_UI=OFF
-    # FFmpeg: **desligado**. A imagem não tem ffmpeg (é GPL no Buildroot, §15) e
-    # sem `-DUSE_FFMPEG=OFF` o configure morre em `Could NOT find FFmpeg`, que
-    # cita a biblioteca e não a opção. O custo: vídeo de cutscene não toca —
-    # alguns jogos usam; o resto roda igual.
-    -DUSE_FFMPEG=OFF
+    # FFmpeg: **ligado**, e agora ele vem de dentro do tarball.
+    #
+    # Esta linha era `-DUSE_FFMPEG=OFF` e estava certa para o 1.20.4: lá o
+    # `USE_FFMPEG=ON` exigia o ffmpeg do **sistema** (`find_package(FFmpeg
+    # REQUIRED avcodec avformat avutil swscale)`, CMakeLists:1052), que no
+    # Buildroot é GPL — e a imagem não tem.
+    #
+    # A 2.0 **vendorizou** o FFmpeg em `ext/ffmpeg/` (FFmpeg 3.0.2 com patches
+    # do projeto, LGPL-2.1+, `config.h` mantido à mão, sem `--enable-gpl`:
+    # conferido, `CONFIG_GPL*` ausentes). Com `USE_SYSTEM_FFMPEG=OFF` e sem
+    # `FFMPEG_DIR` o CMake o compila **estaticamente** e não procura nada no
+    # sistema. O nome da opção é o mesmo; a consequência inverteu.
+    #
+    # O custo de ter ficado OFF foi medido no X55 em 10/12/2026: `sceVideocodecOpen
+    # ... built without ffmpeg, can't decode video` → todo `Decode` cai em
+    # "context that was never opened" → `unreasonable frame size 0x0` → o jogo
+    # copia framebuffer não inicializado e a imagem SAI DESTRUÍDA. E o áudio
+    # AT3+ (`sceAudiocodecDecode ... got NULL pointer`) também depende dele.
+    #
+    # Licença: LGPL-2.1 dentro de um binário que já é GPL-2.0-or-later. A LGPL
+    # v2.1 §3 permite a conversão, e a obrigação que sobra — distribuir o fonte —
+    # é a mesma que o pacote já tinha (o script fixa fonte e sha256).
+    -DUSE_FFMPEG=ON
+    -DUSE_SYSTEM_FFMPEG=OFF
     # libzip e Snappy vêm no tarball (`ext/`), compiladas junto: a imagem não tem
-    # nenhuma das duas. zlib, libpng, freetype e SDL2 vêm do sysroot, o que
-    # garante as MESMAS versões da imagem (§12.54).
+    # nenhuma das duas. zlib, libpng e freetype vêm do sysroot, o que garante as
+    # MESMAS versões da imagem (§12.54).
     -DUSE_SYSTEM_LIBZIP=OFF
     -DUSE_SYSTEM_SNAPPY=OFF
     -DUSE_SYSTEM_ZSTD=OFF
     -DUSE_SYSTEM_LIBCHDR=OFF
     -DUSE_SYSTEM_LIBPNG=ON
     -DUSE_SYSTEM_FREETYPE=ON
-    # `SDL2_ttf`: o config do pacote no sysroot (`/usr/lib/cmake/SDL2_ttf/
-    # sdl2_ttf-config.cmake`) faz `EXISTS("/usr/lib/libSDL2_ttf.so")` — caminho
-    # **absoluto do host** — e declara `SDL2_ttf_FOUND TRUE` incondicionalmente,
-    # então o alvo `SDL2_ttf::SDL2_ttf` não nasce e o `target_link_libraries`
-    # morre citando um alvo que "não existe". É o §12.55 (o config do host
-    # vencendo o do Buildroot) numa forma nova.
-    #
-    # Desligar o find_package faz o PPSSPP cair no próprio plano B, que é
-    # `pkg_check_modules(SDL2_ttf_PKGCONFIG IMPORTED_TARGET SDL2_ttf)` — e o
-    # `.pc` do sysroot resolve para o caminho certo (medido).
-    -DCMAKE_DISABLE_FIND_PACKAGE_SDL2_ttf=ON
-    -DUSE_SYSTEM_LIBSDL2=ON
+    # SDL3/SDL3_ttf são compilados aqui (o Buildroot 2025.02 não os tem) e o
+    # PPSSPP os encontra pelo config do nosso prefixo — **não** pelo do sysroot,
+    # que é o SDL2. É o §12.55 visto pelo lado bom: o caminho é explícito, então
+    # não há como o `pkg-config` do host vencer.
+    -DSDL3_DIR=$SDL3_PREFIX/lib/cmake/SDL3
+    -DSDL3_ttf_DIR=$SDL3_PREFIX/lib/cmake/SDL3_ttf
     # Rede: o UPnP (miniupnpc) é para ad-hoc entre PPSSPPs. Não é o nosso caso e
     # o pacote não está na imagem.
     -DUSE_MINIUPNPC=OFF
@@ -217,7 +276,6 @@ PP_CMAKE_OPTS=(
     -DUSE_DISCORD=OFF
     -DHEADLESS=OFF
     -DUNITTEST=OFF
-    -DBUILD_TESTING=OFF
 )
 # O container recebe a lista como string: lá dentro é outro shell.
 PP_CMAKE_OPTS_STR="${PP_CMAKE_OPTS[*]}"
@@ -236,12 +294,55 @@ PP_CMAKE_OPTS_STR="${PP_CMAKE_OPTS[*]}"
 # o tarball traz `ext/libzip`, então ela entra compilada junto. As demais vêm do
 # sysroot, que é o que garante que o binário use as MESMAS versões da imagem.
 if [ "$SO_EMPACOTAR" -eq 0 ]; then
+    # As dependências primeiro, e pelo **mesmo** script nos dois caminhos
+    # (container e host): a árvore de build carrega caminho absoluto (§12.40), e
+    # duas cópias do bloco divergiriam na primeira correção (§12.49).
+    # ── fonte extraído e patcheado, num lugar só ───────────────────────────
+    #
+    # Os dois caminhos de build (container e --local) extraem o tarball. Fazer a
+    # extração aqui, no host, é o que permite o patch ser aplicado **uma vez**
+    # para os dois (§12.49: duas cópias divergem na primeira correção) — e o
+    # `[ -d ... ] || tar` de dentro do container passa a encontrar a árvore
+    # pronta.
+    #
+    # `patches/ppsspp/*.patch` leva o `g_defaultFBO`: sem ele o app desenha na
+    # janela, o swap apresenta o FBO de rotação vazio e a imagem **congela**
+    # (medido no X55 em 10/12/2026). O patch do SDL3 sozinho não resolve, porque
+    # no GLES o PPSSPP carrega o GL por GLEW, não por `SDL_GL_GetProcAddress`.
+    (
+        cd "$OUT"
+        [ -d "ppsspp-$PP_VERSION" ] || tar xJf "$SRC_TAR"
+        for _p in "$REPO_ROOT"/patches/ppsspp/*.patch; do
+            [ -f "$_p" ] || continue
+            if ( cd "ppsspp-$PP_VERSION" && patch -p1 --dry-run --forward --silent <"$_p" ) >/dev/null 2>&1; then
+                echo "patch:     $(basename "$_p") — aplicando"
+                ( cd "ppsspp-$PP_VERSION" && patch -p1 --forward --silent <"$_p" ) || {
+                    echo "ERRO: o patch $(basename "$_p") não aplicou" >&2; exit 1; }
+            elif ( cd "ppsspp-$PP_VERSION" && patch -p1 --dry-run --reverse --silent <"$_p" ) >/dev/null 2>&1; then
+                echo "patch:     $(basename "$_p") — já aplicado"
+            else
+                echo "ERRO: $(basename "$_p") não aplica nem está aplicado." >&2
+                echo "      O fonte é PPSSPP $PP_VERSION; se ele mudou, o patch tem de ser refeito." >&2
+                exit 1
+            fi
+        done
+    )
+
     if [ "$LOCAL" -eq 0 ]; then
         command -v docker >/dev/null || {
             echo "ERRO: docker não encontrado. Sem ele, use --local (work do host)." >&2
             exit 1
         }
         echo "container: $IMAGE (work em /cache/work, repositório em /repo)"
+        docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$WORK_ROOT:/cache/work" \
+            -v "$REPO_ROOT:/repo" \
+            -e GIOCHI_SDL3_VERSION="$SDL3_VERSION" \
+            -e GIOCHI_SDL3_TTF_VERSION="$SDL3_TTF_VERSION" \
+            "$IMAGE" bash -lc '
+set -euo pipefail
+bash /repo/scripts/ppsspp-deps.sh --work "/cache/work/$1/build" --out /repo/out/ppsspp
+' _ "$DEVICE" || { echo "ERRO: as dependências (SDL3) falharam" >&2; exit 1; }
         docker run --rm --user "$(id -u):$(id -g)" \
             -v "$WORK_ROOT:/cache/work" \
             -v "$REPO_ROOT:/repo" \
@@ -258,11 +359,11 @@ src=/repo/out/ppsspp/v$PP_VERSION.tar.xz
 mkdir -p /repo/out/ppsspp
 cd /repo/out/ppsspp
 [ -d "ppsspp-$PP_VERSION" ] || tar xJf "$src"
-cmake -S "ppsspp-$PP_VERSION" -B "build-$DEVICE" \
+cmake -S "ppsspp-$PP_VERSION" -B "$PP_BUILD" \
   -DCMAKE_TOOLCHAIN_FILE=$W/host/share/buildroot/toolchainfile.cmake \
   $PP_CMAKE_OPTS_STR \
   > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }
-cmake --build "build-$DEVICE" -j"$(nproc)" > build.log 2>&1 || { tail -40 build.log; exit 1; }
+cmake --build "$PP_BUILD" -j"$(nproc)" > build.log 2>&1 || { tail -40 build.log; exit 1; }
 echo "compilado"
 '
     else
@@ -270,13 +371,17 @@ echo "compilado"
         [ -x "$WORK/build/host/bin/cmake" ] || {
             echo "ERRO: cmake do Buildroot ausente em $WORK/build/host/bin" >&2; exit 1; }
         mkdir -p "$OUT"
+        GIOCHI_SDL3_VERSION="$SDL3_VERSION" GIOCHI_SDL3_TTF_VERSION="$SDL3_TTF_VERSION" \
+            bash "$REPO_ROOT/scripts/ppsspp-deps.sh" \
+                --work "$WORK/build" --out "$OUT" || {
+            echo "ERRO: as dependências (SDL3) falharam" >&2; exit 1; }
         cd "$OUT"
         [ -d "ppsspp-$PP_VERSION" ] || tar xJf "$SRC_TAR"
-        "$WORK/build/host/bin/cmake" -S "ppsspp-$PP_VERSION" -B "build-$DEVICE" \
+        "$WORK/build/host/bin/cmake" -S "ppsspp-$PP_VERSION" -B "$PP_BUILD" \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
             "${PP_CMAKE_OPTS[@]}" \
             >"$OUT/cmake.log" 2>&1 || { tail -40 "$OUT/cmake.log"; exit 1; }
-        "$WORK/build/host/bin/cmake" --build "build-$DEVICE" -j"$(nproc)" \
+        "$WORK/build/host/bin/cmake" --build "$PP_BUILD" -j"$(nproc)" \
             >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log"; exit 1; }
         echo "compilado"
         cd "$REPO_ROOT"
@@ -301,20 +406,43 @@ for opt in "${PP_CMAKE_OPTS[@]}"; do
         -DCMAKE_*) continue ;;
     esac
     nome="${opt#-D}"; nome="${nome%%=*}"
+    valor="${opt#*=}"
     linha="$(grep -E "^${nome}:[A-Z]+=" "$CACHE" | head -n 1)"
     case "$linha" in
         "")          ORFAS="$ORFAS $nome(ausente)" ;;
-        *UNINITIALIZED*) [ "$nome" = "CMAKE_TOOLCHAIN_FILE" ] || ORFAS="$ORFAS $nome(UNINITIALIZED)" ;;
+        *UNINITIALIZED*)
+            # `*_DIR` é `UNINITIALIZED` por natureza: o CMake não tipa variável
+            # de `-D` que ele ainda não definiu, e o `find_package` a consome
+            # como dica de onde achar o `<Pacote>Config.cmake`. Punir isso daria
+            # falso positivo nos dois caminhos que ACABAM de ser configurados.
+            # A pergunta pela consequência é: o config existe, e o log diz que o
+            # pacote foi encontrado?
+            case "$nome" in
+                *_DIR)
+                    if [ ! -f "$valor/SDL3Config.cmake" ] && [ ! -f "$valor/SDL3_ttfConfig.cmake" ] \
+                       && [ ! -d "$valor" ]; then
+                        ORFAS="$ORFAS $nome(caminho inexistente)"
+                    fi
+                    ;;
+                *) ORFAS="$ORFAS $nome(UNINITIALIZED)" ;;
+            esac
+            ;;
     esac
 done
 if [ -n "$ORFAS" ]; then
     echo >&2
     echo "ERRO: opção(ões) que o CMake do PPSSPP NÃO conhece:$ORFAS" >&2
     echo "      O CMake aceita -D desconhecido em silêncio e grava UNINITIALIZED." >&2
-    echo "      Confira o nome em CMakeLists.txt (linhas 184-217) e corrija" >&2
-    echo "      PP_CMAKE_OPTS — um nome errado é uma feature desligada sem aviso." >&2
+    echo "      Confira o nome no CMakeLists.txt do fonte e corrija PP_CMAKE_OPTS —" >&2
+    echo "      um nome errado é uma feature desligada sem aviso (§12.90)." >&2
     exit 1
 fi
+# O gate acima não distingue "SDL3_DIR aponta para uma pasta vazia" de "achou".
+# Quem responde isso é o log do configure, e é a mesma pergunta do §12.30.
+[ -f "$OUT/cmake.log" ] && grep -q "Using SDL3 and SDL3_ttf" "$OUT/cmake.log" || {
+    echo "ERRO: o configure não achou o SDL3/SDL3_ttf que acabamos de compilar" >&2
+    echo "      Veja $OUT/cmake.log; o SDL2 do sysroot não serve para a 2.0." >&2
+    exit 1; }
 echo "opções:    ${#PP_CMAKE_OPTS[@]} conferidas contra o CMakeCache (nenhuma órfã)"
 
 # O binário do PPSSPP no Linux com SDL se chama `PPSSPPSDL`. Procurar pelos dois
@@ -346,12 +474,25 @@ READELF="$WORK/build/host/bin/aarch64-buildroot-linux-gnu-readelf"
 NEEDED="$("$READELF" -d "$BIN" | grep NEEDED | sed 's/.*\[//;s/\]//')"
 echo "$NEEDED" | sed 's/^/  /'
 
+# O SDL3 e o SDL3_ttf **viajam no pacote** (`ppsspp/lib/`), porque o Buildroot
+# 2025.02 não os tem e a imagem continua com SDL2 de propósito (§15). Eles são
+# a única exceção legítima: são nossos, vão junto, e o `LD_LIBRARY_PATH` do
+# `giochi-psp` aponta para lá. Qualquer outra ausência é erro.
+NV=0
+NO_PACOTE="libSDL3.so.0 libSDL3_ttf.so.0"
 FALTANDO=""
+FALTA_PACOTE=""
 for lib in $NEEDED; do
     case "$lib" in
         ld-linux-*) continue ;;   # o loader é o da imagem, não um .so
     esac
-    [ -e "$TARGET/usr/lib/$lib" ] || [ -e "$TARGET/lib/$lib" ] || FALTANDO="$FALTANDO $lib"
+    if [ -e "$TARGET/usr/lib/$lib" ] || [ -e "$TARGET/lib/$lib" ]; then
+        continue
+    fi
+    case " $NO_PACOTE " in
+        *" $lib "*) FALTA_PACOTE="$FALTA_PACOTE $lib" ;;
+        *)          FALTANDO="$FALTANDO $lib" ;;
+    esac
 done
 if [ -n "$FALTANDO" ]; then
     echo >&2
@@ -361,6 +502,7 @@ if [ -n "$FALTANDO" ]; then
     exit 1
 fi
 echo "todas as NEEDED existem no target/ de $DEVICE"
+[ -n "$FALTA_PACOTE" ] && echo "  (vão no pacote, em lib/:$FALTA_PACOTE)"
 
 SUSPEITAS="$(echo "$NEEDED" | grep -E "lib(X11|xcb|xkbcommon|wayland|pulse|fontconfig|udev|v4l)" || true)"
 if [ -n "$SUSPEITAS" ]; then
@@ -391,12 +533,50 @@ fi
 PP_PKG_REV="${GIOCHI_PPSSPP_PKG_REV:-r1}"
 PKG="$OUT/ppsspp-$PP_VERSION-aarch64"
 rm -rf "$PKG"
-mkdir -p "$PKG/ppsspp/bin" "$PKG/ppsspp/assets" "$PKG/ppsspp/config" "$PKG/ppsspp/saves" "$PKG/ppsspp/memstick"
+mkdir -p "$PKG/ppsspp/bin" "$PKG/ppsspp/lib" "$PKG/ppsspp/assets" \
+         "$PKG/ppsspp/config" "$PKG/ppsspp/saves" "$PKG/ppsspp/memstick"
 cp "$BIN" "$PKG/ppsspp/bin/PPSSPPSDL"
 chmod 755 "$PKG/ppsspp/bin/PPSSPPSDL"
 cp "$OUT/ppsspp-$PP_VERSION/LICENSE.TXT" "$PKG/ppsspp/COPYING" 2>/dev/null || \
     cp "$OUT/ppsspp-$PP_VERSION/COPYING" "$PKG/ppsspp/COPYING" 2>/dev/null || \
     echo "AVISO: licença não encontrada no fonte — o pacote sai sem COPYING" >&2
+
+# ── as duas bibliotecas que viajam com o app ───────────────────────────────
+#
+# O PPSSPP 2.0 exige SDL3 e o Buildroot 2025.02 não o empacota; a imagem fica
+# com SDL2 (é o que o launcher, o RetroArch e o PortMaster usam). Então o SDL3
+# e o SDL3_ttf vão **aqui dentro**, e o `giochi-psp` roda com
+# `LD_LIBRARY_PATH=/user/ppsspp/lib` — sem tocar em nada do sistema.
+#
+# Copiar o `.so` **com o nome real e sem o symlink de dev** (`.so`): o loader
+# resolve pelo SONAME (`libSDL3.so.0`), e um symlink pendurado no pacote daria
+# "cannot open shared object file" citando o arquivo certo (§12.15).
+for par in \
+    "$SDL3_PREFIX/lib/libSDL3.so.0:libSDL3.so.0" \
+    "$SDL3_PREFIX/lib/libSDL3_ttf.so.0:libSDL3_ttf.so.0" ; do
+    _origem="${par%%:*}"
+    _nome="${par##*:}"
+    _real="$(readlink -f "$_origem" 2>/dev/null || echo "$_origem")"
+    [ -f "$_real" ] || {
+        echo "ERRO: $_origem não existe — as dependências não foram instaladas" >&2
+        echo "      Rode o ppsspp-deps.sh (o ppsspp-build.sh o chama sozinho)." >&2
+        exit 1
+    }
+    cp "$_real" "$PKG/ppsspp/lib/$_nome"
+    chmod 644 "$PKG/ppsspp/lib/$_nome"
+done
+# O `libSDL3_ttf` pede `libSDL3.so.0`; como os dois estão no mesmo diretório e o
+# LD_LIBRARY_PATH aponta para ele, o loader resolve. Conferir que o SONAME
+# gravado é o mesmo do nome do arquivo evita a classe do §12.15 (nome existe,
+# loader não acha).
+for _l in "$PKG/ppsspp/lib"/*.so.0; do
+    _soname="$("$READELF" -d "$_l" 2>/dev/null | sed -n 's/.*SONAME.*\[\(.*\)\].*/\1/p')"
+    [ "$_soname" = "$(basename "$_l")" ] || {
+        echo "ERRO: $(basename "$_l") tem SONAME '$_soname' — o loader não vai achá-lo" >&2
+        exit 1
+    }
+done
+echo "lib:       $(ls "$PKG/ppsspp/lib" | tr '\n' ' ')(SDL3 e SDL3_ttf, dentro do app)"
 
 # Os assets vêm do build, que os copia do fonte. Se não estiverem lá, o pacote
 # sai sem eles e o menu fica sem texto — falhar alto é melhor que descobrir no
@@ -406,7 +586,7 @@ for cand in "$PP_BUILD/assets" "$OUT/ppsspp-$PP_VERSION/assets"; do
     [ -d "$cand" ] && [ -n "$(ls -A "$cand" 2>/dev/null)" ] && { ASSETS_SRC="$cand"; break; }
 done
 [ -n "$ASSETS_SRC" ] || {
-    echo "ERRO: assets/ não encontrado (procurei em build-$DEVICE/assets e no fonte)" >&2
+    echo "ERRO: assets/ não encontrado (procurei em $PP_BUILD/assets e no fonte)" >&2
     echo "      Sem eles o menu do PPSSPP não desenha texto." >&2
     exit 1
 }
@@ -419,9 +599,10 @@ cat > "$PKG/ppsspp/LEIA-ME.txt" <<EOF
 PPSSPP $PP_VERSION — emulador de PlayStation Portable
 =====================================================
 
-Compilado contra o sysroot do Giochi System ($DEVICE), com GLES2 e SDL2.
+Compilado contra o sysroot do Giochi System ($DEVICE), com GLES2 (panfrost).
 
   bin/PPSSPPSDL   o emulador
+  lib/            SDL3 e SDL3_ttf — viajam juntos, a imagem não os tem
   assets/         fontes, ícones e shaders do menu (obrigatório)
   config/         ppsspp.ini e controles — fica fora do rootfs de propósito
   saves/          saves de jogo
@@ -430,10 +611,20 @@ Compilado contra o sysroot do Giochi System ($DEVICE), com GLES2 e SDL2.
 Licença: GPL-2.0-or-later. Ver COPYING. O fonte está em
 https://github.com/hrydgard/ppsspp/releases/tag/v$PP_VERSION
 
+O SDL3 é licença zlib (MIT-like) e o SDL3_ttf também; ver o COPYING deles em
+lib/. Eles moram aqui porque o sistema entrega SDL2 — nada do rootfs é alterado,
+e remover este diretório remove o emulador por inteiro.
+
 O PPSSPP NÃO faz parte da imagem do sistema: ele é um app de terceiros que mora
 na partição de dados do usuário. Quem instala é o usuário (pela loja ou pelo
 \`giochi-psp --instalar\`).
 EOF
+
+# A versão **dentro do pacote**, e não só no nome do arquivo: o `giochi-psp`
+# precisa dela para saber qual `InputDeviceID` escrever no `controls.ini`
+# (2.x força pad 0; 1.x usa 10+índice — ver o cabeçalho do script). Pacote de
+# campo não tem o arquivo, e é assim que ele continua sendo tratado como 1.x.
+printf '%s\n' "$PP_VERSION" > "$PKG/ppsspp/VERSION"
 
 TARBALL="$OUT/ppsspp-$PP_VERSION-aarch64-$PP_PKG_REV.tar.gz"
 tar czf "$TARBALL" -C "$PKG" ppsspp

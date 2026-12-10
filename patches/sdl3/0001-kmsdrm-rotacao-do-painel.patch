@@ -1,0 +1,788 @@
+SDL3 — rotacao do painel no KMSDRM (Giochi System)
+==================================================
+
+O painel do X55 e' retrato nativo (720x1280) e o aparelho e' usado em
+paisagem: o device tree declara `rotation = <270>` e o console/fbcon gira por
+conta dele. Um app SDL que desenha "reto" aparece deitado.
+
+O KMSDRM do SDL3 **le** a propriedade DRM `panel orientation` (e a expoe como
+SDL_PROP_DISPLAY_KMSDRM_PANEL_ORIENTATION_NUMBER), mas **nao gira nada**: nao
+existe caminho de rotacao no backend (grep por "rotation" em src/video/kmsdrm
+da' zero), e o VOP2 do RK3566 so aceita ROTATE_90/270 no plano Cluster com
+AFBC, que o KMSDRM nao usa (ver AGENTS §12.93).
+
+Este patch faz o giro no toolkit: o app desenha num FBO do tamanho LOGICO
+(1280x720) e o swap apresenta a textura girada no buffer do GBM (720x1280).
+
+A deteccao e' pela propriedade do conector, que vem do device tree — **nao ha
+lista de aparelhos**. Sem a propriedade, ou com ela em NORMAL, nada muda: o
+R35S e o X35H (paisagem nativo) seguem o caminho antigo inteiro.
+`SDL_VIDEO_KMSDRM_ROTATE=0|90|180|270` sobrepoe, para A/B.
+
+`glBindFramebuffer(0)`: o FBO de rotacao so vale para quem desenha no
+framebuffer CORRENTE. App que liga explicitamente ao 0 — o PPSSPP faz
+(`g_defaultFBO = 0`) — desenhava na janela, e o swap apresentava o FBO vazio:
+imagem CONGELADA com o som tocando, sem um erro no log (medido no X55 em
+10/12/2026). Por isso `SDL_GL_GetProcAddress` devolve um `glBindFramebuffer`
+que redireciona o 0 para o FBO de rotacao. O SDL entrega as funcoes GL por ali,
+e o PPSSPP usa esse caminho (`ResolveSwitchGLSymbols(&SDL_GL_GetProcAddress)`).
+
+Toca em quatro arquivos:
+  src/video/kmsdrm/SDL_kmsdrmvideo.h        (campos novos no SDL_WindowData)
+  src/video/kmsdrm/SDL_kmsdrmvideo.c        (leitura da propriedade, override)
+--- a/src/video/kmsdrm/SDL_kmsdrmopengles.c
++++ b/src/video/kmsdrm/SDL_kmsdrmopengles.c
+@@ -81,7 +81,432 @@
+        so we manually unload the library whenever we want. */
+ }
+ 
+-SDL_EGL_CreateContext_impl(KMSDRM)
++/* ── Giochi System: apresentar o quadro girado ───────────────────────────────
++ *
++ * O app desenha num FBO do tamanho LOGICO (paisagem) e o swap desenha essa
++ * textura num quad girado no framebuffer do GBM.
++ *
++ * A transformacao NAO foi deduzida: foi MEDIDA no X55 em 05/12/2026, escrevendo
++ * "PRIMEIRA-LINHA" no console e capturando o scanout (scripts/drm-capture):
++ *
++ *   conteudo logico 1280x720 -> buffer 720x1280, girado 90° anti-horario
++ *     (x,y) -> (y, W-1-x)
++ *
++ *   medido: texto em x[2..11] y[1169..1279]; linha 0 do terminal -> x~0,
++ *   coluna 0 -> y~1279; girando o recorte 90° horario o texto fica legivel.
++ *
++ * O console e' a referencia porque e' o que o usuario ve correto. O mesmo
++ * codigo existe no patch do SDL2 que a imagem carrega (AGENTS §12.95).
++ */
++
++typedef unsigned int rot_uint;
++typedef int rot_int;
++typedef char rot_char;
++typedef unsigned char rot_uchar;
++
++static rot_uint (*r_glGenFramebuffers)(rot_int, rot_uint *) = NULL;
++static void (*r_glDeleteFramebuffers)(rot_int, const rot_uint *) = NULL;
++static void (*r_glBindFramebuffer)(rot_uint, rot_uint) = NULL;
++static void (*r_glFramebufferTexture2D)(rot_uint, rot_uint, rot_uint, rot_uint, rot_int) = NULL;
++static rot_uint (*r_glGenTextures)(rot_int, rot_uint *) = NULL;
++static void (*r_glDeleteTextures)(rot_int, const rot_uint *) = NULL;
++static void (*r_glBindTexture)(rot_uint, rot_uint) = NULL;
++static void (*r_glTexImage2D)(rot_uint, rot_int, rot_int, rot_int, rot_int, rot_int, rot_uint, rot_uint, const void *) = NULL;
++static void (*r_glTexParameteri)(rot_uint, rot_uint, rot_int) = NULL;
++static rot_uint (*r_glCreateShader)(rot_uint) = NULL;
++static void (*r_glDeleteShader)(rot_uint) = NULL;
++static void (*r_glShaderSource)(rot_uint, rot_int, const rot_char *const *, const rot_int *) = NULL;
++static void (*r_glCompileShader)(rot_uint) = NULL;
++static void (*r_glGetShaderiv)(rot_uint, rot_uint, rot_int *) = NULL;
++static void (*r_glGetShaderInfoLog)(rot_uint, rot_int, rot_int *, rot_char *) = NULL;
++static rot_uint (*r_glCreateProgram)(void) = NULL;
++static void (*r_glAttachShader)(rot_uint, rot_uint) = NULL;
++static void (*r_glLinkProgram)(rot_uint) = NULL;
++static void (*r_glGetProgramiv)(rot_uint, rot_uint, rot_int *) = NULL;
++static void (*r_glGetProgramInfoLog)(rot_uint, rot_int, rot_int *, rot_char *) = NULL;
++static void (*r_glUseProgram)(rot_uint) = NULL;
++static rot_int (*r_glGetAttribLocation)(rot_uint, const rot_char *) = NULL;
++static void (*r_glEnableVertexAttribArray)(rot_uint) = NULL;
++static void (*r_glVertexAttribPointer)(rot_uint, rot_int, rot_uint, rot_uchar, rot_int, const void *) = NULL;
++static void (*r_glDrawArrays)(rot_uint, rot_int, rot_int) = NULL;
++static void (*r_glViewport)(rot_int, rot_int, rot_int, rot_int) = NULL;
++static void (*r_glDisable)(rot_uint) = NULL;
++static void (*r_glClear)(rot_uint) = NULL;
++static void (*r_glGenBuffers)(rot_int, rot_uint *) = NULL;
++static void (*r_glDeleteBuffers)(rot_int, const rot_uint *) = NULL;
++static void (*r_glBindBuffer)(rot_uint, rot_uint) = NULL;
++static void (*r_glBufferData)(rot_uint, long, const void *, rot_uint) = NULL;
++static void (*r_glActiveTexture)(rot_uint) = NULL;
++static rot_int (*r_glGetUniformLocation)(rot_uint, const rot_char *) = NULL;
++static void (*r_glUniform1i)(rot_int, rot_int) = NULL;
++
++#define RGL_FRAMEBUFFER       0x8D40
++#define RGL_COLOR_ATTACHMENT0 0x8CE0
++#define RGL_TEXTURE_2D        0x0DE1
++#define RGL_TEXTURE_MIN       0x2801
++#define RGL_TEXTURE_MAG       0x2800
++#define RGL_LINEAR            0x2601
++#define RGL_CLAMP             0x812F
++#define RGL_RGBA              0x1908
++#define RGL_UNSIGNED_BYTE     0x1401
++#define RGL_VERTEX_SHADER     0x8B31
++#define RGL_FRAGMENT_SHADER   0x8B30
++#define RGL_COMPILE_STATUS    0x8B81
++#define RGL_LINK_STATUS       0x8B82
++#define RGL_TRIANGLE_STRIP    0x0005
++#define RGL_FLOAT             0x1406
++#define RGL_DEPTH_TEST        0x0B71
++#define RGL_BLEND             0x0BE2
++#define RGL_SCISSOR_TEST      0x0C11
++#define RGL_CULL_FACE         0x0B44
++#define RGL_COLOR_BUFFER_BIT  0x00004000
++#define RGL_ARRAY_BUFFER      0x8892
++#define RGL_TEXTURE0          0x84C0
++#define RGL_STATIC_DRAW       0x88E4
++
++static int rot_gl_pronto;
++
++static int rot_carrega_gl(void)
++{
++    if (rot_gl_pronto) {
++        return 1;
++    }
++    if (!SDL_GL_GetProcAddress("glGenFramebuffers")) {
++        return 0;
++    }
++#define ROT_P(campo, nome)                                                       \
++    do {                                                                         \
++        *(void **)(&campo) = (void *) SDL_GL_GetProcAddress(nome);               \
++        if (!campo) {                                                            \
++            SDL_Log("KMSDRM: rotacao indisponivel (falta %s)", nome);             \
++            return 0;                                                            \
++        }                                                                        \
++    } while (0)
++    ROT_P(r_glGenFramebuffers, "glGenFramebuffers");
++    ROT_P(r_glDeleteFramebuffers, "glDeleteFramebuffers");
++    ROT_P(r_glBindFramebuffer, "glBindFramebuffer");
++    ROT_P(r_glFramebufferTexture2D, "glFramebufferTexture2D");
++    ROT_P(r_glGenTextures, "glGenTextures");
++    ROT_P(r_glDeleteTextures, "glDeleteTextures");
++    ROT_P(r_glBindTexture, "glBindTexture");
++    ROT_P(r_glTexImage2D, "glTexImage2D");
++    ROT_P(r_glTexParameteri, "glTexParameteri");
++    ROT_P(r_glCreateShader, "glCreateShader");
++    ROT_P(r_glDeleteShader, "glDeleteShader");
++    ROT_P(r_glShaderSource, "glShaderSource");
++    ROT_P(r_glCompileShader, "glCompileShader");
++    ROT_P(r_glGetShaderiv, "glGetShaderiv");
++    ROT_P(r_glGetShaderInfoLog, "glGetShaderInfoLog");
++    ROT_P(r_glCreateProgram, "glCreateProgram");
++    ROT_P(r_glAttachShader, "glAttachShader");
++    ROT_P(r_glLinkProgram, "glLinkProgram");
++    ROT_P(r_glGetProgramiv, "glGetProgramiv");
++    ROT_P(r_glGetProgramInfoLog, "glGetProgramInfoLog");
++    ROT_P(r_glUseProgram, "glUseProgram");
++    ROT_P(r_glGetAttribLocation, "glGetAttribLocation");
++    ROT_P(r_glEnableVertexAttribArray, "glEnableVertexAttribArray");
++    ROT_P(r_glVertexAttribPointer, "glVertexAttribPointer");
++    ROT_P(r_glDrawArrays, "glDrawArrays");
++    ROT_P(r_glViewport, "glViewport");
++    ROT_P(r_glDisable, "glDisable");
++    ROT_P(r_glClear, "glClear");
++    ROT_P(r_glGenBuffers, "glGenBuffers");
++    ROT_P(r_glDeleteBuffers, "glDeleteBuffers");
++    ROT_P(r_glBindBuffer, "glBindBuffer");
++    ROT_P(r_glBufferData, "glBufferData");
++    ROT_P(r_glActiveTexture, "glActiveTexture");
++    ROT_P(r_glGetUniformLocation, "glGetUniformLocation");
++    ROT_P(r_glUniform1i, "glUniform1i");
++#undef ROT_P
++    rot_gl_pronto = 1;
++    return 1;
++}
++
++static const char *ROT_VS =
++    "attribute vec2 a_pos;\n"
++    "attribute vec2 a_uv;\n"
++    "varying vec2 v_uv;\n"
++    "void main() {\n"
++    "    gl_Position = vec4(a_pos, 0.0, 1.0);\n"
++    "    v_uv = a_uv;\n"
++    "}\n";
++
++static const char *ROT_FS =
++    "precision mediump float;\n"
++    "varying vec2 v_uv;\n"
++    "uniform sampler2D u_tex;\n"
++    "void main() { gl_FragColor = texture2D(u_tex, v_uv); }\n";
++
++static rot_uint rot_compila(rot_uint tipo, const char *fonte)
++{
++    rot_uint s = r_glCreateShader(tipo);
++    rot_int ok = 0;
++    r_glShaderSource(s, 1, &fonte, NULL);
++    r_glCompileShader(s);
++    r_glGetShaderiv(s, RGL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        rot_char log[512];
++        r_glGetShaderInfoLog(s, sizeof(log), NULL, log);
++        SDL_Log("KMSDRM: shader de rotacao falhou: %s", log);
++        return 0;
++    }
++    return s;
++}
++
++/* Estado do redirecionamento de `glBindFramebuffer(0)` (ver mais abaixo). */
++static SDL_FunctionPointer rot_bind_real = NULL;
++static unsigned int rot_fbo_ativo = 0;
++
++/* Cria (ou recria) o FBO do tamanho logico e o programa de apresentacao. */
++static int rot_cria(SDL_WindowData *windata, int w, int h)
++{
++    rot_uint vs, fs, prog;
++    rot_int ok = 0;
++
++    if (windata->rot_fbo && windata->rot_w == w && windata->rot_h == h) {
++        return 1;
++    }
++    if (!rot_carrega_gl()) {
++        return 0;
++    }
++    if (windata->rot_fbo) {
++        r_glDeleteFramebuffers(1, &windata->rot_fbo);
++        windata->rot_fbo = 0;
++    }
++    if (windata->rot_tex) {
++        r_glDeleteTextures(1, &windata->rot_tex);
++        windata->rot_tex = 0;
++    }
++    r_glGenTextures(1, &windata->rot_tex);
++    r_glBindTexture(RGL_TEXTURE_2D, windata->rot_tex);
++    r_glTexImage2D(RGL_TEXTURE_2D, 0, RGL_RGBA, w, h, 0, RGL_RGBA, RGL_UNSIGNED_BYTE, NULL);
++    r_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN, RGL_LINEAR);
++    r_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG, RGL_LINEAR);
++    r_glTexParameteri(RGL_TEXTURE_2D, 0x2802 /* WRAP_S */, RGL_CLAMP);
++    r_glTexParameteri(RGL_TEXTURE_2D, 0x2803 /* WRAP_T */, RGL_CLAMP);
++    r_glGenFramebuffers(1, &windata->rot_fbo);
++    r_glBindFramebuffer(RGL_FRAMEBUFFER, windata->rot_fbo);
++    r_glFramebufferTexture2D(RGL_FRAMEBUFFER, RGL_COLOR_ATTACHMENT0, RGL_TEXTURE_2D, windata->rot_tex, 0);
++
++    if (!windata->rot_prog) {
++        vs = rot_compila(RGL_VERTEX_SHADER, ROT_VS);
++        fs = rot_compila(RGL_FRAGMENT_SHADER, ROT_FS);
++        if (!vs || !fs) {
++            if (fs) r_glDeleteShader(fs);
++            return 0;
++        }
++        prog = r_glCreateProgram();
++        r_glAttachShader(prog, vs);
++        r_glAttachShader(prog, fs);
++        r_glLinkProgram(prog);
++        r_glGetProgramiv(prog, RGL_LINK_STATUS, &ok);
++        if (!ok) {
++            rot_char plog[512];
++            r_glGetProgramInfoLog(prog, sizeof(plog), NULL, plog);
++            SDL_Log("KMSDRM: programa de rotacao nao linkou: %s", plog);
++            return 0;
++        }
++        /* O sampler tem de apontar o unit 0 explicitamente. Sem isto o
++           `texture2D` le' o unit 0 no estado em que o APP o deixou — que num
++           motor grafico e' qualquer coisa, quase sempre uma textura vazia.
++           Medido no X55 em 10/12/2026: TELA TODA PRETA com o jogo rodando,
++           porque o PPSSPP deixa outra textura ligada no unit 0. */
++        r_glUseProgram(prog);
++        r_glUniform1i(r_glGetUniformLocation(prog, "u_tex"), 0);
++        r_glUseProgram(0);
++        windata->rot_prog = (int)prog;
++    }
++    windata->rot_w = w;
++    windata->rot_h = h;
++    rot_fbo_ativo = windata->rot_fbo;
++    SDL_Log("KMSDRM: FBO de %dx%d criado para o app (glBindFramebuffer(0) redirecionado)", w, h);
++    return 1;
++}
++
++/* O app desenha aqui. Chamado depois de cada eglMakeCurrent. */
++static int rot_bind(SDL_WindowData *windata)
++{
++    if (!windata->rot_fbo) {
++        return 0;
++    }
++    r_glBindFramebuffer(RGL_FRAMEBUFFER, windata->rot_fbo);
++    r_glViewport(0, 0, windata->rot_w, windata->rot_h);
++    return 1;
++}
++
++/* Giochi System: o redirecionamento de `glBindFramebuffer(0)`.
++ *
++ * O FBO de rotacao so funciona para quem desenha no framebuffer CORRENTE. Um
++ * app que liga explicitamente ao 0 — o PPSSPP faz, `g_defaultFBO = 0` em
++ * `Common/GPU/OpenGL/GLQueueRunner.cpp:38` — desenha na JANELA, e o swap
++ * apresenta o FBO de rotacao, que ninguem tocou.
++ *
++ * Medido no X55 em 10/12/2026, com o PPSSPP 2.0 e o som tocando normalmente:
++ * duas capturas do scanout com 25 s de diferenca **identicas byte a byte** —
++ * imagem congelada, nao imagem ruim. E' o pior tipo de defeito grafico, porque
++ * o audio segue e o log nao tem um erro sequer (`E[G3D]`: zero).
++ *
++ * O SDL entrega as funcoes GL ao app por `SDL_GL_GetProcAddress`, e o PPSSPP
++ * usa exatamente esse caminho (`ResolveSwitchGLSymbols(&SDL_GL_GetProcAddress)`,
++ * `SDL/SDLGLGraphicsContext.cpp:449`). Entao o conserto cabe aqui, sem tocar no
++ * app: `glBindFramebuffer(0)` passa a apontar para o FBO de rotacao.
++ *
++ * Isto e' o §12.30 aplicado ao binding: a pergunta que o patch fazia era "o app
++ * desenha no default?" — e a que decide e' "o que o app LIGA e' o default?".
++ */
++static void rot_fsb_bind(unsigned int alvo, unsigned int fb)
++{
++    if (rot_bind_real == NULL) {
++        return;
++    }
++    if (fb == 0 && rot_fbo_ativo != 0) {
++        ((void (*)(unsigned int, unsigned int)) rot_bind_real)(alvo, rot_fbo_ativo);
++        return;
++    }
++    ((void (*)(unsigned int, unsigned int)) rot_bind_real)(alvo, fb);
++}
++
++/* Chamada por `SDL_GL_GetProcAddress` para decidir o ponteiro que o app recebe. */
++SDL_FunctionPointer KMSDRM_RotGLBindFramebuffer(SDL_FunctionPointer real)
++{
++    if (real == NULL) {
++        return NULL;
++    }
++    rot_bind_real = real;
++    return (SDL_FunctionPointer) rot_fsb_bind;
++}
++
++/* Desenha a textura girada no framebuffer do GBM. `graus` e' 90/180/270.
++ *
++ * Os 4 vertices (pos no buffer, uv no conteudo) saem da medicao: 90° anti-horario
++ * leva (x,y) -> (y, W-1-x). O Y do GL e' invertido em relacao ao topo da tela,
++ * e e' por isso que a tabela abaixo abre com -1/+1 trocados. */
++static void rot_apresenta(SDL_WindowData *windata, int graus, int fb_w, int fb_h)
++{
++    static const float tri_pos[8] = { -1.f, -1.f,  1.f, -1.f,  -1.f, 1.f,  1.f, 1.f };
++    float tri_uv[8];
++    int i;
++    rot_int a_pos, a_uv;
++
++    if (!windata->rot_fbo || !windata->rot_prog) {
++        return;
++    }
++    /* b em (0..1) com (0,0) no canto superior esquerdo do buffer. */
++    for (i = 0; i < 4; i++) {
++        const float bx = (tri_pos[i * 2 + 0] + 1.f) * 0.5f;
++        const float by = (1.f - tri_pos[i * 2 + 1]) * 0.5f;
++        float u, v;
++        switch (graus) {
++        case 90:  u = 1.f - by; v = 1.f - bx; break;
++        case 180: u = 1.f - bx; v = 1.f - by; break;
++        case 270: u = 1.f - by; v = 1.f - bx; break;
++        default:  u = bx;       v = by;       break;
++        }
++        tri_uv[i * 2 + 0] = u;
++        tri_uv[i * 2 + 1] = v;
++    }
++
++    r_glBindFramebuffer(RGL_FRAMEBUFFER, 0);
++    r_glViewport(0, 0, fb_w, fb_h);
++    r_glDisable(RGL_DEPTH_TEST);
++    r_glDisable(RGL_BLEND);
++    r_glDisable(RGL_SCISSOR_TEST);
++    r_glDisable(RGL_CULL_FACE);
++    r_glClear(RGL_COLOR_BUFFER_BIT);
++    /* O GLES do Mesa NAO aceita client-side arrays: `glVertexAttribPointer`
++       com ponteiro de memoria do processo da' INVALID_OPERATION e nao desenha
++       nada (medido no X55 em 05/12/2026 — tela preta com o shader linkado e
++       sem um erro sequer). Tem de ir por VBO. */
++    if (!windata->rot_vbo) {
++        r_glGenBuffers(1, &windata->rot_vbo);
++    }
++    if (!windata->rot_vbo) {
++        return;
++    }
++    r_glUseProgram((rot_uint) windata->rot_prog);
++    /* A textura do FBO tem de ser ligada AQUI: o unit 0 e' estado global e o
++       app acabou de desenhar nele. Sem esta linha o shader amostra a textura
++       errada e a tela sai preta (medido no X55 no PPSSPP 2.0). */
++    r_glActiveTexture(RGL_TEXTURE0);
++    r_glBindTexture(RGL_TEXTURE_2D, (rot_uint) windata->rot_tex);
++    a_pos = r_glGetAttribLocation((rot_uint) windata->rot_prog, "a_pos");
++    a_uv = r_glGetAttribLocation((rot_uint) windata->rot_prog, "a_uv");
++    /* pos e uv intercalados: x,y,u,v */
++    {
++        float verts[16];
++        int k;
++        for (k = 0; k < 4; k++) {
++            verts[k * 4 + 0] = tri_pos[k * 2 + 0];
++            verts[k * 4 + 1] = tri_pos[k * 2 + 1];
++            verts[k * 4 + 2] = tri_uv[k * 2 + 0];
++            verts[k * 4 + 3] = tri_uv[k * 2 + 1];
++        }
++        r_glBindBuffer(RGL_ARRAY_BUFFER, windata->rot_vbo);
++        r_glBufferData(RGL_ARRAY_BUFFER, (long) sizeof(verts), verts, RGL_STATIC_DRAW);
++        if (a_pos >= 0) {
++            r_glEnableVertexAttribArray((rot_uint) a_pos);
++            r_glVertexAttribPointer((rot_uint) a_pos, 2, RGL_FLOAT, 0, 16,
++                                    (const void *) 0);
++        }
++        if (a_uv >= 0) {
++            r_glEnableVertexAttribArray((rot_uint) a_uv);
++            r_glVertexAttribPointer((rot_uint) a_uv, 2, RGL_FLOAT, 0, 16,
++                                    (const void *) 8);
++        }
++    }
++    r_glDrawArrays(RGL_TRIANGLE_STRIP, 0, 4);
++    r_glUseProgram(0);
++}
++
++/* Chamado antes de cada eglSwapBuffers: o app desenhou no FBO logico e o que
++   vai para o GBM tem de sair girado. */
++static void rot_apresenta_antes_do_swap(SDL_Window *window)
++{
++    SDL_WindowData *windata = window->internal;
++    SDL_DisplayData *dispdata = SDL_GetDisplayDriverDataForWindow(window);
++
++    if (dispdata && dispdata->panel_rotation != 0) {
++        rot_apresenta(windata, dispdata->panel_rotation,
++                      dispdata->mode.hdisplay, dispdata->mode.vdisplay);
++    }
++}
++
++/* Giochi System: o SDL assume que criar o contexto JA o deixa corrente
++   ("Creating a context is assumed to make it current in the SDL driver",
++   SDL_video.c) e por isso nao chama GL_MakeCurrent depois. E' aqui, entao, que
++   o FBO de rotacao tem de ser criado e bindado — senao o app desenha no FB 0 e
++   o nosso blit apresenta uma textura vazia (tela preta, medido no X55). */
++SDL_GLContext KMSDRM_GLES_CreateContext(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *windata = window->internal;
++    SDL_DisplayData *dispdata = SDL_GetDisplayDriverDataForWindow(window);
++    SDL_GLContext ctx = SDL_EGL_CreateContext(_this, windata->egl_surface);
++
++    if (ctx && dispdata && dispdata->panel_rotation != 0 && windata->egl_surface != EGL_NO_SURFACE) {
++        /* O SDL_EGL_CreateContext nao deixa o contexto corrente; fazemos aqui
++           para que as chamadas de GL abaixo tenham onde acontecer. */
++        SDL_EGL_MakeCurrent(_this, windata->egl_surface, ctx);
++        if (rot_cria(windata, KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata))) {
++            rot_bind(windata);
++            /* Publica o FBO na janela. Nao e' para o SDL: e' para o APP.
++             *
++             * Quem desenha no framebuffer CORRENTE ja' cai no FBO (o
++             * `rot_bind` acima). Quem liga explicitamente ao 0 — o PPSSPP faz,
++             * `g_defaultFBO = 0` — precisa saber que "0" agora e' outro. O SDL3
++             * tem a API de propriedades justamente para o driver contar isso ao
++             * app, sem inventar variavel de ambiente nem simbolo global.
++             *
++             * Medido no X55 em 10/12/2026: sem esta publicacao o PPSSPP desenha
++             * na janela, o swap apresenta o FBO vazio e a imagem CONGELA (som
++             * normal, `E[G3D]` zero). Ver o comentario do redirecionamento. */
++            SDL_SetNumberProperty(SDL_GetWindowProperties(window),
++                                  "SDL.window.kmsdrm.rotation_fbo",
++                                  (Sint64) windata->rot_fbo);
++            SDL_Log("KMSDRM: FBO de rotacao ativo (%dx%d)", windata->rot_w, windata->rot_h);
++        }
++    }
++    return ctx;
++}
+ 
+ bool KMSDRM_GLES_SetSwapInterval(SDL_VideoDevice *_this, int interval)
+ {
+@@ -146,6 +571,9 @@
+     /* the new front buffer. (Remember that won't really happen until */
+     /* we request a pageflip at the KMS level and it completes.       */
+     /******************************************************************/
++    /* Giochi System: o app desenhou num FBO do tamanho logico; o que vai para
++       o GBM tem de sair girado (§12.95). */
++    rot_apresenta_antes_do_swap(window);
+     if (! _this->egl_data->eglSwapBuffers(_this->egl_data->egl_display, windata->egl_surface)) {
+         return SDL_EGL_SetError("Failed to swap EGL buffers", "eglSwapBuffers");
+     }
+@@ -311,6 +739,8 @@
+     /* Mark, at EGL level, the buffer that we want to become the new front buffer.
+        It won't really happen until we request a pageflip at the KMS level and it
+        completes. */
++    /* Giochi System: apresenta o FBO logico girado (§12.95). */
++    rot_apresenta_antes_do_swap(window);
+     if (! _this->egl_data->eglSwapBuffers(_this->egl_data->egl_display, windata->egl_surface)) {
+         return SDL_EGL_SetError("Failed to swap EGL buffers", "eglSwapBuffers");
+     }
+@@ -421,6 +851,8 @@
+ 
+     /* Mark a buffer to become the next front buffer.
+        This won't happen until pageflip completes. */
++    /* Giochi System: apresenta o FBO logico girado (§12.95). */
++    rot_apresenta_antes_do_swap(window);
+     if (!(_this->egl_data->eglSwapBuffers(_this->egl_data->egl_display,
+                                           windata->egl_surface))) {
+         return SDL_SetError("eglSwapBuffers failed");
+@@ -506,6 +938,8 @@
+ bool KMSDRM_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window * window)
+ {
+     SDL_WindowData *windata = (SDL_WindowData *) window->internal;
++    SDL_DisplayData *dispdata;
++    bool ok;
+ 
+     if (windata->swap_window == NULL) {
+         SDL_VideoData *viddata = _this->internal;
+@@ -520,9 +954,41 @@
+             windata->swap_window = KMSDRM_GLES_SwapWindowLegacy;
+         }
+     }
+-    return windata->swap_window(_this, window);
++    ok = windata->swap_window(_this, window);
++
++    /* Giochi System: o app nao chama MakeCurrent a cada quadro, e o swap acabou
++       de deixar o FB 0 ligado. Devolve-lo ao FBO aqui e' o que faz o proximo
++       frame voltar a ser desenhado em 1280x720 em vez de sair cortado. */
++    dispdata = SDL_GetDisplayDriverDataForWindow(window);
++    if (ok && dispdata && dispdata->panel_rotation != 0) {
++        rot_bind(windata);
++    }
++    return ok;
+ }
+ 
+-SDL_EGL_MakeCurrent_impl(KMSDRM)
++/* Giochi System: cada MakeCurrent tem de devolver o app ao FBO do tamanho
++   logico — sem isto o primeiro MakeCurrent explicito do app (troca de contexto,
++   recriacao de superficies) o deixaria desenhando em 720x1280, cortado. */
++bool KMSDRM_GLES_MakeCurrent(SDL_VideoDevice *_this, SDL_Window *window, SDL_GLContext context)
++{
++    bool ret = SDL_EGL_MakeCurrent(_this,
++                                   window ? ((SDL_WindowData *)window->internal)->egl_surface
++                                          : EGL_NO_SURFACE,
++                                   context);
++    if (ret && window) {
++        SDL_WindowData *windata = (SDL_WindowData *)window->internal;
++        SDL_DisplayData *dispdata = SDL_GetDisplayDriverDataForWindow(window);
++        if (dispdata && dispdata->panel_rotation != 0 && windata->egl_surface != EGL_NO_SURFACE) {
++            if (rot_cria(windata, KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata))) {
++                rot_bind(windata);
++            } else {
++                SDL_Log("KMSDRM: NAO foi possivel criar o FBO de rotacao; "
++                        "o app vai desenhar em %dx%d sem giro",
++                        KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata));
++            }
++        }
++    }
++    return ret;
++}
+ 
+ #endif // SDL_VIDEO_DRIVER_KMSDRM
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -1102,6 +1102,111 @@
+     return orientation;
+ }
+ 
++/* ── Giochi System: rotacao do painel, lida do device tree ───────────────────
++ *
++ * O X55 tem painel de 720x1280 — RETRATO nativo. O device tree declara
++ * `rotation = <270>` no no' do painel, o kernel expoe isso na propriedade
++ * "panel orientation" do conector, e o fbcon/psplash giram o conteudo por
++ * software para o usuario ver na horizontal.
++ *
++ * Os apps KMS/DRM nao giravam: o KMSDRM anunciava 720x1280 ao SDL, o app
++ * desenhava nesse espaco, e o usuario via tudo deitado. Nao da' para resolver
++ * no scanout: em `rockchip_vop2_reg.c` os planes primarios (Smart/Esmart, os
++ * que o KMSDRM usa com FB linear) declaram so `DRM_MODE_REFLECT_Y`; ROTATE_90
++ * existe apenas nos Cluster/OVERLAY, que exigem AFBC.
++ *
++ * Entao o giro e' aqui: o app desenha num FBO de tamanho LOGICO (1280x720) e o
++ * swap apresenta a textura girada no GBM. Ver KMSDRM_GLES_MakeCurrent e as
++ * KMSDRM_GLES_SwapWindow* em SDL_kmsdrmopengles.c.
++ *
++ * **Isto e' inerte nos aparelhos com painel paisagem.** Sem a propriedade, ou
++ * com ela em NORMAL, `panel_rotation` fica 0 e todo o caminho antigo roda
++ * igual — o R35S e o X35H nao mudam uma linha de comportamento.
++ *
++ * Mesma logica do patch do SDL2 que a imagem ja' carrega
++ * (buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch), e o
++ * PPSSPP 2.0 exige SDL3 — ver AGENTS §12.99.
++ */
++
++/* `SDL_VIDEO_KMSDRM_ROTATE` sobrepoe a deteccao (A/B e aparelho cujo DT ainda
++   nao declara a rotacao). -1 = nao pediu nada. */
++static int KMSDRM_RotationFromEnv(void)
++{
++    const char *env = SDL_getenv("SDL_VIDEO_KMSDRM_ROTATE");
++    if (env) {
++        const int v = SDL_atoi(env);
++        if (v == 0 || v == 90 || v == 180 || v == 270) {
++            return v;
++        }
++        SDL_Log("KMSDRM: SDL_VIDEO_KMSDRM_ROTATE=%s ignorado (use 0/90/180/270)", env);
++    }
++    return -1;
++}
++
++/* Le a propriedade "panel orientation" do conector. Valores do kernel
++   (include/drm/drm_connector.h): 0=normal, 1=bottom-up (180), 2=left-up (270),
++   3=right-up (90). O device tree e' a fonte: `rotation = <270>` no painel vira
++   LEFT_UP, e foi medido no X55 em 05/12/2026 (`giochi-orientacao`). */
++static int KMSDRM_DetectPanelRotation(int drm_fd, drmModeConnector *connector)
++{
++    drmModeObjectProperties *props;
++    drmModePropertyRes *prop;
++    unsigned int i;
++    int j;
++    int rotation = 0;
++
++    if (!connector) {
++        return 0;
++    }
++    props = KMSDRM_drmModeObjectGetProperties(drm_fd, connector->connector_id,
++                                              DRM_MODE_OBJECT_CONNECTOR);
++    if (!props) {
++        return 0;
++    }
++    for (i = 0; i < props->count_props; i++) {
++        prop = KMSDRM_drmModeGetProperty(drm_fd, props->props[i]);
++        if (!prop) {
++            continue;
++        }
++        if (SDL_strcmp(prop->name, "panel orientation") == 0) {
++            const uint64_t val = (props->prop_values && i < props->count_props) ? props->prop_values[i] : 0;
++            switch (val) {
++            case 1: rotation = 180; break; /* Bottom Side Up */
++            case 2: rotation = 270; break; /* Left Side Up   */
++            case 3: rotation = 90;  break; /* Right Side Up  */
++            default: rotation = 0;  break; /* Normal / Unknown */
++            }
++            for (j = 0; j < prop->count_enums; j++) {
++                if (prop->enums[j].value == val) {
++                    SDL_Log("KMSDRM: painel '%s' -> apresentar girado %d graus",
++                            prop->enums[j].name, rotation);
++                    break;
++                }
++            }
++        }
++        KMSDRM_drmModeFreeProperty(prop);
++    }
++    KMSDRM_drmModeFreeObjectProperties(props);
++    return rotation;
++}
++
++/* Tamanho LOGICO que o app enxerga. Em 90/270 os eixos trocam de lugar. */
++int KMSDRM_LogicalWidth(SDL_DisplayData *dispdata)
++{
++    if (dispdata->panel_rotation == 90 || dispdata->panel_rotation == 270) {
++        return dispdata->mode.vdisplay;
++    }
++    return dispdata->mode.hdisplay;
++}
++
++int KMSDRM_LogicalHeight(SDL_DisplayData *dispdata)
++{
++    if (dispdata->panel_rotation == 90 || dispdata->panel_rotation == 270) {
++        return dispdata->mode.hdisplay;
++    }
++    return dispdata->mode.vdisplay;
++}
++
+ /* Gets a DRM connector, builds an SDL_Display with it, and adds it to the
+    list of SDL Displays in _this->displays[]  */
+ static void KMSDRM_AddDisplay(SDL_VideoDevice *_this, drmModeConnector *conn, drmModeRes *resources)
+@@ -1272,6 +1377,20 @@
+     dispdata->connector.connector = conn;
+     dispdata->crtc.crtc = crtc;
+ 
++    /* Giochi System: a rotacao vem do device tree, via a propriedade DRM do
++       conector. `SDL_VIDEO_KMSDRM_ROTATE` sobrepoe (util para A/B e para
++       aparelho cujo DT ainda nao declara). Sem nenhum dos dois, fica 0 e o
++       caminho antigo roda inteiro. */
++    dispdata->panel_rotation = KMSDRM_RotationFromEnv();
++    if (dispdata->panel_rotation < 0) {
++        dispdata->panel_rotation = KMSDRM_DetectPanelRotation(viddata->drm_fd, conn);
++    }
++    if (dispdata->panel_rotation != 0) {
++        SDL_Log("KMSDRM: apresentando em %dx%d (o painel e' %dx%d)",
++                KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata),
++                dispdata->mode.hdisplay, dispdata->mode.vdisplay);
++    }
++
+     // save previous vrr state
+     dispdata->saved_vrr = KMSDRM_CrtcGetVrr(viddata->drm_fd, crtc->crtc_id);
+     // try to enable vrr
+@@ -1329,8 +1448,8 @@
+     modedata->mode_index = mode_index;
+ 
+     display.internal = dispdata;
+-    display.desktop_mode.w = dispdata->mode.hdisplay;
+-    display.desktop_mode.h = dispdata->mode.vdisplay;
++    display.desktop_mode.w = KMSDRM_LogicalWidth(dispdata);
++    display.desktop_mode.h = KMSDRM_LogicalHeight(dispdata);
+     CalculateRefreshRate(&dispdata->mode, &display.desktop_mode.refresh_rate_numerator, &display.desktop_mode.refresh_rate_denominator);
+     display.desktop_mode.format = SDL_PIXELFORMAT_ARGB8888;
+     display.desktop_mode.internal = modedata;
+@@ -1760,6 +1879,7 @@
+ static void KMSDRM_DirtySurfaces(SDL_Window *window)
+ {
+     SDL_WindowData *windata = window->internal;
++    SDL_DisplayData *dispdata = SDL_GetVideoDisplayForWindow(window)->internal;
+     drmModeModeInfo mode;
+ 
+     /* Can't recreate EGL surfaces right now, need to wait until SwapWindow
+@@ -1768,9 +1888,14 @@
+ 
+     /* The app may be waiting for the resize event after calling SetWindowSize
+        or SetWindowFullscreen, send a fake event for now since the actual
+-       recreation is deferred */
++       recreation is deferred. Giochi System: o tamanho que o app ve' e' o
++       LOGICO (em 90/270 os eixos trocam). */
+     KMSDRM_GetModeToSet(window, &mode);
+-    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, mode.hdisplay, mode.vdisplay);
++    if (dispdata->panel_rotation == 90 || dispdata->panel_rotation == 270) {
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, mode.vdisplay, mode.hdisplay);
++    } else {
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, mode.hdisplay, mode.vdisplay);
++    }
+ }
+ 
+ /* This determines the size of the fb, which comes from the GBM surface
+@@ -1883,7 +2008,8 @@
+ 
+         result = true;
+ 
+-        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, dispdata->mode.hdisplay, dispdata->mode.vdisplay);
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED,
++                            KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata));
+ 
+         break;
+     }
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.h
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.h
+@@ -138,6 +138,10 @@
+     drmModeCrtc *saved_crtc; // CRTC to restore on quit
+     bool saved_vrr;
+ 
++    /* Giochi System: rotacao do painel, em graus, lida da propriedade DRM
++       "panel orientation" do conector (que vem do device tree). 0 = nada muda. */
++    int panel_rotation;
++
+     /* DRM & GBM cursor stuff lives here, not in an SDL_Cursor's internal struct,
+        because setting/unsetting up these is done on window creation/destruction,
+        where we may not have an SDL_Cursor at all (so no SDL_Cursor internal).
+@@ -177,6 +181,15 @@
+ 
+     bool fullscreen;
+ 
++    /* Giochi System: quando o painel e' rotacionado, o app desenha num FBO
++       do tamanho LOGICO (paisagem) e o swap apresenta girado no GBM. */
++    unsigned int rot_fbo;
++    unsigned int rot_tex;
++    int rot_w, rot_h;          /* tamanho logico, ja transposto se 90/270 */
++    int rot_prog;
++    unsigned int rot_vbo;
++    int rot_a_pos, rot_u_tex;
++
+     /* This dictates what approach we'll use for SwapBuffers. */
+     bool (*swap_window)(SDL_VideoDevice *_this, SDL_Window *window);
+ };
+@@ -206,6 +219,8 @@
+ extern bool KMSDRM_CreateSurfaces(SDL_VideoDevice *_this, SDL_Window *window);
+ extern KMSDRM_FBInfo *KMSDRM_FBFromBO(SDL_VideoDevice *_this, struct gbm_bo *bo);
+ extern KMSDRM_FBInfo *KMSDRM_FBFromBO2(SDL_VideoDevice *_this, struct gbm_bo *bo, int w, int h);
++extern int KMSDRM_LogicalWidth(SDL_DisplayData *dispdata);
++extern int KMSDRM_LogicalHeight(SDL_DisplayData *dispdata);
+ extern bool KMSDRM_WaitPageflip(SDL_VideoDevice *_this, SDL_WindowData *windata);
+ 
+ // Atomic functions that are used from SDL_kmsdrmopengles.c and SDL_kmsdrmmouse.c
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -4778,6 +4778,17 @@
+     } else {
+         SDL_SetError("No dynamic GL support in current SDL video driver (%s)", _this->name);
+     }
++    /* Giochi System: `glBindFramebuffer(0)` tem de cair no FBO de rotacao do
++       KMSDRM, senao o app que liga ao 0 explicitamente (o PPSSPP faz) desenha
++       na janela e o swap apresenta o FBO vazio — imagem congelada, som normal.
++       Ver o comentario longo em kmsdrm/SDL_kmsdrmopengles.c. Fora do KMSDRM o
++       gancho nao existe e o ponteiro sai como veio. */
++#ifdef SDL_VIDEO_DRIVER_KMSDRM
++    if (func != NULL && SDL_strcmp(proc, "glBindFramebuffer") == 0) {
++        extern SDL_FunctionPointer KMSDRM_RotGLBindFramebuffer(SDL_FunctionPointer real);
++        func = KMSDRM_RotGLBindFramebuffer(func);
++    }
++#endif
+     return func;
+ }
+ 

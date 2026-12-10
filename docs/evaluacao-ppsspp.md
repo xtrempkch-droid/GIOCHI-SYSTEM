@@ -1,10 +1,15 @@
-# PPSSPP — avaliação (26/11/2026, atualizada em 05/12/2026)
+# PPSSPP — avaliação (26/11/2026, atualizada em 10/12/2026)
 
 > **Veredito curto, atualizado:** em 26/11 o suporte **não existia** em nenhum
-> sentido. Em 05/12/2026 ele está **pré-pronto e desativado** (§4-A): há script
-> de build, pacote de 20 MB, instalador e status — e **nada disso entra na
-> imagem**, porque o PPSSPP é **GPL-2.0-or-later** (regra do §15 do `AGENTS.md`).
-> O caminho é o do PortMaster: **app de loja em `/user`**, nunca na imagem.
+> sentido. Em 05/12/2026 ele passou a **pré-pronto e desativado** (§4-A), e em
+> 10/12/2026 foi atualizado para a **2.0** (§4-C) — a maior release em anos, e
+> a que trouxe uma consequência de empacotamento: o PPSSPP passou a exigir
+> **SDL3**, que o Buildroot 2025.02 não empacota. Ele viaja dentro do pacote do
+> app (`ppsspp/lib/`), e a imagem continua com SDL2.
+>
+> **Nada disso entra na imagem**, porque o PPSSPP é **GPL-2.0-or-later** (regra
+> do §15 do `AGENTS.md`). O caminho é o do PortMaster: **app de loja em
+> `/user`**, nunca na imagem.
 >
 > O que continua faltando para dizer "funciona" é a medição que ninguém fez:
 > **quantos fps um Cortex-A35 roda**, e um jogo de verdade rodando. Tudo abaixo é
@@ -167,7 +172,7 @@ leitura:
 
 | # | Sintoma | Causa | Correção |
 | --- | --- | --- | --- |
-| 1 | `Could NOT find FFmpeg` | `USE_FFMPEG` é `ON` por padrão, e a imagem não tem ffmpeg (GPL) | `-DUSE_FFMPEG=OFF` |
+| 1 | `Could NOT find FFmpeg` | **no 1.20.4** o `USE_FFMPEG=ON` exigia o ffmpeg do **sistema** (`find_package(FFmpeg REQUIRED avcodec avformat avutil swscale)`), que no Buildroot é GPL | `-DUSE_FFMPEG=OFF` — **revertido na 2.0**, ver abaixo |
 | 2 | `target "native" links to SDL2_ttf::SDL2_ttf but the target was not found` | o `sdl2_ttf-config.cmake` do sysroot faz `EXISTS("/usr/lib/libSDL2_ttf.so")` — caminho **absoluto do host** — e declara `FOUND TRUE` sempre | `-DCMAKE_DISABLE_FIND_PACKAGE_SDL2_ttf=ON` → cai no `pkg_check_modules`, que resolve |
 | 3 | `'XOpenDisplay' was not declared` | o bloco `#else` do `EGL_Open` chama X11 **sem guarda**, e o SDL2 da imagem não tem X11 | `-DUSING_EGL=OFF` |
 | 4 | abre e morre em `EGL_BAD_NATIVE_WINDOW` | com `USING_FBDEV=ON` o PPSSPP passa `window = nullptr` ao `eglCreateWindowSurface` — que só o EGL do blob da Mali aceita; o Mesa recusa | idem: o contexto vem do SDL (`SDL_GL_CreateContext` + `SDL_GL_SwapWindow`), o mesmo caminho do launcher |
@@ -286,6 +291,35 @@ O que **não** se faz é "resolver" trocando `GraphicsBackend`, `RenderingMode` 
 `ppsspp.ini` desta instalação, e mexer nelas esconde a causa em vez de expô-la
 (§12.68 na letra — o valor certo vem da medição, não da dedução).
 
+> **A tela verde está EXPLICADA (10/12/2026), e não é driver nem GPU.** Com a
+> 2.0 compilada com `-DUSE_FFMPEG=OFF`, o `sceVideocodecOpen` falha
+> (`AvcDecoder::IsAvailable()` é `#ifdef USE_FFMPEG`), o contexto **nunca entra**
+> em `g_videocodecCtxs`, e a cadeia inteira falha: `decode on a context that was
+> never opened` (1769 vezes numa sessão), o descritor YCbCr fica zerado e
+> `CopyYCbCr` responde `unreasonable frame size 0x0` (1770 vezes). O jogo então
+> converte memória zerada:
+>
+> ```text
+> YUV(0,0,0) pela BT.601 limitada -> R = 1.164(-16) + 1.596(-128) = -223 -> 0
+>                                   G = 1.164(-16) - 0.813(-128) - 0.391(-128) = 135
+>                                   B = 1.164(-16) + 2.018(-128) = -277 -> 0
+>                                   = RGB(0, 135, 0)   ← VERDE UNIFORME
+> ```
+>
+> O controle é que YUV(16,128,128) — o "preto" do YUV limitado — dá RGB(0,0,0).
+> Ou seja: **a cor vem de croma zero, que na convenção YUV quer dizer tudo menos
+> neutro**; preto é croma 128. Nenhuma das duas hipóteses da tabela acima estava
+> certa: não era a cutscene nem framebuffer com lixo — era o decodificador
+> ausente, e o verde é a assinatura aritmética disso.
+>
+> Com `-DUSE_FFMPEG=ON` (que na 2.0 usa o FFmpeg **vendorizado** em `ext/ffmpeg`,
+> LGPL-2.1): `built without ffmpeg` 3→0, `context that was never opened`
+> 1769→0, `frame size 0x0` 1770→**1**, `AT3+ NULL` 1271→0. O único que sobra é o
+> primeiro quadro, que o próprio upstream documenta — no `type 0` o descritor só
+> é preenchido quando um picture é publicado.
+
+
+
 ### O que isto muda no veredito do produto
 
 O §5 dizia que o que decide é o hardware, e ninguém tinha medido. **Agora está
@@ -297,7 +331,277 @@ precisar do FUSE nem do AppImage: o pacote compilado do `ppsspp-build.sh`
 Continua sem medição: **o R35S** (§5, o A35 + G31 é o pior caso da árvore) e o
 **áudio** de um jogo de verdade.
 
+## 4-C. Atualização para a 2.0 (10/12/2026): SDL3, e o que isso muda
+
+A release **v2.0** saiu em 09/12/2026 — a maior em anos: XMB (com firmware
+instalável), LLE de vídeo (`sceVideocodec`) e de fonte (`sceFont`), JITs
+só-IR (os antigos foram removidos), **a emulação de CPU agora bate entre
+arquiteturas** e um monte de correções de GPU. Para o nosso caso, três coisas
+importam e foram lidas no fonte/na release, não deduzidas:
+
+| Mudança | Consequência aqui |
+| --- | --- |
+| **exige SDL3** (`find_package(SDL3 QUIET)` + `FATAL_ERROR "SDL3 not found"`, sem caminho SDL2) | o Buildroot 2025.02 **não tem** `sdl3`; ele é compilado e viaja no pacote |
+| `PPSSPP_NO_X11` existe (SDL/EGL) | o defeito do item 3 do §4-A deixa de poder acontecer por acidente |
+| `SDLJoystick.cpp:226` crava `padId = 0` (*"for now we force all pads to pad0"*) | o `InputDeviceID` do `controls.ini` é **sempre 10** no 2.x (§4-C.2) |
+| correções de GPU incluem "workarounds para driver bug em Adreno, Mali e PowerVR" | o panfrost é Mali; é exatamente a classe que nos interessa |
+
+### 4-C.1 O SDL3 vai dentro do pacote, e o patch de rotação vai com ele
+
+O pacote passou a ter `ppsspp/lib/` com `libSDL3.so.0` e `libSDL3_ttf.so.0`, e o
+`giochi-psp --rodar` exporta `LD_LIBRARY_PATH=/user/ppsspp/lib`. Nada no rootfs
+muda: a imagem continua com SDL2 (launcher, RetroArch, PortMaster), e remover
+`/user/ppsspp` remove o emulador por inteiro. É o mesmo raciocínio do §15 que
+manteve o `libmali` fora da imagem.
+
+O SDL3 leva **o mesmo patch de rotação** que o SDL2 da imagem já carrega
+(§12.95): detecta pela propriedade DRM `panel orientation` do conector — que vem
+do device tree —, o app desenha num FBO do tamanho lógico e o swap apresenta
+girado. **Sem lista de aparelhos**: sem a propriedade, ou com ela em `NORMAL`,
+`panel_rotation` fica 0 e o caminho antigo roda inteiro, então R35S e X35H
+(painel paisagem nativo) não mudam uma linha de comportamento.
+
+O patch está em `patches/sdl3/0001-kmsdrm-rotacao-do-painel.patch` e é aplicado
+pelo `scripts/ppsspp-deps.sh`, que confere a **consequência** (as strings do
+patch dentro do `.so`) em vez do arquivo.
+
+### 4-C.2 O `controls.ini` do 2.x usa o device **10**, e não `10+índice`
+
+Medido no fonte da 2.0:
+
+```cpp
+// SDL/SDLJoystick.cpp:226 e :237
+const int padId = 0;  // previously getDeviceIndex(...), but for now we
+                      // force all pads to pad0 for config compatibility.
+key.deviceId = DEVICE_ID_PAD_0 + padId;
+```
+
+No 1.20.4 o id era `10 + getDeviceIndex(...)`, e neste aparelho dava **11**
+(índice 1 do SDL). Na 2.0 é **10** para todo pad. Um `controls.ini` com `11-…`
+deixa de casar **em silêncio**, e o sintoma é o mesmo do §12.94: o jogo abre e
+nenhum botão responde.
+
+O `giochi-psp` resolve isso pela versão **instalada** (arquivo
+`/user/ppsspp/VERSION`, que o pacote carrega), e o build antigo continua válido:
+pacote sem o arquivo é tratado como 1.x — que é o que existe em aparelho hoje.
+Um `--status` mostra a versão e o device resultante.
+
+### 4-C.3 Medido no X55 em 10/12/2026: a 2.0 roda, e o giro está do lado certo
+
+O aparelho foi liberado e a cadeia inteira foi exercitada. O pacote
+`ppsspp-2.0-aarch64-r1.tar.gz` (21 MB, 201 entradas) foi instalado em `/user` e o
+próprio `giochi-psp` o lançou:
+
+```text
+KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+KMSDRM: apresentando em 1280x720 (o painel e' 720x1280)
+KMSDRM: FBO de 1280x720 criado para o app
+KMSDRM: FBO de rotacao ativo (1280x720)
+Info: SDL video driver: kmsdrm
+Info: We compiled against SDL version 3.4.22 and we are linking against SDL version 3.4.22. :)
+```
+
+**O log, porém, é a INTENÇÃO.** Um sinal trocado na fórmula dá 270 no sentido
+errado, e o sintoma — tela de cabeça para baixo — parece idêntico a "não girou"
+numa cena de jogo qualquer. Foi preciso medir o pixel.
+
+#### O instrumento que faltava: `scripts/sdl-rotacao-probe.{c,sh}`
+
+O §12.95 verificou o patch do **SDL2** com um probe de quatro quadrantes, mas
+esse probe nunca foi versionado — e o patch do SDL3 é outro arquivo. Portar a
+fórmula sem provar que ela apresenta igual é o §12.26 (herdar a conclusão de
+outro artefato).
+
+O probe desenha quatro quadrantes com cores nomeadas **mais uma barra branca no
+topo do espaço lógico com uma marca preta no canto**: cor sozinha não separa 90°
+de 270° quando os quadrantes são simétricos; a assimetria, sim. Ele linka no
+SDL3 **do pacote** (`out/ppsspp/deps/usr`) porque é esse o objeto da medição — o
+sysroot do Buildroot 2025.02 não tem SDL3.
+
+Capturado com `drm-capture` e girado para a vista do usuário, amostrando 11×11
+pixels em cada ponto:
+
+| Ponto na vista do usuário | Medido | Esperado |
+| --- | --- | --- |
+| superior esquerdo | **VERMELHO** | VERMELHO |
+| superior direito | **VERDE** | VERDE |
+| inferior esquerdo | **AZUL** | AZUL |
+| inferior direito | **MAGENTA** | MAGENTA |
+| topo, meio | **BRANCO** | BRANCO (a barra) |
+| base, meio | azul/roxo (divisa dos quadrantes) | **não** branco |
+| canto 3%/3% | **PRETO** | PRETO (a marca) |
+
+Quatro de quatro cantos, barra no topo e a marca no canto: **o SDL3 apresenta a
+mesma transformação do SDL2**, e o giro do `panel orientation` está correto.
+
+#### E o jogo: conteúdo girado, tela cheia
+
+Com o MHP3rd rodando, a captura do scanout (`crtc 50`, `fb 55`, `720x1280`,
+`pitch=2880`) deu, na vista girada, **1277 de 1280 linhas e 720 de 720 colunas** —
+preenche a tela sem tarja — com as bandas de conteúdo no eixo vertical do
+buffer, que é a assinatura de "girou" (§12.95).
+
+#### O que o jogo mostrou de quebra, e não é desta mudança
+
+Três mensagens no log, todas **anteriores** a esta atualização e agora com
+evidência:
+
+| Mensagem | O que é |
+| --- | --- |
+| `sceVideocodecOpen ... built without ffmpeg, can't decode video` | as cutscenes do MHP3rd são AVC; sem ffmpeg não decodificam. É uma das duas hipóteses da "tela verde" do §4-B, agora com prova |
+| `sceAudiocodecDecode ... got NULL pointer` (AT3+) | o áudio do jogo é ATC3/AT3+, que esta build não decodifica |
+| `ALSA underrun` | o áudio que sobra não sustenta o buffer nesta carga |
+
+Nenhuma tem correção barata: ffmpeg é GPL (§15) e o AT3+ exigiria o decodificador
+da Sony. As duas ficam registradas como **limite do caminho de app de loja**, não
+como defeito de empacotamento — e é a diferença que a §4-B já fazia.
+
+### 4-C.4 A 2.0 vendorizou o FFmpeg — e a mesma opção passou a significar o contrário
+
+**O item 1 do §4-A foi revertido, e a lição é sobre nome de opção, não sobre
+licença.**
+
+No 1.20.4, `ext/ffmpeg/` **não existe**: `USE_FFMPEG=ON` caía em
+`find_package(FFmpeg REQUIRED …)` e morria em `Could NOT find FFmpeg`. Desligar
+era a única saída — e o custo, escrito na época, era "vídeo de cutscene não toca".
+
+A 2.0 **vendorizou** o FFmpeg: `ext/ffmpeg/` traz o FFmpeg 3.0.2 com patches do
+projeto, `config.h` mantido à mão e `sources.mk` com 165 arquivos. Com
+`USE_SYSTEM_FFMPEG=OFF` e sem `FFMPEG_DIR`, o CMake o compila **estaticamente**
+e não procura nada no sistema — `BUILD_BUNDLED_FFMPEG=ON` (`CMakeLists.txt:235`).
+O nome da opção é idêntico; o que ela faz é o oposto.
+
+Licença, conferida nos arquivos e não deduzida:
+
+| Peça | Licença | Onde está escrito |
+| --- | --- | --- |
+| `ext/ffmpeg/LICENSE.md` | **LGPL-2.1+**, "nothing GPL or nonfree is enabled" | primeira seção do próprio arquivo |
+| `CONFIG_GPL*` no `config.h` | **ausentes** (o `FFV1_ENCODER` que existe é LGPL, parte do libavcodec) | `grep CONFIG_GPL ext/ffmpeg-build/config.h` → nada |
+| PPSSPP inteiro | GPL-2.0-or-later | `LICENSE.TXT:328-329` |
+
+LGPL-2.1 dentro de um binário que **já é** GPL-2.0-or-later não acrescenta
+obrigação: a §3 da LGPL v2.1 permite a conversão, e a única obrigação que sobra —
+distribuir o fonte — é a que o pacote já tinha (o script fixa fonte e sha256). E
+nada disso toca o §15: o pacote inteiro vive em `/user`, a imagem assinada não
+muda um byte.
+
+#### O custo de ter ficado OFF, medido no X55 em 10/12/2026
+
+O dono do projeto relatou "a imagem bugou" e apontou o lugar certo
+(`HLE/sceVideocodec.cpp`). A cadeia, lida no fonte:
+
+```cpp
+// Core/HW/AvcDecoder.cpp:127
+bool AvcDecoder::IsAvailable() {
+#ifdef USE_FFMPEG
+	return true;
+#else
+	return false;
+#endif
+}
+
+// Core/HLE/sceVideocodec.cpp:585
+if (!AvcDecoder::IsAvailable())
+	return hleLogError(Log::ME, -1, "built without ffmpeg, can't decode video");
+g_videocodecCtxs[ctxAddr].type = type;   // ← nunca executado
+```
+
+Sem o `Open`, o contexto não existe; todo `Decode` cai em `g_videocodecCtxs.find()
+== end()`; o descritor YCbCr fica zerado; `CopyYCbCr` responde `0x0`; e o jogo
+converte **memória zerada**. Os números, no mesmo aparelho e no mesmo ISO:
+
+| Mensagem | `USE_FFMPEG=OFF` | `USE_FFMPEG=ON` |
+| --- | --- | --- |
+| `built without ffmpeg` | 3 | **0** |
+| `decode on a context that was never opened` | **1769** | **0** |
+| `unreasonable frame size 0x0` | **1770** | **1** |
+| `sceAudiocodecDecode … (AT3+) got NULL pointer` | **1271** | **0** |
+
+O único que sobra é o **primeiro quadro**, e é desenho do upstream:
+`sceVideocodec.cpp:769` diz que no `type 0` o descritor YCbCr só é preenchido
+quando um picture é publicado — "saying 'one image decoded' and then failing to
+allocate would have mpeg.prx convert from whatever the descriptor pointed at
+last".
+
+E o verde: **é a aritmética do croma zero** (ver a caixa do §4-B).
+
+#### O PPSSPP não passa pelo toolkit — e por isso gira o próprio conteúdo
+
+Três sintomas em sequência, cada um com uma causa diferente, todos medidos no
+X55 em 10/12/2026. Ficam juntos porque a leitura errada de um manda a
+investigação para o outro.
+
+**1. Imagem congelada.** *"ouço o jogo executando mas continua o bug"*. Duas
+capturas do scanout com 25 s de diferença: **`0,00%` dos pixels mudaram**,
+idênticas byte a byte. O jogo rodava, a tela não.
+
+O PPSSPP liga explicitamente ao framebuffer 0 (`g_defaultFBO = 0`,
+`GLQueueRunner.cpp:38`), e o FBO de rotação do toolkit só vale para quem desenha
+no framebuffer **corrente**. O jogo desenhava na janela, o swap apresentava o
+FBO intocado, e o log não tinha um erro sequer.
+
+**2. Tela preta.** Corrigido o bind, o resultado foi pior. O blit de rotação do
+SDK faz `glClear` no framebuffer 0 antes de desenhar o quad — e com o
+`glBindFramebuffer(0)` redirecionado, esse `glClear` **apagava o que o jogo
+tinha acabado de desenhar**. Nenhum erro: `glGetError` devolvia `0x0`.
+
+**3. Tela preta mesmo com o blit correto.** O diagnóstico que separou as
+hipóteses foi um `glClear` magenta e um `glGetError` na mesma função: a tela
+continuou preta, `err=0x0`, `fbo=1 tex=1 prog=3 vbo=4` — tudo criado, o blit
+rodando, e **nada chegando ao scanout**. É o §12.30 na terceira roupa: o
+instrumento respondeu, e a resposta não era a pergunta.
+
+A causa é de arquitetura, e fecha os três: **em Linux o PPSSPP troca o buffer por
+`eglSwapBuffers` direto** (`SetSwapFunction` em `SDL/SDLGLGraphicsContext.cpp`),
+não por `SDL_GL_SwapWindow`. O `rot_apresenta` do patch do SDL3 só é chamado nos
+caminhos de swap do SDL — para o PPSSPP ele **nunca roda**. O FBO onde o jogo
+desenha não é o buffer que o EGL apresenta, e vice-versa.
+
+#### A correção: o app gira o próprio conteúdo (§12.97)
+
+Medido o A/B: com `SDL_VIDEO_KMSDRM_ROTATE=0` a imagem **aparece e anima**
+(873 420 pixels mudaram entre duas capturas). A rotação então é do próprio
+PPSSPP, que sabe fazer isso desde sempre (`iInternalScreenRotation` →
+`CalculateDisplayOutputRect`).
+
+O `giochi-psp` passou a aplicar três valores antes de abrir, nas **duas** seções
+de layout (o PPSSPP escolhe pela orientação do jogo):
+
+| Chave | Valor | Por quê |
+| --- | --- | --- |
+| `InternalScreenRotation` | `2` (`ROTATION_LOCKED_VERTICAL`) | gira 90°; `painel_graus` 270/90 → 2, 180 → 3, 0 → 1 |
+| `DisplayOffsetX`/`Y` | `0.500000` | centraliza; o padrão de fábrica da seção Portrait é **`0.25`**, que ancora no topo |
+| `DisplayStretch` | `False` | mantém a proporção 4:3 do PSP |
+
+A fonte é **`painel_graus`**, não `graus`: nesta imagem `graus=0` porque o
+toolkit gira, e o PPSSPP é justamente quem não pode confiar nisso.
+
+Medido, antes → depois, no mesmo aparelho:
+
+| | conteúdo no buffer 720x1280 | tarja |
+| --- | --- | --- |
+| padrão (`offsetY 0.25`) | 720x**954**, ancorado no topo | 326 px pretos só embaixo |
+| `offsetY 0.5` | **1270 de 1280 linhas, 720 de 720 colunas** | 5 px em cima e 5 embaixo |
+| rotação do SDL ligada | **0 de 1280**, tela toda preta | — |
+
+Com os três valores e `SDL_VIDEO_KMSDRM_ROTATE=0`, o `--rodar` reproduziu
+`1270 de 1280 linhas, 720 de 720 colunas` e **zero `E[`** no log.
+
+O patch do SDL3 continua no repositório, com as duas correções que ele ganhou no
+caminho (ligar a textura no unit 0 e apontar o sampler), porque ele **vale para
+os outros apps** — o `sdl-rotacao-probe` desenha os 4 quadrantes certos por esse
+caminho. E o patch do PPSSPP (ler a propriedade do FBO) fica como guarda: se
+alguém religar o FBO do toolkit, o app acompanha em vez de congelar em silêncio.
+
+#### O que continua sem medição
+
+**Jogo 3D de verdade com o giro aplicado.** A medição acima é do menu/cutscene
+do MHP3rd. O `tekken8.cso` (o do §4-B, 60 fps) não foi reexecutado depois da
+correção.
+
 ## 5. O hardware: o X55 medido, o R35S não
+
+O que decide "dá para jogar PSP nisto" é CPU e GPU, não a versão do emulador.
 
 | Aparelho | CPU | GPU | RAM | PPSSPP? |
 | --- | --- | --- | --- | --- |
@@ -321,7 +625,7 @@ um jogo de corrida de PSP — que é carga representativa.
 
 ## 6. O que prende este documento
 
-`tests/ppsspp.test.mjs` (15 casos) fixa o que foi medido:
+`tests/ppsspp.test.mjs` (**23 casos**) fixa o que foi medido:
 
 | Caso | O que impede |
 | --- | --- |
@@ -335,6 +639,11 @@ um jogo de corrida de PSP — que é carga representativa.
 | o ELF é lido nos offsets certos (classe 4, `e_machine` 18) | recusar o binário aarch64 correto |
 | nenhum `stat -c` em script do rootfs | o applet não existe na imagem, e o script fica inerte |
 | `SDL_GAMECONTROLLERCONFIG` exportado **antes** do binário | o SDL cair no `a:b0` automático (§12.74) |
+| `USE_FFMPEG=ON` + `USE_SYSTEM_FFMPEG=OFF`, e o `=OFF` antigo proibido | voltar a imagem verde: 1769 "context never opened" (§4-C.4) |
+| o SDL3 e o SDL3_ttf vão no pacote (`ppsspp/lib/`) | exigir uma ABI que a imagem não tem |
+| o patch de rotação do SDL3 existe e é irmão do do SDL2 | portar sem provar (§12.26) |
+| o probe de rotação mede os 4 cantos, não o log | "girou" sem saber para que lado |
+| o `InputDeviceID` sai da versão instalada | o `11` do 1.20.4 deixar de casar em silêncio |
 
 ## 7. Resumo do que fazer, em ordem
 
@@ -342,7 +651,10 @@ um jogo de corrida de PSP — que é carga representativa.
    medição**: o pacote compilado (§4-A) roda a 60 fps e **não** precisa de FUSE.
    O AppImage sai do caminho crítico.
 2. ~~**Medir fps**~~ — feito no X55 (§4-B). Falta o **R35S**, que é o pior caso.
-3. **Fechar a tela verde do `mhp3rd`** — as duas hipóteses e o teste de cada uma
-   estão no §4-B. Não trocar configuração por tentativa.
-4. **Áudio de um jogo de verdade** — nunca medido.
-5. **Só depois** considerar o R35S, onde o A35 muda a conversa.
+3. ~~**Fechar a tela verde do `mhp3rd`**~~ — **fechada em 10/12/2026**: era o
+   `USE_FFMPEG=OFF`, e o verde é YUV(0,0,0) → RGB(0,135,0). Ver §4-C.4.
+4. **Ver a imagem com o jogo rodando** — bloqueado pela bateria do X55 (0%, não
+   carrega). O log está medido; o pixel, não.
+5. **Áudio de um jogo de verdade** — nunca medido. O AT3+ agora decodifica
+   (`AT3+ NULL` 1271→0), mas ninguém ouviu.
+6. **Só depois** considerar o R35S, onde o A35 muda a conversa.

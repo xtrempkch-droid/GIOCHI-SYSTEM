@@ -274,3 +274,30 @@ test("o trap do --rodar manda TERM *e* KILL: o PPSSPP ignora SIGTERM", async () 
     assert.match(fonte.slice(iTerm, iKill), /kill -0 "\$_pid"/, "tem de ESPERAR o processo sair entre um e outro");
   }
 });
+
+test("a 2.0 força o pad 0: o VERSION do pacote decide o id, e o 1.x continua valendo", async () => {
+  // Medido no fonte da 2.0, `SDL/SDLJoystick.cpp:226` e `:237`:
+  //     const int padId = 0;  // for now we force all pads to pad0
+  //     key.deviceId = DEVICE_ID_PAD_0 + padId;
+  // Ou seja, no 2.x TODO pad é o device **10**, e o `11` que o 1.20.4 usava
+  // neste aparelho deixa de casar — em silêncio, com o jogo abrindo e nenhum
+  // botão respondendo. O `VERSION` que o build grava no pacote é o que separa
+  // os dois casos; pacote sem ele (o que existe em aparelho hoje) é 1.x.
+  const { pp, env } = await bancada();
+
+  // 1.x: sem VERSION, o id é 10 + índice do SDL (o `Giochi Gamepad` é o [1]).
+  await rodar(env, ["--controle"]);
+  assert.match(await ini(pp), /^Cross = 11-190$/m, "sem VERSION: 1.x, 10+índice");
+
+  // 2.x: o mesmo aparelho, agora com o VERSION que o pacote carrega.
+  await writeFile(path.join(pp, "VERSION"), "2.0\n");
+  const r = await rodar(env, ["--controle"]);
+  assert.equal(r.code, 0, r.out);
+  const texto = await ini(pp);
+  assert.match(texto, /^Cross = 10-190$/m, `2.0 força DEVICE_ID_PAD_0:\n${texto}`);
+  assert.doesNotMatch(texto, /^Cross = 11-/m, "11 é o índice do 1.x e não casa no 2.0");
+  // O status tem de reportar os dois números, senão "js2" e "10" parecem erro.
+  const st = await rodar(env, ["--status"]);
+  assert.match(st.out, /versão: 2\.0/, "o status diz a versão instalada");
+  assert.match(st.out, /device 10 do PPSSPP/, "e o id que foi para o ini");
+});
