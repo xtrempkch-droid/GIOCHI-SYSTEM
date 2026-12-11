@@ -292,3 +292,226 @@ não acha costura na fronteira, e contra a captura do menu de horas antes só
    do sistema e aceita o atalho `ALL = true` (`Core/Compatibility.cpp:211`) — é a
    forma de forçar uma flag por um minuto sem rebuildar nada. Confirmado: com
    `[ForceSoftwareRenderer] ALL = true` a GPU caiu a 200 MHz.
+
+---
+
+## 9. Rodada de 10/12/2026 (noite): o decoder caiu, o fallback apareceu
+
+Três medições novas, feitas depois que o documento acima foi salvo. A primeira
+**elimina** uma hipótese; a segunda **explica** por que as anteriores não
+fechavam.
+
+### 9.1 O decodificador de vértices está CORRETO — medido, não deduzido
+
+O PPSSPP tem uma verificação interna desligada por padrão
+(`VertexDecoderCommon.cpp:48`, `validateJit = false`): ela roda as **duas**
+implementações do decode — o JIT ARM64 e o interpretador — e compara vértice por
+vértice, escrevendo `Encountered vertexjit mismatch` quando divergem.
+
+Compilado com `validateJit = true` e rodado no X55 na cena com personagens:
+**zero divergências**, num log de 27 linhas. Ou seja, o JIT de skinning entrega
+exatamente o que o interpretador entrega.
+
+Isso fecha a família "o skinning está errado no ARM64", que era a hipótese mais
+cotada — e fecha **com prova**, não por não haver sintoma.
+
+Duas correções foram necessárias para o caminho funcionar (o upstream nunca o
+compila, então os dois defeitos estão lá desde sempre):
+
+| Defeito | Efeito |
+| --- | --- |
+| `CompareToJit(startPtr, decodedptr, count, …)` recebia `count` = 0, porque o laço acima já o consumiu | comparação vazia; não media nada |
+| `std::vector<uint8_t>(stride * count)` exato, e o JIT escreve em blocos de 4 | estouro de heap → `SIGSEGV` |
+
+E uma armadilha de recurso: com `validateJit` ligado o processo aloca um vetor
+por draw e o aparelho, com 2 GB, aguenta — mas o log sai com `Killed` no fim.
+É ferramenta de bancada, **não** de produção.
+
+### 9.2 O panfrost roda o PPSSPP no caminho de FALLBACK
+
+`GPUCommonHW::CheckGPUFeatures` (`:573`) decide três coisas, e o comentário do
+próprio fonte chama as três de *"the critical features that let us correctly
+emulate PSP behavior without fallbacks"*, com a nota *"old Mali has none of
+clip distance, cull distance and depth clamp"*.
+
+Medido no X55 com o `scripts/caps-probe.c` (contexto GLES **3.1**, não 1.1 —
+a primeira execução pegou ES1 por falta de `EGL_CONTEXT_MAJOR_VERSION`):
+
+| Capacidade | Valor no panfrost | Consequência |
+| --- | --- | --- |
+| `GL_EXT_clip_cull_distance` | **ausente** | `maxClipDistances` fica **0** → `GPU_USE_CLIP_DISTANCE` **desligado** |
+| `GL_MAX_CLIP_DISTANCES` | 8 (mas nunca lido sem a extensão) | — |
+| `GL_MAX_CULL_DISTANCES` | **0** | `GPU_USE_CULL_DISTANCE` **desligado** |
+| depth clamp | extensão `GL_EXT_depth_clamp` presente, `ARB`/`NV` **ausentes** | `GPU_USE_DEPTH_CLAMP` **desligado** |
+
+Ou seja: no X55 o PPSSPP usa **software clipping**, **software range culling** e
+o **fallback de depth no fragmento**. É o caso que o upstream trata como
+"GPU antiga" e que recebe menos teste que o caminho normal.
+
+### 9.3 O `HardwareTransformDebug = False` não podia resolver — e agora se sabe por quê
+
+O teste de transform em software (que já estava na tabela do §5) devolveu
+"continua". A leitura do shader explica: o descarte por *range* **não** é
+condicionado a `useHWTransform`.
+
+```cpp
+// GPU/Common/VertexShaderGenerator.cpp:968
+if (!nanBug && rangeCulling) {     // sem `&& useHWTransform`
+    if (!zClipped && (outPos.x < 0.0 || outPos.y < 0.0 || outPos.x >= 4096.0 ...))
+        outPos = vec4(u_NaN, u_NaN, u_NaN, u_NaN);   // descarta o triângulo
+}
+```
+
+Então, com transform na CPU, o vertex shader continua rodando e continua
+podendo descartar a primitiva inteira. O que ficou provado no §5 ("transform em
+software não resolveu") **não** elimina o caminho do shader — elimina só a
+matemática de vértice.
+
+O único elemento comum a **todos** os casos que falham, e ausente no único que
+funciona (o software, que não usa vertex shader), é o **VS com o fallback de
+range culling**. É a próxima hipótese a bater, via `[DisableRangeCulling]`.
+
+### 9.4 Ferramentas novas desta rodada
+
+| Arquivo | Para que |
+| --- | --- |
+| `scripts/caps-probe.c` | imprime as capacidades que o PPSSPP consulta, do mesmo jeito que ele consulta |
+| `scripts/entrada-injetar.py` | cria um gamepad por `uinput` e aperta botões — sem ele, chegar a uma cena exige alguém com o aparelho na mão |
+
+O injetor usa `UI_DEV_SETUP` (`_IOW('U', 3, struct uinput_setup)` = **92 bytes**).
+O caminho antigo (escrever `struct uinput_user_dev` no fd) devolve `EINVAL`, e o
+erro não diz qual argumento; o número mágico com o tamanho errado dá o mesmo
+`EINVAL`.
+
+O device tem os **17 botões + 4 eixos** de propósito: com só botões o
+`SDL_EVDEV_GuessDeviceClass` o ignora (§12.74), e o teste não mediria nada.
+
+### 9.5 Armadilha de bancada que me custou três comandos
+
+Procurar o processo do PPSSPP pela **linha de comando** mata o próprio shell:
+
+```sh
+for p in /proc/[0-9]*; do c=$(tr '\0' ' ' < $p/cmdline)
+    case "$c" in *PPSSPPSDL*) kill -KILL $(basename $p);; esac; done   # ERRADO
+```
+
+O `sh -c` que executa isso tem `PPSSPPSDL` **na própria cmdline**, casa o
+padrão e se mata no meio — o `printf` seguinte nunca roda e o sintoma é
+"comando não fez nada". O critério certo é o **nome do executável**:
+
+```sh
+[ "$(cat /proc/$p/comm)" = "PPSSPPSDL" ] && kill -KILL $(basename $p)
+```
+
+É a mesma armadilha que o `giochi-selftest` já evita pulando `$$` e `$PPID`
+(§12.46), agora do lado de quem opera a bancada.
+
+### 9.6 O que continua **não** medido
+
+* se `[DisableRangeCulling]` faz os personagens aparecerem — o jogo foi deixado
+  rodando com a flag, e a conferência é visual;
+* a cena alinhada entre execuções: **98,6%** dos pixels diferem entre duas
+  execuções do mesmo ponto, então A/B por captura só vale com a cena congelada.
+  O caminho existe e foi encontrado (`--load-newest-state`,
+  `--pause-screen-after N`), mas o save state ainda não foi criado.
+
+---
+
+## 10. Rodada de 10/12/2026 (fim): duas hipóteses a mais caíram, e o caminho de debug ficou pronto
+
+Continuação do §9, com o aparelho na mão.
+
+### 10.1 `[DisableRangeCulling]` — **eliminado** (conferência visual)
+
+O laço de descarte do vertex shader (§9.3) era a hipótese mais bem ajustada:
+`outPos = vec4(u_NaN, …)` mata o triângulo inteiro, e ele só existe porque falta
+clip distance. Com `[DisableRangeCulling] ALL = true` no `compat.ini` do
+aparelho e o jogo na cena de campo, **os personagens continuaram ausentes**.
+
+### 10.2 Min/max de profundidade no fragmento — **eliminado, mas o teste quase mentiu**
+
+O caminho que substitui o clip distance é o `MinMaxZDiscard`: o fragment shader
+faz `DISCARD` por `u_minZmaxZ`, calculado **por draw** na CPU.
+
+O primeiro build de diagnóstico comentou **um** dos quatro pontos que setam
+`MinMaxZDiscard` (`DrawEngineCommon.cpp:590`) e concluiu "não é isso" — o que
+seria uma conclusão **falsa**, porque as linhas 656, 667 e 736 continuavam
+ligando a flag.
+
+É a mesma família do §12.59/1: *o gate existia e não cobria o caso*. Antes de
+riscar a hipótese, o ponto certo foi identificado: em `CheckSkinnedMinMaxZ`, a
+linha
+
+```cpp
+const bool skinned = (gstate.vertType & GE_VTYPE_WEIGHT_MASK) != 0;
+flags |= ClipInfoFlags::Valid | (skinned ? ClipInfoFlags::MinMaxZCheck : ClipInfoFlags::MinMaxZDiscard);
+```
+
+manda **todo draw com skinning** — que é o caso dos personagens — pelo caminho
+`MinMaxZCheck`, e o comentário do próprio upstream diz que ele existe porque
+*"skinned draws are rarely past the range"*. Ou seja: o caminho que processa
+exatamente o que está invisível é o **menos exercitado** do arquivo.
+
+Forçado `skinned = false` (todos pelo caminho comum) e testado no aparelho: os
+personagens **não** apareceram. Hipótese eliminada **com** o caminho realmente
+desligado, não com a aparência de desligado.
+
+### 10.3 O caminho de debug definitivo: `--disable-gpu-features`
+
+O `PPSSPPHeadless` (e o `PPSSPPSDL`, no modo headless) aceita:
+
+```text
+--disable-gpu-features  Act as if the GPU lacked these, to test the fallbacks:
+   comma-separated clip-distance,cull-distance,depth-clamp,framebuffer-fetch,
+   dual-source-blend,fragment-depth-write
+```
+
+Isso **reproduz o fallback em qualquer máquina** — inclusive no PC, onde há
+`gdb`, `apitrace`/RenderDoc e quantas iterações se quiser. É o que faltava para
+sair do ciclo "compila, copia 26 MB por USB, olha a tela".
+
+O `PPSSPPHeadless` também tem `--screenshot-save` e `--depth-save`, então o par
+`--disable-gpu-features=clip-distance` + screenshot determinístico dá um A/B
+por **frame**, sem a ambiguidade do §9.6 (duas execuções do mesmo ponto
+diferindo em 98,6% dos pixels).
+
+O alvo não existe no build por padrão (`-DHEADLESS=OFF`); compila-se com:
+
+```bash
+cmake -S ppsspp-2.0 -B build-<device>-2.0 -DHEADLESS=ON
+cmake --build build-<device>-2.0 --target PPSSPPHeadless -j$(nproc)
+```
+
+No aparelho ele **não terminou** um ISO: o headless roda o teste até o fim e o
+`timeout` de 120 s cortou antes do screenshot. Para usar no X55 é preciso um
+`--replay` de GE dump ou deixar rodar por muito mais tempo — no PC isso não é
+problema.
+
+### 10.4 Estado do aparelho ao fim (verificado)
+
+| Item | Valor |
+| --- | --- |
+| `PPSSPPSDL` | md5 `3a79754edaf51fce1def690017e6ee48` — **o do pacote publicado** |
+| `compat.ini` de bancada | **removido** |
+| `PPSSPPHeadless` no aparelho | **removido** |
+| `RotateControlsWithScreen` | `False` nas duas seções (a correção dos botões) |
+| `InternalScreenRotation` | `2` nas duas seções |
+| árvore do PPSSPP no host | `diff` contra o `v2.0.tar.xz`: **idêntica** |
+
+### 10.5 O que sobra, para a próxima sessão
+
+Com decoder, range culling e min/max Z descartados, o suspeito deixa de ser o
+"fallback de geometria" e passa a ser o **fragmento/amostragem**:
+
+1. `TextureCLUTInShader` — paleta de textura em shader; se o CLUT falhar, o alfa
+   sai 0 e o desenho desaparece **sem erro**. Foi testado **junto** com outras
+   quatro flags (resultado inconclusivo, §5), nunca isolado.
+2. `TextureFiltering` / `TruncateBilinear` — as texturas dos personagens usam
+   filtragem bilinear; o chão é repetitivo e tolera.
+3. **A/B de verdade**: `--disable-gpu-features=clip-distance` no PC, com
+   screenshot por frame (§10.3), e então `apitrace` no desenho que falta.
+
+O que **não** se faz é continuar trocando flag e olhando a tela: cada rodada
+custa um build de 4 min, 26 MB de `scp` e uma pergunta a quem está com o
+aparelho — e o resultado é binário (apareceu/não apareceu), sem dizer **por
+quê**. O §10.3 existe para trocar isso por uma medida.
