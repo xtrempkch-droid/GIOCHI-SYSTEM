@@ -8487,6 +8487,104 @@ tinha essa proteção.
 Um **jogo 3D de verdade** com o giro aplicado. A medição é do menu/cutscene do
 MHP3rd; o `tekken8.cso` (60 fps no §4-B) não foi reexecutado depois.
 
+### 12.99-B A rotação do jogo girava o MAPA DE BOTÕES, e o gráfico separa-se por software
+
+Duas frentes abertas em 10/12/2026, no mesmo aparelho. A primeira fechou; a
+segunda produziu o instrumento e eliminou sete hipóteses. Estado completo em
+[`docs/ppsspp-2.0-estado.md`](docs/ppsspp-2.0-estado.md).
+
+#### (a) "o map de botões mudou" — e o mapa estava certo
+
+O `controls.ini` do aparelho (`Cross = 10-190`, `An.Up = 10-4003`…) e o
+`/etc/giochi/buttons.map` estavam **corretos e idempotentes**. Quem girava o mapa
+era o `InternalScreenRotation` que a correção anterior ligou:
+
+```c
+// Core/ControlMapper.cpp:311
+case CTRL_UP:    return CTRL_RIGHT;
+// :490   ROTATION_LOCKED_VERTICAL → rotations = 1
+// :809   só aplica se `bRotateControlsWithScreen`
+// Config.h:91   bool bRotateControlsWithScreen = true;   ← padrão do upstream
+```
+
+Apertar **cima** entregava **esquerda**, e `SetPSPAnalog(rotation, …)` girava os
+eixos. O `true` existe para **celular**, onde quem gira é a mão; aqui quem gira é
+o **conteúdo**, então o "para cima" do plástico é o "para cima" do jogo.
+
+`aplicar_rotacao()` passou a escrever `RotateControlsWithScreen = False` nas duas
+seções de layout, nas três formas que já usava (idempotente). O teste exige a
+chave **fora de comentário** — foi um comentário que fez um gate deste
+repositório passar sem testar nada (§12.59/1).
+
+Três suspeitas descartadas por medição, e valem como registro: o **BOM** do
+`controls.ini` (`IniFile.cpp:480` o remove na leitura); `An.Up = 4003`
+(`4000 + axis*2 + dir<0`, com o `adc-joystick` declarando Y como `1023..15` — a
+inversão é legítima); e `An.Right = 4000` (`X=0` positivo).
+
+**Armadilha que não é do usuário:** chamar `PPSSPPSDL` direto, sem o
+`giochi-psp`, deixa o `SDL_GAMECONTROLLERCONFIG` vazio e o PPSSPP inventa um
+mapeamento de **PS3** (`SDL/SDLJoystick.cpp:59`: `lefttrigger:a2,
+righttrigger:a5, rightx:a3, righty:a4`). No nosso controle isso mata **L2/R2** e
+troca o analógico direito, com uma linha de aviso no log. Pelo `giochi-psp` não
+acontece — medido, `grep -c`: 0 num caminho e 1 no outro.
+
+#### (b) O gráfico: o software desenha, a GPU não — e sete hipóteses caíram
+
+Sintoma: **todos** os modelos de personagem invisíveis, o marcador (billboard) do
+NPC desenhando, cenário normal.
+
+O teste que dividiu o problema em dois: **com `[ForceSoftwareRenderer] ALL = true`
+no `compat.ini` do usuário, os personagens aparecem perfeitamente** — e a GPU cai
+para 200 MHz, o mínimo, confirmando que a troca valeu. Logo geometria, skinning e
+lógica do jogo estão certos; o defeito está no caminho da GPU.
+
+**Cuidado com a conclusão fácil:** o renderizador de software tem `TransformUnit`
+próprio e **não** usa o mesmo decoder de vértices. "Software desenha certo" não
+prova o decode — por isso JIT e transform foram testados à parte.
+
+| Hipótese | Como | Resultado |
+| --- | --- | --- |
+| efeitos de framebuffer | `SkipBufferEffects = True` | continua |
+| resolução interna (**auto = 2x** pela rotação; no PC é 1x) | `InternalResolution = 1` | continua |
+| JIT de vértices (skinning virou decode na 2.0) | `VertexDecJit = False` | continua |
+| transform de vértice no shader | `HardwareTransformDebug = False` | continua |
+| arredondamento de profundidade (o workaround que o upstream lista **para este jogo**) | `[PixelDepthRounding] ALL = true` | continua |
+| a rotação interna em si | `InternalScreenRotation = 1` | continua |
+| árvore do PPSSPP adulterada | `diff` contra o `v2.0.tar.xz` | idêntica |
+| shader quebrado | log inteiro | 0 falha, 0 erro de GL |
+
+Sobra o caminho **GLES + panfrost**: fragmento com alfa, amostragem de textura
+(CLUT) ou o driver. O caso equivalente no upstream
+([hrydgard/ppsspp#15149](https://github.com/hrydgard/ppsspp/issues/15149)) foi
+rastreado até **NaN** na matemática de vértice e ficou restrito a **ARM** — não é
+a nossa causa (aqui o software desenha certo), mas mostra que a classe é de
+plataforma.
+
+#### O instrumento que faltava, agora versionado
+
+`scripts/captura-analisar.py` lê o PPM do `drm-capture` e responde por medida:
+forma (girada ou não), RGB médio, **% de verde-YUV** (o `RGB(0,135,0)` do YUV
+zerado, §12.99), faixa ocupada, **tarja fora de centro**, **costura** (degrau
+persistente em janela de 6 px — comparar linhas vizinhas acusava 12 costuras numa
+tela com texto) e **"animou"** entre duas capturas, que é a pergunta do §12.99-A.
+
+Sete casos em `tests/captura-analisar.test.mjs`, com PPM sintético de posição
+conhecida — inclusive o **negativo** da rotação (a marca na coluna espelhada),
+que é o erro que parece certo.
+
+**Medido nesta sessão, e descartado:** uma faixa de 60 px que não animava
+(`vista y[660..719]` = bordo direito do buffer). Não é tile velho: a média RGB cai
+suavemente de `154/133/107` a `55/53/51`, o detector não acha costura na
+fronteira, e contra a captura do menu de horas antes só 2,3% dos pixels batem.
+
+#### Armadilhas de bancada
+
+`drm-capture` usa `--out` (com `--saida` ele imprime a ajuda e sai **0**);
+`--loglevel=3` foi lido como nome de jogo; `Did not switch failed backend! 0`
+aparece depois de um `kill -9` e é **benigno**; e o **`compat.ini` do usuário**
+(`PSP/SYSTEM/compat.ini`) é lido depois do do sistema e aceita `ALL = true`
+(`Compatibility.cpp:211`) — é como forçar uma flag por um minuto sem rebuildar.
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |

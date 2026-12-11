@@ -664,3 +664,34 @@ test("o giochi-psp gira o jogo pelo PROPRIO PPSSPP e proibe o SDL de girar", asy
   assert.ok(iRot > 0 && iExec > iRot,
     "a rotacao tem de ser aplicada ANTES de lancar o binario");
 });
+
+test("a rotacao do jogo NAO pode girar o mapa de botoes", async () => {
+  // Medido no X55 em 10/12/2026, no primeiro teste depois de a rotacao entrar:
+  // o usuario relatou "o map de botoes mudou". O `controls.ini` estava correto e
+  // idempotente (conferido no aparelho: `Cross = 10-190`), o `buttons.map`
+  // tambem — quem girava o mapa era o `InternalScreenRotation`.
+  //
+  // `ControlMapper::RotatePSPKeyCode` (Core/ControlMapper.cpp:311) faz
+  // UP->RIGHT->DOWN->LEFT, e `ControlMapper::UpdateConfig` (:809) so' aplica a
+  // rotacao quando `bRotateControlsWithScreen`, que o upstream deixa `true`
+  // (Core/Config.h:91). O `true` existe para CELULAR, onde quem gira e' a mao.
+  // Aqui o aparelho e' segurado em paisagem e quem gira e' o conteudo — entao o
+  // "para cima" do plastico E' o "para cima" do jogo, e o mapa fica como esta.
+  const psp = await readFile(
+    path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-psp"), "utf8");
+
+  // Sem comentario antes de casar: foi um comentario que fez um gate deste
+  // repositorio passar sem testar nada (§12.59, achado 1).
+  const codigo = psp
+    .split("\n")
+    .map((l) => (l.trimStart().startsWith("#") ? "" : l.replace(/\s+#.*$/, "")))
+    .join("\n");
+
+  const ocorrencias = (codigo.match(/RotateControlsWithScreen = False/g) || []).length;
+  assert.ok(
+    ocorrencias >= 3,
+    `a chave tem de ser escrita nas TRES formas (secao nova, sed e chave ausente); achei ${ocorrencias}`,
+  );
+  assert.doesNotMatch(codigo, /RotateControlsWithScreen = True/,
+    "`True` gira o direcional e o analogico 90 graus — e' o defeito");
+});

@@ -334,9 +334,21 @@ aplicar_rotacao() {
     # Editar as DUAS seções de layout: o PPSSPP escolhe a seção pela orientação
     # do jogo, e deixar uma delas com o padrão de fábrica faz o mesmo jogo abrir
     # centralizado ou no topo conforme o título.
+    #
+    # **`RotateControlsWithScreen = False` é obrigatório aqui.** O
+    # `InternalScreenRotation` gira também o MAPA de entrada — `ControlMapper::
+    # RotatePSPKeyCode` (`Core/ControlMapper.cpp:311`) faz UP->RIGHT->DOWN->LEFT
+    # e `SetPSPAnalog(rotation, ...)` gira os eixos. O padrão do upstream é
+    # `True` (`Core/Config.h:91`), e com ele o direcional e o analógico saem
+    # 90 graus fora: aperta para cima e o jogo recebe direita.
+    #
+    # O `True` existe para celular, onde o USUÁRIO gira o aparelho na mão. Aqui
+    # é o contrário: o aparelho é segurado em paisagem e quem gira é o conteúdo,
+    # para ficar em pé na tela. Logo o "para cima" do plástico É o "para cima"
+    # do jogo, e o mapa tem de ficar como está no `buttons.map`.
     for _sec in Landscape Portrait; do
         if ! grep -q "^\[DisplayLayout\.$_sec\]" "$PSP_INI" 2>/dev/null; then
-            printf '\n[DisplayLayout.%s]\nInternalScreenRotation = %s\nDisplayOffsetX = 0.500000\nDisplayOffsetY = 0.500000\nDisplayStretch = False\n' \
+            printf '\n[DisplayLayout.%s]\nInternalScreenRotation = %s\nDisplayOffsetX = 0.500000\nDisplayOffsetY = 0.500000\nDisplayStretch = False\nRotateControlsWithScreen = False\n' \
                 "$_sec" "$_rot" >>"$PSP_INI"
         else
             sed -i "/^\[DisplayLayout\.$_sec\]/,/^\[/{
@@ -344,10 +356,12 @@ aplicar_rotacao() {
                 s/^DisplayOffsetX = .*/DisplayOffsetX = 0.500000/
                 s/^DisplayOffsetY = .*/DisplayOffsetY = 0.500000/
                 s/^DisplayStretch = .*/DisplayStretch = False/
+                s/^RotateControlsWithScreen = .*/RotateControlsWithScreen = False/
             }" "$PSP_INI"
             # Chave ausente na seção: acrescenta logo depois do cabeçalho.
             for _kv in "InternalScreenRotation = $_rot" "DisplayOffsetX = 0.500000" \
-                       "DisplayOffsetY = 0.500000" "DisplayStretch = False"; do
+                       "DisplayOffsetY = 0.500000" "DisplayStretch = False" \
+                       "RotateControlsWithScreen = False"; do
                 _k=${_kv%% =*}
                 if ! sed -n "/^\[DisplayLayout\.$_sec\]/,/^\[/p" "$PSP_INI" | grep -q "^$_k ="; then
                     sed -i "/^\[DisplayLayout\.$_sec\]/a $_kv" "$PSP_INI"
