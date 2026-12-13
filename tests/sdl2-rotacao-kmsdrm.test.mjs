@@ -66,14 +66,69 @@ test("sem rotacao, nada muda: o caminho antigo roda inteiro", async () => {
   assert.match(p, /panel_rotation/, "o campo tem de existir no DisplayData");
 });
 
-test("o FBO nasce no CreateContext: o SDL nao chama MakeCurrent ao criar", async () => {
+test("o FBO/programa NAO nascem no CreateContext: ali o contexto nao esta corrente", async () => {
   const p = await ler(PATCH);
-  // SDL_video.c:4104 — "Creating a context is assumed to make it current in the
-  // SDL driver". Sem criar o FBO aqui, o app desenha no FB 0, o swap limpa e
-  // apresenta uma textura vazia: TELA PRETA (medido no X55 em 05/12/2026).
-  assert.match(p, /^\+SD_GLContext KMSDRM_GLES_CreateContext|^\+KMSDRM_GLES_CreateContext|^\+SDL_GLContext KMSDRM_GLES_CreateContext/m,
-    "tem de substituir o CreateContext para bindar o FBO");
-  assert.match(p, /KMSDRM_GLES_CreateContext/, "nome da funcao do driver");
+  // Esta e' a correcao da issue #24, e ela inverte a versao anterior deste
+  // teste — que prendia justamente o defeito.
+  //
+  // Criar o contexto NAO o deixa corrente no KMSDRM; quem liga o contexto a
+  // superficie e' o MakeCurrent. Os objetos GL (FBO, textura, programa, VBO)
+  // criados no CreateContext nasciam sem contexto corrente, e o draw com eles
+  // mandava a GPU ler descritor nao mapeado:
+  //
+  //   panfrost: Unhandled Page fault in AS0 ... TRANSLATION_FAULT_1, READ
+  //   panfrost: js fault, js=1, status=JOB_BUS_FAULT
+  //
+  // uma vez a cada dois quadros, com a tela piscando e ficando preta.
+  assert.match(p, /\+SDL_GLContext KMSDRM_GLES_CreateContext/, "o CreateContext continua existindo");
+  // O corpo da funcao no patch vai do `+SDL_GLContext KMSDRM_GLES_CreateContext`
+  // ate' a primeira linha `+}` depois dele.
+  const ini = p.indexOf("+SDL_GLContext KMSDRM_GLES_CreateContext");
+  const funcao = p.slice(ini, p.indexOf("\n+}", ini));
+  assert.doesNotMatch(funcao, /rot_cria|rot_bind/,
+    "o CreateContext NAO pode criar/bindar o FBO: sem contexto corrente os objetos saem invalidos");
+  // E o MakeCurrent passa a ser o ponto de criacao.
+  assert.match(p, /\+int KMSDRM_GLES_MakeCurrent/, "tem de substituir o MakeCurrent");
+  const mki = p.indexOf("+int KMSDRM_GLES_MakeCurrent");
+  assert.match(p.slice(mki, p.indexOf("\n+}", mki)), /rot_cria/,
+    "o MakeCurrent e' o primeiro ponto com contexto de verdade: e' ele que cria");
+});
+
+test("o blit devolve o estado GL do app: programa, framebuffer, viewport, textura e VBO", async () => {
+  const p = await ler(PATCH);
+  // Mexer no estado global sem restaurar faz o proximo draw do app rodar com o
+  // estado do blit. O renderer do SDL guarda a copia dele e so' reenvia quando
+  // acha que mudou.
+  for (const [simbolo, motivo] of [
+    ["RGL_CURRENT_PROGRAM", "programa corrente (o renderer do SDL so' chama glUseProgram quando muda)"],
+    ["RGL_FRAMEBUFFER_BINDING", "framebuffer ligado"],
+    ["RGL_VIEWPORT", "viewport"],
+    ["RGL_ACTIVE_TEXTURE", "unidade de textura ativa"],
+    ["RGL_ARRAY_BUFFER_BINDING", "VBO ligado"],
+  ]) {
+    // Definicao E uso: so' a definicao nao restaura nada, e so' o uso nao compila.
+    assert.ok(new RegExp(`^\\+#define ${simbolo}\\s`, "m").test(p),
+      `${simbolo} sem #define no patch`);
+    assert.ok(p.includes(`r_glGetIntegerv(${simbolo}`),
+      `o blit tem de salvar/restaurar ${motivo} (falta o r_glGetIntegerv de ${simbolo})`);
+  }
+  // E os atributos de vertice, que sao globais e no GLES2 nao tem VAO garantido.
+  assert.match(p, /r_glGetVertexAttribiv/, "tem de salvar quais atributos estavam ligados");
+  assert.match(p, /r_glDisableVertexAttribArray/, "e desligar os que o blit ligou");
+});
+
+test("o blit liga a textura do FBO na unidade 0 em vez de herdar a do app", async () => {
+  const p = await ler(PATCH);
+  // `texture2D(u_tex, ...)` le a UNIDADE 0, que e' estado global: o app deixa a
+  // textura dele ligada ali. Sem religar, o blit amostra a textura errada.
+  assert.match(p, /r_glActiveTexture\(RGL_TEXTURE0\)/,
+    "tem de selecionar a unidade 0 explicitamente");
+  // A ordem importa: ligar a textura e SO' DEPOIS desenhar. Procurar a string
+  // solta passaria mesmo com o bind depois do draw.
+  const iBind = p.lastIndexOf("+    r_glBindTexture(RGL_TEXTURE_2D, windata->rot_tex);");
+  const iDraw = p.indexOf("+        r_glDrawArrays(RGL_TRIANGLE_STRIP, 0, 4);");
+  assert.ok(iBind > 0, "o blit nao liga a textura do FBO (rot_tex)");
+  assert.ok(iDraw > iBind, "a textura tem de ser ligada ANTES do glDrawArrays");
 });
 
 test("o blit usa VBO: o GLES do Mesa recusa client-side arrays", async () => {

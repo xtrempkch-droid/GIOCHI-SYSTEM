@@ -47,15 +47,27 @@ O build grava, a partir do DTB:
 
 ```console
 $ cat /etc/giochi/rotacao
-graus=270
+graus=0
+painel_graus=270
+sdl=270
 fbcon=3
 origem=dtb
 ```
 
-- `graus` — a rotação do painel, em graus anti-horários, igual ao DT.
-- `fbcon` — o valor equivalente de `fbcon/rotate` (`graus / 90`), para quem já
-  lê esse número.
+- `graus` — **o que o APP precisa girar**. É 0 quando o toolkit já gira; numa
+  imagem sem o patch do `libSDL2` era a rotação do painel.
+- `painel_graus` — a rotação do painel, em graus anti-horários, igual ao DT.
+  É o **fato do hardware**, e é com ele que os gates comparam.
+- `sdl` — quanto o `libSDL2` desta imagem aplica sozinho.
+- `fbcon` — o valor equivalente de `fbcon/rotate` (`painel_graus / 90`).
 - `origem=dtb` — diz que o valor não é um palpite.
+
+**Duas rotações, e confundi-las custa 180° fora.** Se `sdl` e `graus` forem
+ambos diferentes de zero, o app gira por cima do que o toolkit já girou. O
+`giochi-selftest` avisa nesse caso, e o `giochi-orientacao` mostra as três.
+
+Imagem de campo não tem as chaves novas: ali `graus` era a do painel, e os dois
+formatos continuam válidos de propósito — build novo e imagem antiga convivem.
 
 Quem desenha por KMS pode ler a propriedade **"panel orientation"** do conector
 (`drmModeObjectGetProperties`); o arquivo é o caminho barato para quem não quer
@@ -81,10 +93,29 @@ só os planos **Cluster** (OVERLAY, buffers **AFBC**) aceitam `ROTATE_90|270`;
 os planos primários (`Smart`/`Esmart`) só aceitam `REFLECT_Y`. Um framebuffer
 linear XRGB — o de SDL/KMSDRM, PortMaster e da engine — **não gira no scanout**.
 
-Portanto cada app de tela cheia precisa girar sozinho. O sistema entrega a
-informação (DT → conector → `/etc/giochi/rotacao`), não o giro. O launcher lê
-`GIOCHI_ROTATE`/`/user/.config/giochi/rotation`; o pedido aos jogos está em
-`GIOCHI-ENGINE#11`.
+Portanto **quem gira é o toolkit ou o app** — o scanout não gira nenhum dos
+dois. Nesta imagem quem gira é o `libSDL2` (patch abaixo), então app que roda
+por SDL2 **não deve girar nada**; app KMS puro gira o próprio conteúdo.
+
+### O patch do `libSDL2` no KMSDRM
+
+`buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch`: o app
+desenha num FBO do tamanho lógico e o swap apresenta a textura girada no
+framebuffer do GBM. A detecção é pela propriedade DRM `panel orientation` — não
+há lista de aparelhos, e painel paisagem (R35S, X35H) não muda uma linha de
+comportamento. `SDL_VIDEO_KMSDRM_ROTATE=0|90|180|270` sobrepõe, para A/B.
+
+**A armadilha que custou a issue #24:** os objetos GL (FBO, textura, programa,
+VBO) eram criados em `KMSDRM_GLES_CreateContext`, e **criar o contexto não o
+deixa corrente no KMSDRM** — quem liga o contexto à superfície é o
+`MakeCurrent`. Os objetos nasciam sem contexto e o draw com eles mandava a GPU
+ler descritor não mapeado: `Unhandled Page fault ... TRANSLATION_FAULT_1`, uma
+vez a cada dois quadros, tela piscando e preta. A criação agora acontece no
+`MakeCurrent`.
+
+E o blit **devolve** o estado GL do app (programa, framebuffer, viewport,
+textura ativa, VBO e atributos de vértice): mexer em estado global sem
+restaurar faz o próximo draw do app rodar com o estado do blit.
 
 ## 6. Como conferir num aparelho
 

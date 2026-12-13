@@ -12595,3 +12595,91 @@ já crescer com poucos draws, é a GPU (G52 × G31) — e aí o próximo passo �
 - **A #19 num cartão de 128 GB de verdade:** as três correções foram exercitadas
   em bancada e o caminho do aparelho foi medido na X55 em 01/12 (§48), antes
   desta rodada.
+
+## 50. A rotação por FBO falhava a GPU porque os objetos GL nasciam sem contexto (issue #24, 13/12/2026)
+
+O patch de rotação do `libSDL2` (§12.95) funcionava — a tela aparecia girada — e
+**todo cliente acelerado falhava a GPU**, uma vez a cada dois quadros:
+
+```text
+panfrost fde60000.gpu: Unhandled Page fault in AS0 at VA 0x00000000E3D72AF0
+        decoded fault status: SLAVE FAULT
+        exception type 0xC1: TRANSLATION_FAULT_1
+        access type 0x2: READ
+panfrost fde60000.gpu: js fault, js=1, status=JOB_BUS_FAULT
+```
+
+Na tela: o primeiro quadro aparecia, os seguintes não. O processo continuava vivo
+e desenhando a 60 Hz — então o supervisor não tinha o que reiniciar.
+
+### A causa: `CreateContext` não deixa o contexto corrente
+
+O FBO, a textura, o programa e o VBO eram criados em
+`KMSDRM_GLES_CreateContext`. O comentário do próprio SDL diz que criar o contexto
+"is assumed to make it current in the SDL driver" — **e no KMSDRM não é**: quem
+liga o contexto à superfície é o `MakeCurrent`. Os objetos GL nasciam sem
+contexto corrente, e o draw com eles mandava a GPU ler descritor que nunca foi
+mapeado.
+
+Mover a criação para o `KMSDRM_GLES_MakeCurrent` resolveu: 200 quadros, zero
+falhas, e a captura do scanout com a vista 1280x720 preenchida 100% sem tarja.
+
+### As quatro hipóteses que caíram antes, e por que caíram
+
+O caminho até a causa foi longo porque **quatro dos cinco suspeitos eram
+razoáveis** e nenhum era o culpado:
+
+| Hipótese | Como foi testada | Resultado |
+| --- | --- | --- |
+| a textura do app na unidade 0 | desligar `glBindTexture(0)` antes do presente | falhava igual |
+| os atributos de vértice do blit | salvar e restaurar com `glGetVertexAttribiv` | falhava igual |
+| o `glUseProgram(0)` no fim do blit | salvar/restaurar `GL_CURRENT_PROGRAM` | falhava igual |
+| o `glBufferData` por quadro | não reenviar o VBO | **falso positivo**: sem dados no VBO o draw não fazia nada |
+| viewport, framebuffer, textura ativa, VBO | salvar e restaurar tudo | falhava igual |
+
+O quarto é o mais instrutivo: o teste "sem `glBufferData`" dava 0 falhas porque
+o VBO ficava **vazio** e o draw não desenhava nada. Ele media "o blit não roda",
+não "o `glBufferData` é a causa". Um controle negativo que desliga o efeito junto
+com a causa não prova nada.
+
+### A contaminação que custou uma hora
+
+**Depois que a GPU falha uma vez, todo cliente acelerado falha até o reboot** —
+está escrito na própria issue, e eu ignorei. Com isso, cada medição depois da
+primeira falha media o estado ruim, e não o caso testado. O sintoma foi a mesma
+configuração dar `20 falhas` e `0 falhas` em momentos diferentes.
+
+A regra que fica: **medir falha de GPU exige reboot entre as amostras**. O helper
+de bancada que faz isso (reiniciar, esperar o SSH, rodar um caso, ler o dmesg)
+custa ~90 s por amostra e é o único jeito de comparar.
+
+### O que ficou no patch, e o que cada peça prende
+
+| Peça | Por quê |
+| --- | --- |
+| criação no `MakeCurrent` | a correção |
+| salvar/restaurar programa, framebuffer, viewport, textura ativa e VBO | o blit é um corpo estranho no estado GL do app |
+| salvar/restaurar os atributos de vértice | são globais, e no GLES2 não há VAO garantido |
+| ligar `rot_tex` na unidade 0 e amarrar o sampler | `texture2D` lê a unidade, não o programa |
+| VBO só quando os vértices mudam | evita orphaning por quadro |
+
+`tests/sdl2-rotacao-kmsdrm.test.mjs` foi a 15 casos, e o teste que prendia o
+defeito foi **invertido** (antes exigia o FBO no `CreateContext`). Verificado por
+mutação: devolver o `rot_cria` ao `CreateContext` reprova; tirar o salvamento do
+programa reprova; ligar a textura depois do draw reprova.
+
+### A ferramenta de orientação mandava procurar trabalho que não existia (issue #23)
+
+`giochi-orientacao` dizia "apps GL giram o próprio conteúdo" impresso como texto
+fixo, escrito antes do patch. Agora ela lê `sdl=` do contrato e diz quem gira, e
+a linha do arquivo passou a mostrar as **três** rotações — `painel`, `app` e
+`sdl` — em vez de um "270" sem dizer de qual se trata. Quem lesse a versão antiga
+concluía o oposto do que estava medido.
+
+### O que não foi provado
+
+- Um jogo de tela cheia de verdade rodando com o patch (o launcher e os
+  programas de teste foram). **O PPSSPP é o caso especial que já se sabe
+  diferente**: ele não passa pelo swap do SDL e precisa do giro próprio
+  (§12.99-A), então ele continua com `SDL_VIDEO_KMSDRM_ROTATE=0`.
+- Os ângulos 90 e 180: o X55 usa 270, e R35S/X35H usam 0.

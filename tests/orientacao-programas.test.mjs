@@ -164,6 +164,27 @@ test("o veredito separa orientação do SISTEMA e do APP", async () => {
   assert.match(t, /reflete|REFLECT_Y/, "e por que o scanout não gira");
 });
 
+test("a linha do /etc/giochi/rotacao diz QUAL das duas rotações está mostrando", async () => {
+  const t = await ler(CLI);
+  // Issue #23: o arquivo tem `graus` (o que o app gira) e `painel_graus` (a do
+  // DTB). Imprimir só "270" faz o leitor concluir que o app tem de girar — o
+  // oposto do que o arquivo diz.
+  assert.match(t, /painel=\$?\{?CONTRATO/, "tem de nomear a rotação do PAINEL");
+  assert.match(t, /app=\$?\{?APP/, "e a que sobra para o APP");
+  assert.match(t, /sdl=\$?\{?SDL_GIRA/, "e a que o toolkit aplica");
+});
+
+test("o bloco de programas segue o libSDL2 desta imagem, não o mundo anterior", async () => {
+  const t = await ler(CLI);
+  // Com o patch de rotação, quem gira é o toolkit — e a ferramenta tem de
+  // dizer isso. Dizer "apps GL giram o próprio conteúdo" manda procurar
+  // trabalho que já não existe (issue #23).
+  assert.match(t, /libSDL2 apresenta girado|pontapé|patch b4f2244/,
+    "tem de dizer que o libSDL2 gira, quando ele gira");
+  // E o aviso do 180° fora: sdl e app girando ao mesmo tempo.
+  assert.match(t, /180° fora|180 fora/, "tem de avisar quando os dois giram");
+});
+
 test("o drm-capture existe e lê o framebuffer do CRTC, não o fb0", async () => {
   const c = await ler(CAP_C);
   // `/dev/fb0` é o emulador de fbdev do drm_fb_helper e NÃO reflete o scanout

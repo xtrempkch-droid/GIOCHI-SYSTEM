@@ -122,6 +122,13 @@ graus_sdl_contrato() {
     sed -n 's/^sdl=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
 }
 
+# O que o APP giraria. Com o patch do SDL2 e' 0; numa imagem antiga era a do
+# painel — e e' por isso que a saida tem de dizer QUAL das duas esta mostrando
+# (issue #23).
+graus_app_contrato() {
+    sed -n 's/^graus=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
+}
+
 fbcon_valor() { cat "$FBCON_ROTATE" 2>/dev/null; }
 
 # O console de texto só gira se o fbcon TIVER assumido. Com
@@ -143,6 +150,7 @@ fbcon_assumiu() {
 DT=$(graus_dt)
 CONTRATO=$(graus_painel_contrato)
 SDL_GIRA=$(graus_sdl_contrato)
+APP=$(graus_app_contrato)
 FBCON=$(fbcon_valor)
 MODO=$(orientacao_por_modo)
 if fbcon_assumiu; then ASSUMIU=sim; else ASSUMIU=nao; fi
@@ -158,6 +166,7 @@ if [ "$JSON" = 1 ]; then
     echo "dtb_graus=${DT:-indefinido}"
     echo "contrato_graus=${CONTRATO:-ausente}"
     echo "sdl_graus=${SDL_GIRA:-0}"
+    echo "app_graus=${APP:-0}"
     echo "fbcon_rotate=${FBCON:-indefinido}"
     echo "fbcon_assumiu=$ASSUMIU"
     echo "painel=$MODO"
@@ -176,7 +185,8 @@ fi
 echo "orientacao da tela"
 echo
 printf '  %-22s %s\n' "device tree"      "${DT:-indefinido}°  ← a fonte"
-printf '  %-22s %s\n' "/etc/giochi/rotacao" "${CONTRATO:-ausente}"
+printf '  %-22s %s\n' "/etc/giochi/rotacao" \
+    "painel=${CONTRATO:-ausente}° (do DTB)  app=${APP:-?}° (o que sobra para o app)  sdl=${SDL_GIRA:-0}°"
 printf '  %-22s %s\n' "fbcon/rotate"     "${FBCON:-indefinido}"
 printf '  %-22s %s\n' "fbcon assumiu"    "$ASSUMIU"
 printf '  %-22s %s\n' "painel"           "$MODO"
@@ -226,17 +236,27 @@ case "$MODO" in
 esac
 
 echo
-echo "programas: quem gira o conteudo e o app, e o sistema entrega o valor"
+echo "programas: quem gira o conteudo"
 echo
 printf '  %-26s %s\n' "console de texto" "gira pelo kernel (fbcon) — nao depende do app"
 printf '  %-26s %s\n' "splash"           "gerado ja girado pelo post-build, do DTB"
 printf '  %-26s %s\n' "launcher"         "le GIOCHI_ROTATE / /etc/giochi/rotacao (GIOCHI-APP)"
-printf '  %-26s %s\n' "apps GL (KMSDRM)" "giram o proprio conteudo — nao ha giro no scanout"
+if [ "${SDL_GIRA:-0}" != 0 ]; then
+    printf '  %-26s %s\n' "apps SDL (KMSDRM)" "NAO giram — o libSDL2 apresenta girado (patch b4f2244)"
+else
+    printf '  %-26s %s\n' "apps SDL (KMSDRM)" "giram o proprio conteudo — o libSDL2 desta imagem nao gira"
+fi
+printf '  %-26s %s\n' "apps GL puro (KMS)" "giram o proprio conteudo — nao ha giro no scanout"
 echo
 echo "  Por que nao ha giro no scanout: no RK3566 os planes primarios"
 echo "  (Smart/Esmart) so aceitam REFLECT_Y; ROTATE_90/270 existe apenas nos"
 echo "  planes Cluster, que sao OVERLAY e exigem AFBC (rockchip_vop2_reg.c)."
-echo "  O KMSDRM usa o primario. Sem um compositor no meio, cada app gira o seu."
+echo "  O KMSDRM usa o primario. Quem gira e' o toolkit (libSDL2) ou o proprio app."
+if [ "${SDL_GIRA:-0}" != 0 ] && [ "${APP:-0}" != 0 ]; then
+    echo
+    echo "  [AVISO] sdl=${SDL_GIRA}° e o app tambem giraria ${APP}°: 180° fora."
+    echo "          o app nao deve girar quando roda por SDL2 (AGENTS §12.97)"
+fi
 echo
 if [ "$RC" = 0 ]; then
     echo "veredito: a orientacao do sistema esta correta."

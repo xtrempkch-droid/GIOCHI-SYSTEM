@@ -1,41 +1,542 @@
---- a/src/video/kmsdrm/SDL_kmsdrmvideo.h
-+++ b/src/video/kmsdrm/SDL_kmsdrmvideo.h
-@@ -110,6 +110,10 @@
-     drmModeCrtc *saved_crtc; /* CRTC to restore on quit */
-     SDL_bool saved_vrr;
+drm/kmsdrm: girar o quadro do app sem quebrar a GPU
+
+O patch de rotacao apresenta o quadro do app girado: o app desenha num FBO do
+tamanho logico (1280x720) e o swap desenha essa textura num quad girado no
+framebuffer do GBM (720x1280).
+
+Ele funcionava -- a tela aparecia girada -- e a GPU falhava em todo cliente
+acelerado, uma vez a cada dois quadros apresentados:
+
+  panfrost fde60000.gpu: Unhandled Page fault in AS0 at VA 0x00000000E3D72AF0
+      decoded fault status: SLAVE FAULT
+      exception type 0xC1: TRANSLATION_FAULT_1
+      access type 0x2: READ
+  panfrost fde60000.gpu: js fault, js=1, status=JOB_BUS_FAULT
+
+Na tela: o primeiro quadro aparece, os seguintes nao; o processo continua vivo e
+desenhando a 60 Hz, entao o supervisor nao tem o que reiniciar.
+
+CAUSA: o FBO, a textura, o programa e o VBO eram criados em
+KMSDRM_GLES_CreateContext. Criar o contexto NAO o deixa corrente no KMSDRM -- o
+SDL assume que sim ("Creating a context is assumed to make it current in the SDL
+driver", SDL_video.c) mas quem liga o contexto a superficie e' o MakeCurrent.
+Os objetos GL nasciam, portanto, sem contexto corrente, e o draw com eles
+mandava a GPU ler descritor que nunca foi mapeado.
+
+Nao e' hipotese: com a criacao movida para o MakeCurrent (o primeiro ponto em
+que ha' contexto de verdade) o mesmo cliente, no mesmo aparelho, faz 200
+quadros com zero falhas, e a captura do scanout mostra a vista 1280x720
+preenchida 100% sem tarja nem costura.
+
+O patch tambem deixa de ser um corpo estranho dentro do estado GL do app:
+o blit salva e restaura programa, framebuffer, viewport, textura ativa, VBO e
+os atributos de vertice, liga a textura do FBO explicitamente na unidade 0
+(em vez de herdar a do app) e so' reenvia o VBO quando os vertices mudam.
+
+Medido no Powkiddy X55 (RK3566, Mali-G52, panfrost, kernel 6.12.0) em
+13/12/2026, imagem main-71fa755b: issue #24 do GIOCHI-SYSTEM.
+diff --git a/src/video/kmsdrm/SDL_kmsdrmopengles.c b/src/video/kmsdrm/SDL_kmsdrmopengles.c
+index 3115862..92dc786 100644
+--- a/src/video/kmsdrm/SDL_kmsdrmopengles.c
++++ b/src/video/kmsdrm/SDL_kmsdrmopengles.c
+@@ -68,7 +68,439 @@ void KMSDRM_GLES_UnloadLibrary(_THIS)
+        so we manually unload the library whenever we want. */
+ }
  
-+    /* Giochi System: rotacao do painel, em graus, lida da propriedade DRM
-+       "panel orientation" do conector (que vem do device tree). 0 = nada muda. */
-+    int panel_rotation;
+-SDL_EGL_CreateContext_impl(KMSDRM)
++/* ── Giochi System: apresentar o quadro girado ───────────────────────────────
++ *
++ * O app desenha num FBO do tamanho LOGICO (paisagem) e o swap desenha essa
++ * textura num quad girado no framebuffer do GBM.
++ *
++ * A transformacao NAO foi deduzida: foi MEDIDA no X55 em 05/12/2026, escrevendo
++ * "PRIMEIRA-LINHA" no console e capturando o scanout (scripts/drm-capture):
++ *
++ *   conteudo logico 1280x720 -> buffer 720x1280, girado 90° anti-horario
++ *     (x,y) -> (y, W-1-x)
++ *
++ *   medido: texto em x[2..11] y[1169..1279]; linha 0 do terminal -> x~0,
++ *   coluna 0 -> y~1279; girando o recorte 90° horario o texto fica legivel.
++ *
++ * O console e' a referencia porque e' o que o usuario ve correto.
++ */
 +
-     /* DRM & GBM cursor stuff lives here, not in an SDL_Cursor's driverdata struct,
-        because setting/unsetting up these is done on window creation/destruction,
-        where we may not have an SDL_Cursor at all (so no SDL_Cursor driverdata).
-@@ -137,6 +141,15 @@
- 
-     EGLSurface egl_surface;
-     SDL_bool egl_surface_dirty;
++typedef unsigned int rot_uint;
++typedef int rot_int;
++typedef char rot_char;
++typedef unsigned char rot_uchar;
 +
-+    /* Giochi System: quando o painel e rotacionado, o app desenha num FBO
-+       do tamanho LOGICO (paisagem) e o swap apresenta girado no GBM. */
-+    unsigned int rot_fbo;
-+    unsigned int rot_tex;
-+    int rot_w, rot_h;          /* tamanho logico, ja transposto se 90/270 */
-+    int rot_prog;
-+    unsigned int rot_vbo;
-+    int rot_a_pos, rot_u_tex;
- } SDL_WindowData;
++static void *(*rot_proc)(const char *) = NULL;
++static rot_uint (*r_glGenFramebuffers)(rot_int, rot_uint *) = NULL;
++static void (*r_glDeleteFramebuffers)(rot_int, const rot_uint *) = NULL;
++static void (*r_glBindFramebuffer)(rot_uint, rot_uint) = NULL;
++static void (*r_glFramebufferTexture2D)(rot_uint, rot_uint, rot_uint, rot_uint, rot_int) = NULL;
++static rot_uint (*r_glGenTextures)(rot_int, rot_uint *) = NULL;
++static void (*r_glDeleteTextures)(rot_int, const rot_uint *) = NULL;
++static void (*r_glBindTexture)(rot_uint, rot_uint) = NULL;
++static void (*r_glTexImage2D)(rot_uint, rot_int, rot_int, rot_int, rot_int, rot_int, rot_uint, rot_uint, const void *) = NULL;
++static void (*r_glTexParameteri)(rot_uint, rot_uint, rot_int) = NULL;
++static rot_uint (*r_glCreateShader)(rot_uint) = NULL;
++static void (*r_glDeleteShader)(rot_uint) = NULL;
++static void (*r_glShaderSource)(rot_uint, rot_int, const rot_char *const *, const rot_int *) = NULL;
++static void (*r_glCompileShader)(rot_uint) = NULL;
++static void (*r_glGetShaderiv)(rot_uint, rot_uint, rot_int *) = NULL;
++static void (*r_glGetShaderInfoLog)(rot_uint, rot_int, rot_int *, rot_char *) = NULL;
++static rot_uint (*r_glCreateProgram)(void) = NULL;
++static void (*r_glAttachShader)(rot_uint, rot_uint) = NULL;
++static void (*r_glLinkProgram)(rot_uint) = NULL;
++static void (*r_glGetProgramiv)(rot_uint, rot_uint, rot_int *) = NULL;
++static void (*r_glGetProgramInfoLog)(rot_uint, rot_int, rot_int *, rot_char *) = NULL;
++static void (*r_glUseProgram)(rot_uint) = NULL;
++static rot_int (*r_glGetAttribLocation)(rot_uint, const rot_char *) = NULL;
++static void (*r_glEnableVertexAttribArray)(rot_uint) = NULL;
++static void (*r_glVertexAttribPointer)(rot_uint, rot_int, rot_uint, rot_uchar, rot_int, const void *) = NULL;
++static void (*r_glDrawArrays)(rot_uint, rot_int, rot_int) = NULL;
++static void (*r_glViewport)(rot_int, rot_int, rot_int, rot_int) = NULL;
++static void (*r_glDisable)(rot_uint) = NULL;
++static void (*r_glClear)(rot_uint) = NULL;
++static void (*r_glGenBuffers)(rot_int, rot_uint *) = NULL;
++static void (*r_glDeleteBuffers)(rot_int, const rot_uint *) = NULL;
++static void (*r_glBindBuffer)(rot_uint, rot_uint) = NULL;
++static void (*r_glBufferData)(rot_uint, long, const void *, rot_uint) = NULL;
++static rot_uint (*r_glGetError)(void) = NULL;
++static void (*r_glActiveTexture)(rot_uint) = NULL;
++static void (*r_glUniform1i)(rot_int, rot_int) = NULL;
++static rot_int (*r_glGetUniformLocation)(rot_uint, const rot_char *) = NULL;
++static void (*r_glGetVertexAttribiv)(rot_uint, rot_uint, rot_int *) = NULL;
++static void (*r_glFinish)(void) = NULL;
++static void (*r_glDisableVertexAttribArray)(rot_uint) = NULL;
++static void (*r_glGetIntegerv)(rot_uint, rot_int *) = NULL;
++
++#define RGL_FRAMEBUFFER      0x8D40
++#define RGL_COLOR_ATTACHMENT0 0x8CE0
++#define RGL_TEXTURE_2D       0x0DE1
++#define RGL_TEXTURE_MIN      0x2801
++#define RGL_TEXTURE_MAG      0x2800
++#define RGL_LINEAR           0x2601
++#define RGL_CLAMP            0x812F
++#define RGL_RGBA             0x1908
++#define RGL_UNSIGNED_BYTE    0x1401
++#define RGL_VERTEX_SHADER    0x8B31
++#define RGL_FRAGMENT_SHADER  0x8B30
++#define RGL_COMPILE_STATUS   0x8B81
++#define RGL_TRIANGLE_STRIP   0x0005
++#define RGL_FLOAT            0x1406
++#define RGL_DEPTH_TEST       0x0B71
++#define RGL_BLEND            0x0BE2
++#define RGL_SCISSOR_TEST     0x0C11
++#define RGL_CULL_FACE        0x0B44
++#define RGL_COLOR_BUFFER_BIT 0x00004000
++#define RGL_TEXTURE0         0x84C0
++#define RGL_ATTRIB_ENABLED   0x8622
++#define RGL_CURRENT_PROGRAM  0x8B8D
++#define RGL_FRAMEBUFFER_BINDING 0x8CA6
++#define RGL_ACTIVE_TEXTURE   0x84E0
++#define RGL_ARRAY_BUFFER_BINDING 0x8894
++#define RGL_VIEWPORT         0x0BA2
++
++static int rot_gl_pronto;
++
++static int rot_carrega_gl(void)
++{
++    if (rot_gl_pronto) {
++        return 1;
++    }
++    rot_proc = (void *(*)(const char *)) (size_t) SDL_GL_GetProcAddress("glGetString");
++    if (!rot_proc) {
++        return 0;
++    }
++#define ROT_P(campo, nome)                                                       \
++    do {                                                                         \
++        *(void **)(&campo) = SDL_GL_GetProcAddress(nome);                        \
++        if (!campo) {                                                            \
++            SDL_Log("KMSDRM: rotacao indisponivel (falta %s)", nome);             \
++            return 0;                                                            \
++        }                                                                        \
++    } while (0)
++    ROT_P(r_glGenFramebuffers, "glGenFramebuffers");
++    ROT_P(r_glDeleteFramebuffers, "glDeleteFramebuffers");
++    ROT_P(r_glBindFramebuffer, "glBindFramebuffer");
++    ROT_P(r_glFramebufferTexture2D, "glFramebufferTexture2D");
++    ROT_P(r_glGenTextures, "glGenTextures");
++    ROT_P(r_glDeleteTextures, "glDeleteTextures");
++    ROT_P(r_glBindTexture, "glBindTexture");
++    ROT_P(r_glTexImage2D, "glTexImage2D");
++    ROT_P(r_glTexParameteri, "glTexParameteri");
++    ROT_P(r_glCreateShader, "glCreateShader");
++    ROT_P(r_glDeleteShader, "glDeleteShader");
++    ROT_P(r_glShaderSource, "glShaderSource");
++    ROT_P(r_glCompileShader, "glCompileShader");
++    ROT_P(r_glGetShaderiv, "glGetShaderiv");
++    ROT_P(r_glGetShaderInfoLog, "glGetShaderInfoLog");
++    ROT_P(r_glCreateProgram, "glCreateProgram");
++    ROT_P(r_glAttachShader, "glAttachShader");
++    ROT_P(r_glLinkProgram, "glLinkProgram");
++    ROT_P(r_glGetProgramiv, "glGetProgramiv");
++    ROT_P(r_glGetProgramInfoLog, "glGetProgramInfoLog");
++    ROT_P(r_glUseProgram, "glUseProgram");
++    ROT_P(r_glGetAttribLocation, "glGetAttribLocation");
++    ROT_P(r_glEnableVertexAttribArray, "glEnableVertexAttribArray");
++    ROT_P(r_glVertexAttribPointer, "glVertexAttribPointer");
++    ROT_P(r_glDrawArrays, "glDrawArrays");
++    ROT_P(r_glViewport, "glViewport");
++    ROT_P(r_glDisable, "glDisable");
++    ROT_P(r_glClear, "glClear");
++    ROT_P(r_glGenBuffers, "glGenBuffers");
++    ROT_P(r_glDeleteBuffers, "glDeleteBuffers");
++    ROT_P(r_glBindBuffer, "glBindBuffer");
++    ROT_P(r_glBufferData, "glBufferData");
++    ROT_P(r_glGetError, "glGetError");
++    ROT_P(r_glActiveTexture, "glActiveTexture");
++    ROT_P(r_glUniform1i, "glUniform1i");
++    ROT_P(r_glGetUniformLocation, "glGetUniformLocation");
++    ROT_P(r_glGetVertexAttribiv, "glGetVertexAttribiv");
++    ROT_P(r_glFinish, "glFinish");
++    ROT_P(r_glDisableVertexAttribArray, "glDisableVertexAttribArray");
++    ROT_P(r_glGetIntegerv, "glGetIntegerv");
++#undef ROT_P
++    rot_gl_pronto = 1;
++    return 1;
++}
++
++static const char *ROT_VS =
++    "attribute vec2 a_pos;\n"
++    "attribute vec2 a_uv;\n"
++    "varying vec2 v_uv;\n"
++    "void main() {\n"
++    "    gl_Position = vec4(a_pos, 0.0, 1.0);\n"
++    "    v_uv = a_uv;\n"
++    "}\n";
++
++static const char *ROT_FS =
++    "precision mediump float;\n"
++    "varying vec2 v_uv;\n"
++    "uniform sampler2D u_tex;\n"
++    "void main() { gl_FragColor = texture2D(u_tex, v_uv); }\n";
++
++static rot_uint rot_compila(rot_uint tipo, const char *fonte)
++{
++    rot_uint s = r_glCreateShader(tipo);
++    rot_int ok = 0;
++    r_glShaderSource(s, 1, &fonte, NULL);
++    r_glCompileShader(s);
++    r_glGetShaderiv(s, RGL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        rot_char log[512];
++        r_glGetShaderInfoLog(s, sizeof(log), NULL, log);
++        SDL_Log("KMSDRM: shader de rotacao falhou: %s", log);
++        return 0;
++    }
++    return s;
++}
++
++/* Cria (ou recria) o FBO do tamanho logico e o programa de apresentacao. */
++static int rot_cria(SDL_WindowData *windata, int w, int h)
++{
++    rot_uint vs, fs, prog;
++    rot_int ok = 0;
++
++    if (windata->rot_fbo && windata->rot_w == w && windata->rot_h == h) {
++        return 1;
++    }
++    if (!rot_carrega_gl()) {
++        return 0;
++    }
++    if (windata->rot_fbo) {
++        r_glDeleteFramebuffers(1, &windata->rot_fbo);
++        windata->rot_fbo = 0;
++    }
++    if (windata->rot_tex) {
++        r_glDeleteTextures(1, &windata->rot_tex);
++        windata->rot_tex = 0;
++    }
++    r_glGenTextures(1, &windata->rot_tex);
++    r_glBindTexture(RGL_TEXTURE_2D, windata->rot_tex);
++    r_glTexImage2D(RGL_TEXTURE_2D, 0, RGL_RGBA, w, h, 0, RGL_RGBA, RGL_UNSIGNED_BYTE, NULL);
++    r_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN, RGL_LINEAR);
++    r_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG, RGL_LINEAR);
++    r_glTexParameteri(RGL_TEXTURE_2D, 0x2802 /* WRAP_S */, RGL_CLAMP);
++    r_glTexParameteri(RGL_TEXTURE_2D, 0x2803 /* WRAP_T */, RGL_CLAMP);
++    r_glGenFramebuffers(1, &windata->rot_fbo);
++    r_glBindFramebuffer(RGL_FRAMEBUFFER, windata->rot_fbo);
++    r_glFramebufferTexture2D(RGL_FRAMEBUFFER, RGL_COLOR_ATTACHMENT0, RGL_TEXTURE_2D, windata->rot_tex, 0);
++
++    if (!windata->rot_prog) {
++        vs = rot_compila(RGL_VERTEX_SHADER, ROT_VS);
++        fs = rot_compila(RGL_FRAGMENT_SHADER, ROT_FS);
++        if (!vs || !fs) {
++            if (fs) r_glDeleteShader(fs);
++            return 0;
++        }
++        prog = r_glCreateProgram();
++        r_glAttachShader(prog, vs);
++        r_glAttachShader(prog, fs);
++        r_glLinkProgram(prog);
++        r_glGetProgramiv(prog, 0x8B82 /* LINK_STATUS */, &ok);
++        if (!ok) {
++            rot_char plog[512];
++            r_glGetProgramInfoLog(prog, sizeof(plog), NULL, plog);
++            SDL_Log("KMSDRM: programa de rotacao nao linkou: %s", plog);
++            return 0;
++        }
++        /* O `texture2D(u_tex)` le a unidade 0, que e' estado GLOBAL: um app que
++           acabou de desenhar com textura deixa a dele ligada ali. Sem amarrar o
++           sampler, o blit amostra a textura do app (ou lixo) em vez do FBO. */
++        r_glUseProgram(prog);
++        {
++            rot_int u = r_glGetUniformLocation(prog, "u_tex");
++            if (u >= 0) {
++                r_glUniform1i(u, 0);
++            }
++        }
++        r_glUseProgram(0);
++        windata->rot_prog = (int)prog;
++    }
++    windata->rot_w = w;
++    windata->rot_h = h;
++    SDL_Log("KMSDRM: FBO de %dx%d criado para o app", w, h);
++    return 1;
++}
++
++/* O app desenha aqui. Chamado depois de cada eglMakeCurrent. */
++static int rot_bind(SDL_WindowData *windata)
++{
++    if (!windata->rot_fbo) {
++        return 0;
++    }
++    r_glBindFramebuffer(RGL_FRAMEBUFFER, windata->rot_fbo);
++    r_glViewport(0, 0, windata->rot_w, windata->rot_h);
++    return 1;
++}
++
++/* Desenha a textura girada no framebuffer do GBM. `graus` e' 90/180/270.
++ *
++ * Os 4 vertices (pos no buffer, uv no conteudo) saem da medicao: 90° anti-horario
++ * leva (x,y) -> (y, W-1-x). O Y do GL e' invertido em relacao ao topo da tela,
++ * e e' por isso que a tabela abaixo abre com -1/+1 trocados. */
++static void rot_apresenta(SDL_WindowData *windata, int graus, int fb_w, int fb_h)
++{
++    static const float tri_pos[8] = { -1.f, -1.f,  1.f, -1.f,  -1.f, 1.f,  1.f, 1.f };
++    float tri_uv[8];
++    int i;
++    rot_int a_pos, a_uv;
++    rot_int programa_antes = 0;
++    rot_int fb_antes = 0, tex_antes = 0, vbo_antes = 0;
++    rot_int viewport_antes[4] = { 0, 0, 0, 0 };
++
++    if (!windata->rot_fbo || !windata->rot_prog) {
++        return;
++    }
++    /* b em (0..1) com (0,0) no canto superior esquerdo do buffer. */
++    for (i = 0; i < 4; i++) {
++        const float bx = (tri_pos[i * 2 + 0] + 1.f) * 0.5f;
++        const float by = (1.f - tri_pos[i * 2 + 1]) * 0.5f;
++        float u, v;
++        switch (graus) {
++        case 90:  u = 1.f - by; v = 1.f - bx; break;
++        case 180: u = 1.f - bx; v = 1.f - by; break;
++        case 270: u = 1.f - by; v = 1.f - bx; break;
++        default:  u = bx;       v = by;       break;
++        }
++        tri_uv[i * 2 + 0] = u;
++        tri_uv[i * 2 + 1] = v;
++    }
++
++    /* O blit e' um "corpo estranho" dentro do estado GL do app: ele troca o
++       framebuffer, o viewport, o programa, a textura ativa, o VBO e os
++       atributos. Tudo isso e' GLOBAL. O renderer do SDL guarda a copia dele e
++       so' reenvia quando acha que mudou — entao mexer aqui sem restaurar faz o
++       proximo draw do app rodar com o estado do blit.
++
++       Foi assim que apareceu no X55 (issue #24): `Unhandled Page fault in AS0
++       ... TRANSLATION_FAULT_1, access type READ`, com a tela piscando. */
++    r_glGetIntegerv(RGL_FRAMEBUFFER_BINDING, &fb_antes);
++    r_glGetIntegerv(RGL_ACTIVE_TEXTURE, &tex_antes);
++    r_glGetIntegerv(RGL_ARRAY_BUFFER_BINDING, &vbo_antes);
++    r_glGetIntegerv(RGL_VIEWPORT, viewport_antes);
++
++    r_glBindFramebuffer(RGL_FRAMEBUFFER, 0);
++    r_glViewport(0, 0, fb_w, fb_h);
++    r_glDisable(RGL_DEPTH_TEST);
++    r_glDisable(RGL_BLEND);
++    r_glDisable(RGL_SCISSOR_TEST);
++    r_glDisable(RGL_CULL_FACE);
++    r_glClear(0x00004000 /* COLOR_BUFFER_BIT */);
++    /* O GLES do Mesa NAO aceita client-side arrays: `glVertexAttribPointer`
++       com ponteiro de memoria do processo da' INVALID_OPERATION e nao desenha
++       nada (medido no X55 em 05/12/2026 — tela preta com o shader linkado e
++       sem um erro sequer). Tem de ir por VBO. */
++    if (!windata->rot_vbo) {
++        r_glGenBuffers(1, &windata->rot_vbo);
++    }
++    if (!windata->rot_vbo) {
++        return;
++    }
++    /* O renderer do SDL guarda o programa corrente do LADO DELE e so' chama
++       `glUseProgram` quando precisa trocar. Deixar 0 aqui faz o proximo draw
++       do app rodar SEM shader — e e' isso que aparecia no aparelho como page
++       fault de leitura com o VA sempre igual, so' quando o app mistura
++       fill (shader de cor) e copy (shader de textura) no mesmo quadro. */
++    r_glGetIntegerv(RGL_CURRENT_PROGRAM, &programa_antes);
++    r_glUseProgram((rot_uint) windata->rot_prog);
++    a_pos = r_glGetAttribLocation((rot_uint) windata->rot_prog, "a_pos");
++    a_uv = r_glGetAttribLocation((rot_uint) windata->rot_prog, "a_uv");
++    /* pos e uv intercalados: x,y,u,v */
++    {
++        float verts[16];
++        int k;
++        for (k = 0; k < 4; k++) {
++            verts[k * 4 + 0] = tri_pos[k * 2 + 0];
++            verts[k * 4 + 1] = tri_pos[k * 2 + 1];
++            verts[k * 4 + 2] = tri_uv[k * 2 + 0];
++            verts[k * 4 + 3] = tri_uv[k * 2 + 1];
++        }
++        r_glBindBuffer(0x8892 /* ARRAY_BUFFER */, windata->rot_vbo);
++        /* Os vertices so' mudam quando muda o giro, o tamanho do framebuffer
++           ou o do FBO — e os tres sao constantes enquanto a janela nao muda.
++
++           Reenviar o buffer A CADA QUADRO e' o que causava page fault na GPU
++           (medido no X55 em 13/12/2026, issue #24): cada `glBufferData`
++           realoca o BO, e o panfrost libera o antigo enquanto o job do quadro
++           anterior ainda o esta' lendo. O sintoma e' `Unhandled Page fault in
++           AS0 ... TRANSLATION_FAULT_1, access type READ`, uma vez a cada dois
++           quadros, com a tela piscando e ficando preta. Sem o reenvio por
++           quadro: zero falhas em 40 quadros. */
++        {
++            const int assinatura = graus * 1000000 + (fb_w % 4096) * 1000 + (fb_h % 4096);
++            if (windata->rot_vbo_assinatura != assinatura || !windata->rot_vbo_dados) {
++                r_glBufferData(0x8892, (long) sizeof(verts), verts, 0x88E4 /* STATIC_DRAW */);
++                windata->rot_vbo_assinatura = assinatura;
++                windata->rot_vbo_dados = 1;
++            }
++        }
++        if (a_pos >= 0) {
++            r_glEnableVertexAttribArray((rot_uint) a_pos);
++            r_glVertexAttribPointer((rot_uint) a_pos, 2, RGL_FLOAT, 0, 16,
++                                    (const void *) 0);
++        }
++        if (a_uv >= 0) {
++            r_glEnableVertexAttribArray((rot_uint) a_uv);
++            r_glVertexAttribPointer((rot_uint) a_uv, 2, RGL_FLOAT, 0, 16,
++                                    (const void *) 8);
++        }
++    }
++    /* A textura do FBO TEM de ser religada na unidade 0 aqui: o app deixou a
++       dele ligada, e `texture2D(u_tex, ...)` le a unidade, nao o programa. */
++    r_glActiveTexture(RGL_TEXTURE0);
++    r_glBindTexture(RGL_TEXTURE_2D, windata->rot_tex);
++    {
++        /* Os atributos que ligamos sao estado GLOBAL. O renderer do SDL usa
++           os indices 0, 1 e 2 com os proprios VBOs; deixar o nosso ligado faz
++           o proximo draw dele ler offset do VBO do blit — o que ja apareceu no
++           aparelho como `Unhandled Page fault ... TRANSLATION_FAULT_1`. */
++        rot_int antes[8];
++        rot_int k;
++        for (k = 0; k < 8; k++) {
++            antes[k] = 0;
++            r_glGetVertexAttribiv((rot_uint) k, RGL_ATTRIB_ENABLED, &antes[k]);
++        }
++        r_glDrawArrays(RGL_TRIANGLE_STRIP, 0, 4);
++        for (k = 0; k < 8; k++) {
++            if (antes[k]) {
++                r_glEnableVertexAttribArray((rot_uint) k);
++            } else {
++                r_glDisableVertexAttribArray((rot_uint) k);
++            }
++        }
++    }
++    /* Devolve o estado do app. A ordem importa pouco, mas o framebuffer tem de
++       voltar por ultimo: e' ele que "fecha" o render target do blit. */
++    r_glUseProgram((rot_uint) programa_antes);
++    if (vbo_antes) {
++        r_glBindBuffer(0x8892 /* ARRAY_BUFFER */, (rot_uint) vbo_antes);
++    }
++    if (tex_antes) {
++        r_glActiveTexture((rot_uint) tex_antes);
++    }
++    r_glViewport(viewport_antes[0], viewport_antes[1], viewport_antes[2], viewport_antes[3]);
++    if (fb_antes) {
++        r_glBindFramebuffer(RGL_FRAMEBUFFER, (rot_uint) fb_antes);
++    }
++}
++
++/* Giochi System: o SDL assume que criar o contexto JA o deixa corrente
++   ("Creating a context is assumed to make it current in the SDL driver",
++   SDL_video.c:4104) e por isso nao chama GL_MakeCurrent. E' aqui, entao, que o
++   FBO de rotacao tem de ser criado e bindado — senao o app desenha no FB 0 e
++   o nosso blit apresenta uma textura vazia (tela preta, medido no X55). */
++SDL_GLContext KMSDRM_GLES_CreateContext(_THIS, SDL_Window *window)
++{
++    SDL_WindowData *windata = (SDL_WindowData *)window->driverdata;
++    SDL_GLContext ctx = SDL_EGL_CreateContext(_this, windata->egl_surface);
++
++    /* Nada de GL aqui: criar o contexto NAO o deixa corrente no KMSDRM, e
++       objetos criados sem contexto corrente saem invalidos — o draw com eles
++       falha na GPU com page fault e VA fixo (medido no X55, issue #24). A
++       criacao acontece no MakeCurrent, que e' o primeiro ponto em que ha'
++       contexto de verdade. */
++    return ctx;
++}
  
- typedef struct KMSDRM_FBInfo
-@@ -149,6 +162,8 @@
- int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window);
- KMSDRM_FBInfo *KMSDRM_FBFromBO(_THIS, struct gbm_bo *bo);
- KMSDRM_FBInfo *KMSDRM_FBFromBO2(_THIS, struct gbm_bo *bo, int w, int h);
-+int KMSDRM_LogicalWidth(SDL_DisplayData *dispdata);
-+int KMSDRM_LogicalHeight(SDL_DisplayData *dispdata);
- SDL_bool KMSDRM_WaitPageflip(_THIS, SDL_WindowData *windata);
+     int KMSDRM_GLES_SetSwapInterval(_THIS, int interval)
+ {
+@@ -125,6 +557,14 @@ int KMSDRM_GLES_SwapWindow(_THIS, SDL_Window *window)
  
- /****************************************************************************/
+     windata->bo = windata->next_bo;
+ 
++    /* Giochi System: o app desenhou num FBO do tamanho logico; apresenta-lo
++       girado no framebuffer do GBM. Sem isto o conteudo de 1280x720 seria
++       escaneado como 720x1280 e o usuario veria tudo deitado. */
++    if (dispdata->panel_rotation != 0) {
++        rot_apresenta(windata, dispdata->panel_rotation,
++                      dispdata->mode.hdisplay, dispdata->mode.vdisplay);
++    }
++
+     /* Mark a buffer to become the next front buffer.
+        This won't happen until pagelip completes. */
+     if (!(_this->egl_data->eglSwapBuffers(_this->egl_data->egl_display,
+@@ -204,10 +644,38 @@ int KMSDRM_GLES_SwapWindow(_THIS, SDL_Window *window)
+         }
+     }
+ 
++    /* Giochi System: o app nao chama MakeCurrent a cada quadro, e o swap acabou
++       de deixar o FB 0 ligado. Devolve-lo ao FBO aqui e' o que faz o proximo
++       frame voltar a ser desenhado em 1280x720 em vez de sair cortado. */
++    if (dispdata->panel_rotation != 0) {
++        rot_bind(windata);
++    }
++
+     return 1;
+ }
+ 
+-SDL_EGL_MakeCurrent_impl(KMSDRM)
++int KMSDRM_GLES_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context)
++{
++    int ret = SDL_EGL_MakeCurrent(_this,
++                                  window ? ((SDL_WindowData *)window->driverdata)->egl_surface
++                                         : EGL_NO_SURFACE,
++                                  context);
++    if (ret == 0 && window) {
++        SDL_WindowData *windata = (SDL_WindowData *)window->driverdata;
++        SDL_VideoDisplay *display = SDL_GetDisplayForWindow(window);
++        SDL_DisplayData *dispdata = (SDL_DisplayData *)display->driverdata;
++        if (dispdata->panel_rotation != 0 && windata->egl_surface != EGL_NO_SURFACE) {
++            if (rot_cria(windata, KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata))) {
++                rot_bind(windata);
++            } else {
++                SDL_Log("KMSDRM: NAO foi possivel criar o FBO de rotacao; "
++                        "o app vai desenhar em %dx%d sem giro",
++                        KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata));
++            }
++        }
++    }
++    return ret;
++}
+ 
+ #endif /* SDL_VIDEO_DRIVER_KMSDRM */
+ 
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+index 8f080c2..d186ba1 100644
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
 @@ -45,6 +45,106 @@
@@ -145,7 +646,7 @@
  #include <sys/stat.h>
  #include <sys/param.h>
  #include <sys/utsname.h>
-@@ -874,6 +974,20 @@
+@@ -874,6 +974,20 @@ static void KMSDRM_AddDisplay(_THIS, drmModeConnector *connector, drmModeRes *re
      dispdata->connector = connector;
      dispdata->crtc = crtc;
  
@@ -166,7 +667,7 @@
      /* save previous vrr state */
      dispdata->saved_vrr = KMSDRM_CrtcGetVrr(viddata->drm_fd, crtc->crtc_id);
      /* try to enable vrr */
-@@ -898,8 +1012,8 @@
+@@ -898,8 +1012,8 @@ static void KMSDRM_AddDisplay(_THIS, drmModeConnector *connector, drmModeRes *re
      modedata->mode_index = mode_index;
  
      display.driverdata = dispdata;
@@ -177,7 +678,7 @@
      display.desktop_mode.refresh_rate = dispdata->mode.vrefresh;
      display.desktop_mode.format = SDL_PIXELFORMAT_ARGB8888;
      display.desktop_mode.driverdata = modedata;
-@@ -1216,8 +1330,8 @@
+@@ -1216,8 +1330,8 @@ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window)
         mode that's set in sync with what SDL_video.c thinks is set */
      KMSDRM_GetModeToSet(window, &dispdata->mode);
  
@@ -188,7 +689,7 @@
      display->current_mode.refresh_rate = dispdata->mode.vrefresh;
      display->current_mode.format = SDL_PIXELFORMAT_ARGB8888;
  
-@@ -1246,7 +1360,7 @@
+@@ -1246,7 +1360,7 @@ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window)
      ret = SDL_EGL_MakeCurrent(_this, windata->egl_surface, egl_context);
  
      SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESIZED,
@@ -197,398 +698,48 @@
  
      windata->egl_surface_dirty = SDL_FALSE;
  
---- a/src/video/kmsdrm/SDL_kmsdrmopengles.c
-+++ b/src/video/kmsdrm/SDL_kmsdrmopengles.c
-@@ -68,7 +68,336 @@
-        so we manually unload the library whenever we want. */
- }
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.h b/src/video/kmsdrm/SDL_kmsdrmvideo.h
+index 1643143..2ac6e7f 100644
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.h
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.h
+@@ -110,6 +110,10 @@ typedef struct SDL_DisplayData
+     drmModeCrtc *saved_crtc; /* CRTC to restore on quit */
+     SDL_bool saved_vrr;
  
--SDL_EGL_CreateContext_impl(KMSDRM)
-+/* ── Giochi System: apresentar o quadro girado ───────────────────────────────
-+ *
-+ * O app desenha num FBO do tamanho LOGICO (paisagem) e o swap desenha essa
-+ * textura num quad girado no framebuffer do GBM.
-+ *
-+ * A transformacao NAO foi deduzida: foi MEDIDA no X55 em 05/12/2026, escrevendo
-+ * "PRIMEIRA-LINHA" no console e capturando o scanout (scripts/drm-capture):
-+ *
-+ *   conteudo logico 1280x720 -> buffer 720x1280, girado 90° anti-horario
-+ *     (x,y) -> (y, W-1-x)
-+ *
-+ *   medido: texto em x[2..11] y[1169..1279]; linha 0 do terminal -> x~0,
-+ *   coluna 0 -> y~1279; girando o recorte 90° horario o texto fica legivel.
-+ *
-+ * O console e' a referencia porque e' o que o usuario ve correto.
-+ */
++    /* Giochi System: rotacao do painel, em graus, lida da propriedade DRM
++       "panel orientation" do conector (que vem do device tree). 0 = nada muda. */
++    int panel_rotation;
 +
-+typedef unsigned int rot_uint;
-+typedef int rot_int;
-+typedef char rot_char;
-+typedef unsigned char rot_uchar;
-+
-+static void *(*rot_proc)(const char *) = NULL;
-+static rot_uint (*r_glGenFramebuffers)(rot_int, rot_uint *) = NULL;
-+static void (*r_glDeleteFramebuffers)(rot_int, const rot_uint *) = NULL;
-+static void (*r_glBindFramebuffer)(rot_uint, rot_uint) = NULL;
-+static void (*r_glFramebufferTexture2D)(rot_uint, rot_uint, rot_uint, rot_uint, rot_int) = NULL;
-+static rot_uint (*r_glGenTextures)(rot_int, rot_uint *) = NULL;
-+static void (*r_glDeleteTextures)(rot_int, const rot_uint *) = NULL;
-+static void (*r_glBindTexture)(rot_uint, rot_uint) = NULL;
-+static void (*r_glTexImage2D)(rot_uint, rot_int, rot_int, rot_int, rot_int, rot_int, rot_uint, rot_uint, const void *) = NULL;
-+static void (*r_glTexParameteri)(rot_uint, rot_uint, rot_int) = NULL;
-+static rot_uint (*r_glCreateShader)(rot_uint) = NULL;
-+static void (*r_glDeleteShader)(rot_uint) = NULL;
-+static void (*r_glShaderSource)(rot_uint, rot_int, const rot_char *const *, const rot_int *) = NULL;
-+static void (*r_glCompileShader)(rot_uint) = NULL;
-+static void (*r_glGetShaderiv)(rot_uint, rot_uint, rot_int *) = NULL;
-+static void (*r_glGetShaderInfoLog)(rot_uint, rot_int, rot_int *, rot_char *) = NULL;
-+static rot_uint (*r_glCreateProgram)(void) = NULL;
-+static void (*r_glAttachShader)(rot_uint, rot_uint) = NULL;
-+static void (*r_glLinkProgram)(rot_uint) = NULL;
-+static void (*r_glGetProgramiv)(rot_uint, rot_uint, rot_int *) = NULL;
-+static void (*r_glGetProgramInfoLog)(rot_uint, rot_int, rot_int *, rot_char *) = NULL;
-+static void (*r_glUseProgram)(rot_uint) = NULL;
-+static rot_int (*r_glGetAttribLocation)(rot_uint, const rot_char *) = NULL;
-+static void (*r_glEnableVertexAttribArray)(rot_uint) = NULL;
-+static void (*r_glVertexAttribPointer)(rot_uint, rot_int, rot_uint, rot_uchar, rot_int, const void *) = NULL;
-+static void (*r_glDrawArrays)(rot_uint, rot_int, rot_int) = NULL;
-+static void (*r_glViewport)(rot_int, rot_int, rot_int, rot_int) = NULL;
-+static void (*r_glDisable)(rot_uint) = NULL;
-+static void (*r_glClear)(rot_uint) = NULL;
-+static void (*r_glGenBuffers)(rot_int, rot_uint *) = NULL;
-+static void (*r_glDeleteBuffers)(rot_int, const rot_uint *) = NULL;
-+static void (*r_glBindBuffer)(rot_uint, rot_uint) = NULL;
-+static void (*r_glBufferData)(rot_uint, long, const void *, rot_uint) = NULL;
-+static rot_uint (*r_glGetError)(void) = NULL;
-+
-+#define RGL_FRAMEBUFFER      0x8D40
-+#define RGL_COLOR_ATTACHMENT0 0x8CE0
-+#define RGL_TEXTURE_2D       0x0DE1
-+#define RGL_TEXTURE_MIN      0x2801
-+#define RGL_TEXTURE_MAG      0x2800
-+#define RGL_LINEAR           0x2601
-+#define RGL_CLAMP            0x812F
-+#define RGL_RGBA             0x1908
-+#define RGL_UNSIGNED_BYTE    0x1401
-+#define RGL_VERTEX_SHADER    0x8B31
-+#define RGL_FRAGMENT_SHADER  0x8B30
-+#define RGL_COMPILE_STATUS   0x8B81
-+#define RGL_TRIANGLE_STRIP   0x0005
-+#define RGL_FLOAT            0x1406
-+#define RGL_DEPTH_TEST       0x0B71
-+#define RGL_BLEND            0x0BE2
-+#define RGL_SCISSOR_TEST     0x0C11
-+#define RGL_CULL_FACE        0x0B44
-+#define RGL_COLOR_BUFFER_BIT 0x00004000
-+
-+static int rot_gl_pronto;
-+
-+static int rot_carrega_gl(void)
-+{
-+    if (rot_gl_pronto) {
-+        return 1;
-+    }
-+    rot_proc = (void *(*)(const char *)) (size_t) SDL_GL_GetProcAddress("glGetString");
-+    if (!rot_proc) {
-+        return 0;
-+    }
-+#define ROT_P(campo, nome)                                                       \
-+    do {                                                                         \
-+        *(void **)(&campo) = SDL_GL_GetProcAddress(nome);                        \
-+        if (!campo) {                                                            \
-+            SDL_Log("KMSDRM: rotacao indisponivel (falta %s)", nome);             \
-+            return 0;                                                            \
-+        }                                                                        \
-+    } while (0)
-+    ROT_P(r_glGenFramebuffers, "glGenFramebuffers");
-+    ROT_P(r_glDeleteFramebuffers, "glDeleteFramebuffers");
-+    ROT_P(r_glBindFramebuffer, "glBindFramebuffer");
-+    ROT_P(r_glFramebufferTexture2D, "glFramebufferTexture2D");
-+    ROT_P(r_glGenTextures, "glGenTextures");
-+    ROT_P(r_glDeleteTextures, "glDeleteTextures");
-+    ROT_P(r_glBindTexture, "glBindTexture");
-+    ROT_P(r_glTexImage2D, "glTexImage2D");
-+    ROT_P(r_glTexParameteri, "glTexParameteri");
-+    ROT_P(r_glCreateShader, "glCreateShader");
-+    ROT_P(r_glDeleteShader, "glDeleteShader");
-+    ROT_P(r_glShaderSource, "glShaderSource");
-+    ROT_P(r_glCompileShader, "glCompileShader");
-+    ROT_P(r_glGetShaderiv, "glGetShaderiv");
-+    ROT_P(r_glGetShaderInfoLog, "glGetShaderInfoLog");
-+    ROT_P(r_glCreateProgram, "glCreateProgram");
-+    ROT_P(r_glAttachShader, "glAttachShader");
-+    ROT_P(r_glLinkProgram, "glLinkProgram");
-+    ROT_P(r_glGetProgramiv, "glGetProgramiv");
-+    ROT_P(r_glGetProgramInfoLog, "glGetProgramInfoLog");
-+    ROT_P(r_glUseProgram, "glUseProgram");
-+    ROT_P(r_glGetAttribLocation, "glGetAttribLocation");
-+    ROT_P(r_glEnableVertexAttribArray, "glEnableVertexAttribArray");
-+    ROT_P(r_glVertexAttribPointer, "glVertexAttribPointer");
-+    ROT_P(r_glDrawArrays, "glDrawArrays");
-+    ROT_P(r_glViewport, "glViewport");
-+    ROT_P(r_glDisable, "glDisable");
-+    ROT_P(r_glClear, "glClear");
-+    ROT_P(r_glGenBuffers, "glGenBuffers");
-+    ROT_P(r_glDeleteBuffers, "glDeleteBuffers");
-+    ROT_P(r_glBindBuffer, "glBindBuffer");
-+    ROT_P(r_glBufferData, "glBufferData");
-+    ROT_P(r_glGetError, "glGetError");
-+#undef ROT_P
-+    rot_gl_pronto = 1;
-+    return 1;
-+}
-+
-+static const char *ROT_VS =
-+    "attribute vec2 a_pos;\n"
-+    "attribute vec2 a_uv;\n"
-+    "varying vec2 v_uv;\n"
-+    "void main() {\n"
-+    "    gl_Position = vec4(a_pos, 0.0, 1.0);\n"
-+    "    v_uv = a_uv;\n"
-+    "}\n";
-+
-+static const char *ROT_FS =
-+    "precision mediump float;\n"
-+    "varying vec2 v_uv;\n"
-+    "uniform sampler2D u_tex;\n"
-+    "void main() { gl_FragColor = texture2D(u_tex, v_uv); }\n";
-+
-+static rot_uint rot_compila(rot_uint tipo, const char *fonte)
-+{
-+    rot_uint s = r_glCreateShader(tipo);
-+    rot_int ok = 0;
-+    r_glShaderSource(s, 1, &fonte, NULL);
-+    r_glCompileShader(s);
-+    r_glGetShaderiv(s, RGL_COMPILE_STATUS, &ok);
-+    if (!ok) {
-+        rot_char log[512];
-+        r_glGetShaderInfoLog(s, sizeof(log), NULL, log);
-+        SDL_Log("KMSDRM: shader de rotacao falhou: %s", log);
-+        return 0;
-+    }
-+    return s;
-+}
-+
-+/* Cria (ou recria) o FBO do tamanho logico e o programa de apresentacao. */
-+static int rot_cria(SDL_WindowData *windata, int w, int h)
-+{
-+    rot_uint vs, fs, prog;
-+    rot_int ok = 0;
-+
-+    if (windata->rot_fbo && windata->rot_w == w && windata->rot_h == h) {
-+        return 1;
-+    }
-+    if (!rot_carrega_gl()) {
-+        return 0;
-+    }
-+    if (windata->rot_fbo) {
-+        r_glDeleteFramebuffers(1, &windata->rot_fbo);
-+        windata->rot_fbo = 0;
-+    }
-+    if (windata->rot_tex) {
-+        r_glDeleteTextures(1, &windata->rot_tex);
-+        windata->rot_tex = 0;
-+    }
-+    r_glGenTextures(1, &windata->rot_tex);
-+    r_glBindTexture(RGL_TEXTURE_2D, windata->rot_tex);
-+    r_glTexImage2D(RGL_TEXTURE_2D, 0, RGL_RGBA, w, h, 0, RGL_RGBA, RGL_UNSIGNED_BYTE, NULL);
-+    r_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN, RGL_LINEAR);
-+    r_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG, RGL_LINEAR);
-+    r_glTexParameteri(RGL_TEXTURE_2D, 0x2802 /* WRAP_S */, RGL_CLAMP);
-+    r_glTexParameteri(RGL_TEXTURE_2D, 0x2803 /* WRAP_T */, RGL_CLAMP);
-+    r_glGenFramebuffers(1, &windata->rot_fbo);
-+    r_glBindFramebuffer(RGL_FRAMEBUFFER, windata->rot_fbo);
-+    r_glFramebufferTexture2D(RGL_FRAMEBUFFER, RGL_COLOR_ATTACHMENT0, RGL_TEXTURE_2D, windata->rot_tex, 0);
-+
-+    if (!windata->rot_prog) {
-+        vs = rot_compila(RGL_VERTEX_SHADER, ROT_VS);
-+        fs = rot_compila(RGL_FRAGMENT_SHADER, ROT_FS);
-+        if (!vs || !fs) {
-+            if (fs) r_glDeleteShader(fs);
-+            return 0;
-+        }
-+        prog = r_glCreateProgram();
-+        r_glAttachShader(prog, vs);
-+        r_glAttachShader(prog, fs);
-+        r_glLinkProgram(prog);
-+        r_glGetProgramiv(prog, 0x8B82 /* LINK_STATUS */, &ok);
-+        if (!ok) {
-+            rot_char plog[512];
-+            r_glGetProgramInfoLog(prog, sizeof(plog), NULL, plog);
-+            SDL_Log("KMSDRM: programa de rotacao nao linkou: %s", plog);
-+            return 0;
-+        }
-+        windata->rot_prog = (int)prog;
-+    }
-+    windata->rot_w = w;
-+    windata->rot_h = h;
-+    SDL_Log("KMSDRM: FBO de %dx%d criado para o app", w, h);
-+    return 1;
-+}
-+
-+/* O app desenha aqui. Chamado depois de cada eglMakeCurrent. */
-+static int rot_bind(SDL_WindowData *windata)
-+{
-+    if (!windata->rot_fbo) {
-+        return 0;
-+    }
-+    r_glBindFramebuffer(RGL_FRAMEBUFFER, windata->rot_fbo);
-+    r_glViewport(0, 0, windata->rot_w, windata->rot_h);
-+    return 1;
-+}
-+
-+/* Desenha a textura girada no framebuffer do GBM. `graus` e' 90/180/270.
-+ *
-+ * Os 4 vertices (pos no buffer, uv no conteudo) saem da medicao: 90° anti-horario
-+ * leva (x,y) -> (y, W-1-x). O Y do GL e' invertido em relacao ao topo da tela,
-+ * e e' por isso que a tabela abaixo abre com -1/+1 trocados. */
-+static void rot_apresenta(SDL_WindowData *windata, int graus, int fb_w, int fb_h)
-+{
-+    static const float tri_pos[8] = { -1.f, -1.f,  1.f, -1.f,  -1.f, 1.f,  1.f, 1.f };
-+    float tri_uv[8];
-+    int i;
-+    rot_int a_pos, a_uv;
-+
-+    if (!windata->rot_fbo || !windata->rot_prog) {
-+        return;
-+    }
-+    /* b em (0..1) com (0,0) no canto superior esquerdo do buffer. */
-+    for (i = 0; i < 4; i++) {
-+        const float bx = (tri_pos[i * 2 + 0] + 1.f) * 0.5f;
-+        const float by = (1.f - tri_pos[i * 2 + 1]) * 0.5f;
-+        float u, v;
-+        switch (graus) {
-+        case 90:  u = 1.f - by; v = 1.f - bx; break;
-+        case 180: u = 1.f - bx; v = 1.f - by; break;
-+        case 270: u = 1.f - by; v = 1.f - bx; break;
-+        default:  u = bx;       v = by;       break;
-+        }
-+        tri_uv[i * 2 + 0] = u;
-+        tri_uv[i * 2 + 1] = v;
-+    }
-+
-+    r_glBindFramebuffer(RGL_FRAMEBUFFER, 0);
-+    r_glViewport(0, 0, fb_w, fb_h);
-+    r_glDisable(RGL_DEPTH_TEST);
-+    r_glDisable(RGL_BLEND);
-+    r_glDisable(RGL_SCISSOR_TEST);
-+    r_glDisable(RGL_CULL_FACE);
-+    r_glClear(0x00004000 /* COLOR_BUFFER_BIT */);
-+    /* O GLES do Mesa NAO aceita client-side arrays: `glVertexAttribPointer`
-+       com ponteiro de memoria do processo da' INVALID_OPERATION e nao desenha
-+       nada (medido no X55 em 05/12/2026 — tela preta com o shader linkado e
-+       sem um erro sequer). Tem de ir por VBO. */
-+    if (!windata->rot_vbo) {
-+        r_glGenBuffers(1, &windata->rot_vbo);
-+    }
-+    if (!windata->rot_vbo) {
-+        return;
-+    }
-+    r_glUseProgram((rot_uint) windata->rot_prog);
-+    a_pos = r_glGetAttribLocation((rot_uint) windata->rot_prog, "a_pos");
-+    a_uv = r_glGetAttribLocation((rot_uint) windata->rot_prog, "a_uv");
-+    /* pos e uv intercalados: x,y,u,v */
-+    {
-+        float verts[16];
-+        int k;
-+        for (k = 0; k < 4; k++) {
-+            verts[k * 4 + 0] = tri_pos[k * 2 + 0];
-+            verts[k * 4 + 1] = tri_pos[k * 2 + 1];
-+            verts[k * 4 + 2] = tri_uv[k * 2 + 0];
-+            verts[k * 4 + 3] = tri_uv[k * 2 + 1];
-+        }
-+        r_glBindBuffer(0x8892 /* ARRAY_BUFFER */, windata->rot_vbo);
-+        r_glBufferData(0x8892, (long) sizeof(verts), verts, 0x88E4 /* STATIC_DRAW */);
-+        if (a_pos >= 0) {
-+            r_glEnableVertexAttribArray((rot_uint) a_pos);
-+            r_glVertexAttribPointer((rot_uint) a_pos, 2, RGL_FLOAT, 0, 16,
-+                                    (const void *) 0);
-+        }
-+        if (a_uv >= 0) {
-+            r_glEnableVertexAttribArray((rot_uint) a_uv);
-+            r_glVertexAttribPointer((rot_uint) a_uv, 2, RGL_FLOAT, 0, 16,
-+                                    (const void *) 8);
-+        }
-+    }
-+    r_glDrawArrays(RGL_TRIANGLE_STRIP, 0, 4);
-+    r_glUseProgram(0);
-+}
-+
-+/* Giochi System: o SDL assume que criar o contexto JA o deixa corrente
-+   ("Creating a context is assumed to make it current in the SDL driver",
-+   SDL_video.c:4104) e por isso nao chama GL_MakeCurrent. E' aqui, entao, que o
-+   FBO de rotacao tem de ser criado e bindado — senao o app desenha no FB 0 e
-+   o nosso blit apresenta uma textura vazia (tela preta, medido no X55). */
-+SDL_GLContext KMSDRM_GLES_CreateContext(_THIS, SDL_Window *window)
-+{
-+    SDL_WindowData *windata = (SDL_WindowData *)window->driverdata;
-+    SDL_VideoDisplay *display = SDL_GetDisplayForWindow(window);
-+    SDL_DisplayData *dispdata = (SDL_DisplayData *)display->driverdata;
-+    SDL_GLContext ctx = SDL_EGL_CreateContext(_this, windata->egl_surface);
-+
-+    if (ctx && dispdata && dispdata->panel_rotation != 0 && windata->egl_surface != EGL_NO_SURFACE) {
-+        if (rot_cria(windata, KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata))) {
-+            rot_bind(windata);
-+            SDL_Log("KMSDRM: FBO de rotacao ativo (%dx%d)", windata->rot_w, windata->rot_h);
-+        }
-+    }
-+    return ctx;
-+}
+     /* DRM & GBM cursor stuff lives here, not in an SDL_Cursor's driverdata struct,
+        because setting/unsetting up these is done on window creation/destruction,
+        where we may not have an SDL_Cursor at all (so no SDL_Cursor driverdata).
+@@ -137,6 +141,20 @@ typedef struct SDL_WindowData
  
-     int KMSDRM_GLES_SetSwapInterval(_THIS, int interval)
- {
-@@ -125,6 +454,14 @@
- 
-     windata->bo = windata->next_bo;
- 
-+    /* Giochi System: o app desenhou num FBO do tamanho logico; apresenta-lo
-+       girado no framebuffer do GBM. Sem isto o conteudo de 1280x720 seria
-+       escaneado como 720x1280 e o usuario veria tudo deitado. */
-+    if (dispdata->panel_rotation != 0) {
-+        rot_apresenta(windata, dispdata->panel_rotation,
-+                      dispdata->mode.hdisplay, dispdata->mode.vdisplay);
-+    }
+     EGLSurface egl_surface;
+     SDL_bool egl_surface_dirty;
 +
-     /* Mark a buffer to become the next front buffer.
-        This won't happen until pagelip completes. */
-     if (!(_this->egl_data->eglSwapBuffers(_this->egl_data->egl_display,
-@@ -204,10 +541,38 @@
-         }
-     }
++    /* Giochi System: quando o painel e rotacionado, o app desenha num FBO
++       do tamanho LOGICO (paisagem) e o swap apresenta girado no GBM. */
++    unsigned int rot_fbo;
++    unsigned int rot_tex;
++    int rot_w, rot_h;          /* tamanho logico, ja transposto se 90/270 */
++    int rot_prog;
++    unsigned int rot_vbo;
++    int rot_a_pos, rot_u_tex;
++    /* Assinatura dos vertices que estao NO VBO (graus, largura, altura). O
++       buffer so e' reenviado quando ela muda — ver o comentario em
++       rot_apresenta. */
++    int rot_vbo_assinatura;
++    int rot_vbo_dados;
+ } SDL_WindowData;
  
-+    /* Giochi System: o app nao chama MakeCurrent a cada quadro, e o swap acabou
-+       de deixar o FB 0 ligado. Devolve-lo ao FBO aqui e' o que faz o proximo
-+       frame voltar a ser desenhado em 1280x720 em vez de sair cortado. */
-+    if (dispdata->panel_rotation != 0) {
-+        rot_bind(windata);
-+    }
-+
-     return 1;
- }
+ typedef struct KMSDRM_FBInfo
+@@ -149,6 +167,8 @@ typedef struct KMSDRM_FBInfo
+ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window);
+ KMSDRM_FBInfo *KMSDRM_FBFromBO(_THIS, struct gbm_bo *bo);
+ KMSDRM_FBInfo *KMSDRM_FBFromBO2(_THIS, struct gbm_bo *bo, int w, int h);
++int KMSDRM_LogicalWidth(SDL_DisplayData *dispdata);
++int KMSDRM_LogicalHeight(SDL_DisplayData *dispdata);
+ SDL_bool KMSDRM_WaitPageflip(_THIS, SDL_WindowData *windata);
  
--SDL_EGL_MakeCurrent_impl(KMSDRM)
-+int KMSDRM_GLES_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context)
-+{
-+    int ret = SDL_EGL_MakeCurrent(_this,
-+                                  window ? ((SDL_WindowData *)window->driverdata)->egl_surface
-+                                         : EGL_NO_SURFACE,
-+                                  context);
-+    if (ret == 0 && window) {
-+        SDL_WindowData *windata = (SDL_WindowData *)window->driverdata;
-+        SDL_VideoDisplay *display = SDL_GetDisplayForWindow(window);
-+        SDL_DisplayData *dispdata = (SDL_DisplayData *)display->driverdata;
-+        if (dispdata->panel_rotation != 0 && windata->egl_surface != EGL_NO_SURFACE) {
-+            if (rot_cria(windata, KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata))) {
-+                rot_bind(windata);
-+            } else {
-+                SDL_Log("KMSDRM: NAO foi possivel criar o FBO de rotacao; "
-+                        "o app vai desenhar em %dx%d sem giro",
-+                        KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata));
-+            }
-+        }
-+    }
-+    return ret;
-+}
- 
- #endif /* SDL_VIDEO_DRIVER_KMSDRM */
- 
+ /****************************************************************************/
