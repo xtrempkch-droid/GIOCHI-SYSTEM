@@ -227,6 +227,31 @@ prova.
   `glReadPixels` por quadro, o comportamento dele é outro — e é a primeira coisa
   a olhar quando o `draw` do jogo for maior que o da sonda.
 
+## 5-B. MEDIDO no X55 (13/12/2026): a soma da issue #20 não se reproduz
+
+O relato da `neon-drift` (`GIOCHI-GAMES`) media `tempo ≈ 16,8 ms + 0,17 ms ×
+draws`, com 36 fps a 52 draws. A mesma sonda, no **aparelho do relato**, com o
+`libSDL2` desta árvore:
+
+| draws | `draw` | `swap` | `draw + swap` | `frame` | fps |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 52 | 1,52 ms | 15,16 ms | **16,68 ms** | 16,69 ms | **59,9** |
+| 200 | 4,26 ms | 12,42 ms | **16,68 ms** | 16,69 ms | **59,9** |
+| 52 + `--sem-vsync` | 1,32 ms | 15,37 ms | **16,69 ms** | 16,69 ms | **59,9** |
+
+`swap` **absorve** o `draw`: 15,16 + 1,52 = 12,42 + 4,26 = 16,68 ms. É
+*pipelining*, igual ao R35S — e com **quatro vezes** os draws do relato.
+
+A fórmula do relato preveria 50,8 ms e 19,7 fps com 200 draws. O medido é
+16,69 ms e 59,9 fps. E o `--escala 0.5` piorar (34,9 contra 36) é assinatura de
+gargalo de **CPU**, não de fill: reduzir a resolução não reduz o custo de
+submeter draw call.
+
+**O que fica sem resposta:** o `neon-drift` não estava instalado no aparelho, e
+o binário dele não foi medido. As duas explicações prováveis são de quem mede —
+`ms_cpu` somado ao vblank em vez do intervalo entre apresentações, ou custo de
+CPU que o `pipelining` esconde do `frame` mas não do relógio do app.
+
 ## 6. O que fazer com o resultado
 
 O critério de aceitação da issue

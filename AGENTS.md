@@ -12683,3 +12683,36 @@ concluía o oposto do que estava medido.
   diferente**: ele não passa pelo swap do SDL e precisa do giro próprio
   (§12.99-A), então ele continua com `SDL_VIDEO_KMSDRM_ROTATE=0`.
 - Os ângulos 90 e 180: o X55 usa 270, e R35S/X35H usam 0.
+
+## 51. O flip do KMSDRM no X55: a soma da issue #20 não se reproduz (13/12/2026)
+
+A `neon-drift` media `tempo ≈ 16,8 ms + 0,17 ms × draws` — 36 fps a 52 draws — e
+concluía que o flip do KMSDRM somava ao desenho. A mesma sonda
+(`scripts/kmsdrm-flip-probe`), no **aparelho do relato**, com o `libSDL2` desta
+árvore:
+
+| draws | `draw` | `swap` | `draw + swap` | `frame` | fps |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 52 | 1,52 ms | 15,16 ms | **16,68 ms** | 16,69 ms | **59,9** |
+| 200 | 4,26 ms | 12,42 ms | **16,68 ms** | 16,69 ms | **59,9** |
+| 52 + `--sem-vsync` | 1,32 ms | 15,37 ms | **16,69 ms** | 16,69 ms | **59,9** |
+
+`swap` absorve `draw`: 15,16 + 1,52 = 12,42 + 4,26 = 16,68 ms. *Pipelining*,
+como no R35S (§12.86), e com **quatro vezes** os draws do relato. A fórmula
+deles preveria 50,8 ms e 19,7 fps com 200 draws.
+
+O `--escala 0.5` piorar (34,9 contra 36) é a assinatura de gargalo de **CPU**:
+reduzir a resolução não reduz o custo de submeter draw call, e o app cortou
+trabalho de GPU sem cortar o de CPU.
+
+**O que fica sem resposta, e é honesto que fique:** o `neon-drift` não estava
+instalado no aparelho, então o binário do relato não foi medido. O que se mediu
+foi o mesmo aparelho, o mesmo driver e o mesmo `libSDL2`, com um programa que faz
+o mesmo tipo de trabalho. As duas explicações prováveis são de quem mede —
+`ms_cpu` somado ao vblank em vez do intervalo entre apresentações, ou custo de
+CPU que o `pipelining` esconde do `frame` e não do relógio do app.
+
+A regra que fica: **a sonda dá os três números, e é a relação entre eles que
+responde.** `draw + swap` constante = pipelining (não há o que otimizar na
+plataforma). `draw ≈ frame` = o custo é do desenho. `swap ≈ 0` = quem cadencia é
+outra coisa. Sem os três, a conclusão é palpite.
