@@ -284,6 +284,46 @@ test("o daemon reexamina /dev/input e ignora o próprio device", () => {
         "o laço de poll é a janela em que devices novos são procurados");
 });
 
+test("o hotplug não duplica o mesmo device — compara o device, não o número do fd", () => {
+    // MEDIDO no X55 em 19/12/2026: o poll de 2 s chamava `descobrir()` de novo
+    // e comparava `fds[k] == novos[i]`. Só que `open()` devolve um NÚMERO NOVO
+    // para o mesmo device: o daemon abria um fd a mais a cada volta, até o
+    // limite de 16 — 14 cópias de event1/event3 em 30 min, o log repetindo
+    // "lendo" a cada 2 s (e cada evento traduzido 14 vezes).
+    const codigo = semComentario(FONTE, "c");
+    assert.match(codigo, /st_rdev/, "a identidade do device é st_rdev (fstat)");
+    assert.match(codigo, /mesmo_dispositivo/, "o dedupe tem de ser por dispositivo");
+    assert.doesNotMatch(codigo, /fds\[k\]\s*==\s*novos\[i\]/,
+        "comparar número de fd não deduplica: open() reusa números novos");
+    // e não pode abrir mais fds do que o array `pfd` aguenta (MAX_DEV)
+    assert.match(codigo, /descobrir\(novos, novas_cal, MAX_DEV - n_fds,\s*fds, n_fds\)/,
+        "a varredura de hotplug tem de receber os fds existentes e o teto MAX_DEV");
+});
+
+test("a faixa do eixo vem do device (EVIOCGABS), com o mapa como reserva", () => {
+    // Um controle USB padrão entrega -32768..32767; o adc-joystick da X55
+    // entrega 15..1023. Aplicar a faixa do mapa (15..1023) ao USB punha o
+    // centro (0) no limite de baixo — o stick parado virava "cima".
+    const codigo = semComentario(FONTE, "c");
+    assert.match(codigo, /EVIOCGABS/, "a faixa de cada eixo tem de ser lida com EVIOCGABS");
+    assert.match(codigo, /normalizar_faixa\(cals\[i\]\.eixo\[e\]\.min,\s*cals\[i\]\.eixo\[e\]\.max/,
+        "o laço de eventos usa a faixa do device que gerou o evento");
+    assert.match(codigo, /normalizar\(&EIXOS\[e\],\s*\(int\)ev\[k\]\.value\)/,
+        "sem EVIOCGABS (ioctl falhou), cai na faixa declarada no mapa");
+});
+
+test("device removido sai da lista — fd morto não faz o poll girar", () => {
+    // Controle USB desplugado / uinput destruído: manter o fd faz o poll
+    // voltar sempre com POLLHUP/POLLERR — e o daemon giraria em 100% de CPU.
+    const codigo = semComentario(FONTE, "c");
+    assert.match(codigo, /POLLERR\s*\|\s*POLLHUP\s*\|\s*POLLNVAL/,
+        "o laço tem de tratar erro/hangup do fd");
+    assert.match(codigo, /remover_device\(fds, cals, pfd, &n_fds, i\)/,
+        "e fechar o fd, tirando-o da lista");
+    assert.match(codigo, /i--;\s*continue;/,
+        "remover um slot exige reexaminar o índice seguinte");
+});
+
 test("o virtual emite SYN_REPORT — sem ele o evdev não entrega pacote nenhum", () => {
     // DEFEITO MEDIDO EM 18/11/2026, com um device físico sintético via uinput:
     // o daemon logava a tradução (`b phys=304 -> canon=304 v=1`) e o app que

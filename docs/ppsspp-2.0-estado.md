@@ -627,3 +627,24 @@ vez do `abs-range` cru; testes atualizados (`gamepad-virtual`,
 `ABS_Y=15 → virtual -32767`, `ABS_Y=1023 → virtual 32767`.
 
 Detalhe completo e a lição em `AGENTS.md` §12.99-D.
+
+### 12.1 No mesmo dia, dois defeitos no daemon do controle virtual
+
+Olhando o `giochi-gamepad` no aparelho enquanto a correção do eixo era testada:
+
+1. **o poll de hotplug (2 s) abria um fd a mais do mesmo device** — comparava
+   número de fd, e `open()` devolve um número novo; em ~30 min eram 14 cópias
+   de `event1`/`event3`, 85 KB de log e cada evento traduzido 14 vezes.
+   Corrigido com `fstat`/`st_rdev` (`mesmo_dispositivo`), teto `MAX_DEV` na
+   varredura, e remoção do device quando o fd morre (`POLLHUP`/`ENODEV`).
+2. **a faixa do mapa (`15..1023`, do adc-joystick) era aplicada a qualquer
+   device** — num controle USB (`-32768..32767`) o centro virava `-32767` e o
+   stick parado ficava em "cima". Agora a faixa de cada eixo vem do `EVIOCGABS`
+   do device que gerou o evento; o mapa fica como reserva.
+
+Medido no X55 com `scripts/entrada-usb-probe.py`:
+`ABS_Y=-32768 → -32767`, `0 → 0`, `32767 → 32767`, `0 → 0`, e os fds do daemon
+`[event1, event3, event5]` sem duplicata. O `entrada-probe.py` (faixa do mapa)
+continua `PASS`.
+
+Detalhe no `AGENTS.md` §12.99-D ("O `giochi-gamepad` duplicava os fds…").

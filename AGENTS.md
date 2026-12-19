@@ -8701,6 +8701,64 @@ verdade), `tests/sdl-input-probe.test.mjs` (X55 `axis_y_min = 15`, não 1023)
 e `tests/fdt.test.mjs` (o gerador emite 15..1023, com `rawMin/rawMax`
 preservados).
 
+#### O `giochi-gamepad` duplicava os fds a cada poll — e a faixa do mapa não vale para o USB
+
+Dois defeitos achados no mesmo dia, olhando o daemon com o aparelho ligado.
+
+**1. O dedupe do hotplug comparava o número do `fd`.** O `poll` de 2 s chama
+`descobrir()` de novo (a janela para um controle USB que aparece depois do
+boot, §12.66 item 8) e o laço comparava `fds[k] == novos[i]`. Só que `open()`
+devolve um número **novo** para o mesmo device: cada volta abria um fd a mais,
+até o teto de 16. Medido em `/proc/3288/fd` do X55 depois de ~30 min:
+
+```text
+lrwx...  6 -> /dev/input/event1     lrwx...  7 -> /dev/input/event3
+lrwx...  8 -> /dev/input/event1     lrwx...  9 -> /dev/input/event3
+...                                                   (14 cópias)
+```
+
+Cada evento era lido e traduzido 14 vezes (mesmo valor, então o app não vê
+diferença), mas o `gamepad.log` crescia 2 linhas a cada 2 s para sempre (85 KB
+em 30 min — em tmpfs).
+
+Correção: `mesmo_dispositivo()` compara `st_rdev` via `fstat`; `descobrir()`
+recebe os fds existentes e só devolve device novo; o teto `MAX_DEV` passou a
+valer também para a varredura (o array `pfd` tem 16 lugares). E device que
+sumiu (USB desplugado) sai da lista: `POLLERR|POLLHUP|POLLNVAL` ou `read()`
+com erro ≠ EAGAIN/EINTR → `remover_device()` fecha o fd e puxa os seguintes —
+sem isso o fd morto faz o `poll` voltar sempre com erro e o daemon giraria em
+100% de CPU.
+
+**2. A faixa do mapa era aplicada a QUALQUER device.** O mapa declara a faixa
+do hardware onboard (`15..1023` no X55); um controle USB na porta host entrega
+`-32768..32767`. Com a faixa do mapa, o centro (`0`) cai no limite de baixo
+(15) e vira `-32767` — **o stick parado em "cima"**. O daemon passou a ler a
+faixa de cada eixo com `EVIOCGABS` no device que gerou o evento
+(`struct cal_device`, paralelo a `fds[]`), com o mapa como reserva quando o
+ioctl falha ou `min == max`.
+
+**Medido no aparelho** com `scripts/entrada-usb-probe.py` (uinput de faixa
+padrão e o mapa da X55):
+
+```text
+ABS_Y=-32768 (fundo/cima): virtual -32767 OK
+ABS_Y=0      (centro):     virtual 0      OK   ← sem EVIOCGABS dava -32767
+ABS_Y=32767  (topo/baixo): virtual 32767  OK
+ABS_Y=0      (centro):     virtual 0      OK
+fds de input do daemon: [event1, event3, event5]   ← sem duplicata
+PASS
+```
+
+E o `entrada-probe.py` (faixa do mapa, 15..1023) continua `PASS`. No aparelho,
+`/etc/init.d/S52gamepad` reiniciado com o binário novo: o daemon (pid 6684)
+passou a ter **3 fds** (`event1`, `event3`, `uinput`) e o log parou de crescer.
+O PPSSPP reabriu o `event5` novo (inode igual ao de `/dev/input/event5`).
+Atenção ao instalar daemon em aparelho: `cp` sobre o arquivo em execução/uso
+**trunca antes de escrever** — usar `cp ... .novo && mv`, como no §12.99-A.
+
+Testes: `tests/gamepad-virtual.test.mjs` ganhou 3 casos (dedupe por `st_rdev`,
+faixa via `EVIOCGABS` com reserva no mapa, remoção do device).
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |

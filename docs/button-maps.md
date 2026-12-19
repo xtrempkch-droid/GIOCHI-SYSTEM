@@ -106,6 +106,13 @@ negative is left/up, positive is right/down"; com `min=15`, **cima = 15**.
 cru quando existe um driver no meio que transforma o valor. Normalizar é
 `(valor - centro) / meia_faixa`, sem inversão nos quatro.
 
+**A faixa do mapa é do hardware onboard — não de todo device.** Um controle USB
+plugado na porta host entrega `-32768..32767`. O `giochi-gamepad` passou a ler
+`EVIOCGABS` por eixo no device que gerou o evento, com a faixa do mapa como
+reserva; aplicá-la ao USB punha o centro (`0`) no limite de baixo e o stick
+parado virava "cima" (medido em 19/12/2026, `scripts/entrada-usb-probe.py`).
+
+
 ### 4. Volume é tecla, não mixer
 
 `gpio-keys-vol` registra `KEY_VOLUMEUP` (gpio4 PA5) e `KEY_VOLUMEDOWN` (gpio4 PA3),
