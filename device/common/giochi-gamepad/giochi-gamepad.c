@@ -264,8 +264,12 @@ static int normalizar(const struct eixo *e, int valor)
     }
     long min = e->min, max = e->max;
     long v = valor;
-    /* Faixa invertida e legitima: o `adc-joystick` da X55 declara o Y como
-     * 1023..15, e ignorar isso faz o eixo virar ao contrario — sem erro. */
+    /* Faixa invertida e legitima QUANDO o evdev entrega min > max, que e' o que
+     * o mapa declara. O `adc-joystick` da X55 NAO e' esse caso: o DTS traz
+     * `<1023 15>`, mas o proprio driver troca a faixa e reporta
+     * `(max + min) - val`, entao o evdev entrega 15..1023 (medido com
+     * EVIOCGABS em 19/12/2026). O mapa declara 15..1023; declarar 1023..15
+     * inverte DUAS vezes e o cima vira baixo. */
     long lo = min < max ? min : max;
     long hi = min < max ? max : min;
     if (v < lo) v = lo;

@@ -599,6 +599,25 @@ alguém religar o FBO do toolkit, o app acompanha em vez de congelar em silênci
 do MHP3rd. O `tekken8.cso` (o do §4-B, 60 fps) não foi reexecutado depois da
 correção.
 
+### 4-C.5 A 2.0.1 (16/12/2026) resolveu o personagem invisível
+
+Na **2.0** os modelos de personagem do MHP3rd ficavam invisíveis no X55
+(software renderer os desenhava). A investigação está em
+[`ppsspp-2.0-estado.md`](ppsspp-2.0-estado.md) e no AGENTS §12.99-B/§12.99-C.
+
+A **v2.0.1** saiu em 16/12/2026 e traz o commit `f1be663a` (*Don't emulate
+depth clamp in the fragment shader for skinned draws*): o panfrost não tem
+depth clamp, e na 2.0 **toda** draw com skinning (os personagens) passava a
+escrever `gl_FragDepth` no fragment shader — valor que divergia do Z real e
+fazia o depth test descartar os pixels. Na 2.0.1 a linha ganhou `&& !skinned`.
+
+O `scripts/ppsspp-build.sh` passou a fixar `PP_VERSION=2.0.1` e o sha256 do
+tarball (`a06ddc78…0e196`); o patch de rotação do painel continua aplicando
+(hunk a ~21 linhas de offset). Medido no X55 em 19/12/2026: com a 2.0.1 os
+personagens aparecem (região central com 42 643 cores contra 1 872 na 2.0, e os
+3 578 pixels vermelhos do marcador do NPC). Dois defeitos gráficos pequenos
+relatados pelo dono do projeto ficam em aberto (§11.4 do documento de estado).
+
 ## 5. O hardware: o X55 medido, o R35S não
 
 O que decide "dá para jogar PSP nisto" é CPU e GPU, não a versão do emulador.

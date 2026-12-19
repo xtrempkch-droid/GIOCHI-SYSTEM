@@ -72,7 +72,7 @@ Medido em 17/11/2026 (as duas faixas são diferentes, e copiar uma na outra dá 
 | Aparelho | Faixa física | Invertido | Centro |
 | --- | --- | --- | --- |
 | R35S | -1800..1800 | não | 0 (mede -15) |
-| X55 / X35H | 15..1023 | **Y e RY** | ≈519 |
+| X55 / X35H | 15..1023 | não (o driver desfaz a inversão do DTS) | ≈519 |
 
 O mapa do R35S **não tinha** `axis_*` até hoje — quem calibrasse por ele ficava sem calibração justamente no aparelho onde o driver já normaliza. Corrigido: agora declara `-1800..1800` e `deadzone 32`.
 

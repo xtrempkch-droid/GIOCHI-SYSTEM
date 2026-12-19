@@ -11,7 +11,8 @@
 //   1. o layout canônico é o mesmo, e o mapa consegue traduzir mapas reais dos
 //      três aparelhos — inclusive o X35S, que troca A/B de propósito;
 //   2. a normalização do eixo está certa, com faixa invertida incluída (o
-//      `adc-joystick` da X55 declara o Y como 1023..15);
+//      `giochi-gamepad` ainda aceita min > max, mas a X55 NÃO é esse caso: o
+//      `adc-joystick` desfaz o `<1023 15>` do DTS e entrega 15..1023);
 //   3. o kernel tem `CONFIG_INPUT_UINPUT` nos três, senão o daemon não cria
 //      nada e o sistema volta ao comportamento por aparelho — em SILÊNCIO;
 //   4. o `gamecontrollerdb.txt` cobre o GUID que o daemon realmente cria, e o
@@ -24,7 +25,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -115,18 +116,31 @@ test("o mapa que troca A/B é traduzido, não herdado", { skip: !temCompilador }
         "o `b` do X35S (BTN_EAST físico) tem de sair como BTN_SOUTH canônico");
 });
 
-test("a faixa do eixo é normalizada, inclusive quando é invertida", { skip: !temCompilador }, () => {
-    // X55: adc-joystick declara 15..1023 com Y e RY invertidos. O virtual tem de
-    // publicar -32767..32767 nos quatro, para o jogo normalizar com UMA fórmula.
+test("a faixa do eixo é normalizada, e a X55 NÃO inverte duas vezes", { skip: !temCompilador }, () => {
+    // X55: o DTS declara `abs-range = <1023 15>` para Y e RY, mas o driver
+    // `adc-joystick` marca `inverted`, troca a faixa e reporta
+    // `(max + min) - val` — o evdev entrega 15..1023 (EVIOCGABS, 19/12/2026).
+    // O mapa declara 15..1023; declarar 1023..15 (o DTS cru) invertia de novo
+    // e o cima virava baixo (defeito relatado em 19/12/2026).
     const x55 = listar("device/powkiddy x55/buttons.map");
     assert.match(x55, /axis_x\s+15\.\.1023 -> -32767\.\.32767/);
-    assert.match(x55, /axis_y\s+1023\.\.15 -> -32767\.\.32767\s+\(INVERTIDO\)/,
-        "o Y invertido da X55 tem de ser reconhecido como invertido");
+    assert.match(x55, /axis_y\s+15\.\.1023 -> -32767\.\.32767(?!\s*\()/,
+        "o Y da X55 é 15..1023 e NÃO pode sair INVERTIDO — o driver já inverteu");
+    assert.doesNotMatch(x55, /INVERTIDO/,
+        "nenhum eixo da X55 é invertido: o `adc-joystick` já desfez o DTS");
 
     // R35S: o driver já normaliza, em faixa simétrica.
     const r35s = listar("device/r35s/buttons.map");
     assert.match(r35s, /axis_x\s+-1800\.\.1800 -> -32767\.\.32767/);
     assert.doesNotMatch(r35s, /INVERTIDO/, "no R35S nenhum eixo é invertido");
+
+    // A inversão continua suportada quando o mapa diz min > max de verdade.
+    // Um mapa sintético em TMP exercita a fórmula sem depender de um aparelho.
+    const sintetico = join(TMP, "invertido.map");
+    writeFileSync(sintetico, "up = BTN_DPAD_UP\naxis_y_min = 1023\naxis_y_max = 15\n");
+    const saida = execFileSync(BIN, ["--mapa", sintetico, "--listar"], { encoding: "utf8" });
+    assert.match(saida, /axis_y\s+1023\.\.15 -> -32767\.\.32767\s+\(INVERTIDO\)/,
+        "min > max no mapa TEM de continuar invertendo — é o suporte a device invertido de verdade");
 });
 
 test("todo aparelho com gamepad tem CONFIG_INPUT_UINPUT no kernel e no gate", () => {

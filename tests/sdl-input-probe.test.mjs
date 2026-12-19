@@ -205,17 +205,23 @@ test("aparelho com analógico declara a faixa do eixo no mapa", () => {
 
 test("a faixa do R35S é a medida, não a da X55", () => {
     // -1800..1800 medido em 17/11/2026 com EVIOCGABS no `rocknix-singleadc-joypad`.
-    // A X55 é 15..1023 com Y invertido; copiar uma na outra dá curso de 2%.
+    // A X55 é 15..1023 nos quatro eixos: o `adc-joystick` desfaz o
+    // `abs-range = <1023 15>` do DTS antes de reportar (EVIOCGABS em
+    // 19/12/2026); copiar uma na outra dá curso de 2%.
     const r35s = readFileSync(join(RAIZ, "device/r35s/buttons.map"), "utf8");
     const x55 = readFileSync(join(RAIZ, "device/powkiddy x55/buttons.map"), "utf8");
 
     assert.match(r35s, /^axis_x_min = -1800$/m, "R35S: faixa simétrica medida");
     assert.match(r35s, /^axis_x_max = 1800$/m);
     assert.doesNotMatch(r35s, /^axis_y_min = 1023$/m,
-        "R35S não herda a inversão do adc-joystick da X55 — mediu-se min < max");
+        "R35S não herda a faixa do adc-joystick — mediu-se min < max");
 
     assert.match(x55, /^axis_x_min = 15$/m, "X55: faixa do adc-joystick mainline");
-    assert.match(x55, /^axis_y_min = 1023$/m, "X55: Y invertido, declarado");
+    assert.match(x55, /^axis_y_min = 15$/m,
+        "X55: o evdev entrega ABS_Y 15..1023 (o driver desfaz o DTS)");
+    assert.match(x55, /^axis_y_max = 1023$/m);
+    assert.doesNotMatch(x55, /^axis_y_min = 1023$/m,
+        "X55: 1023..15 é o DTS cru — com o driver invertendo, isso inverte duas vezes");
     assert.notEqual(
         r35s.match(/^axis_x_min = (\S+)$/m)[1],
         x55.match(/^axis_x_min = (\S+)$/m)[1],

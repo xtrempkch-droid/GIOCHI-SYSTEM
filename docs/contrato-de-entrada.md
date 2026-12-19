@@ -155,7 +155,7 @@ existia, então tudo funcionava — e ninguém viu o bug.
 | Aparelho | Driver | Faixa | Invertido | Centro |
 | --- | --- | --- | --- | --- |
 | **R35S** | `rocknix-singleadc-joypad` | **-1800..1800** | não | 0 (mede -15) |
-| **X55 / X35H** | `adc-joystick` (mainline) | **15..1023** | **Y e RY sim** (1023..15) | ≈519 |
+| **X55 / X35H** | `adc-joystick` (mainline) | **15..1023** | **não** — o driver desfaz a inversão do DTS antes de reportar | ≈519 |
 
 Normalizar com a fórmula do outro aparelho não dá erro: dá **curso errado**, e o
 sintoma (o carro não vira / puxa para um lado) parece física, não configuração.

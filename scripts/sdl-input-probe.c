@@ -127,9 +127,11 @@ static int codigos_do_device(const char *caminho, unsigned *saida, int maximo)
  *
  * É a metade que faltava para um jogo normalizar sem adivinhar: dois aparelhos
  * do mesmo catálogo entregam o analógico em escalas diferentes — a X55 mainline
- * (`adc-joystick`) declara 15..1023 com o Y invertido, enquanto o R35S
- * (`rocknix-singleadc-joypad`) normaliza no driver. Sem medir, o jogo "puxa"
- * para um lado num aparelho e fica reto no outro, e o sintoma parece física.
+ * (`adc-joystick`) entrega 15..1023 nos quatro eixos (o driver desfaz o
+ * `abs-range = <1023 15>` do DTS antes de reportar; EVIOCGABS, 19/12/2026),
+ * enquanto o R35S (`rocknix-singleadc-joypad`) normaliza no driver em
+ * -1800..1800. Sem medir, o jogo "puxa" para um lado num aparelho e fica reto
+ * no outro, e o sintoma parece física.
  *
  * `flat` e `fuzz` também são dado, não enfeite: é o que o kernel pede para ser
  * ignorado como ruído de repouso, e usar o valor errado deixa o carro tremendo

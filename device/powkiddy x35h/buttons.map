@@ -65,18 +65,29 @@ voldown = KEY_VOLUMEDOWN     # gpio4 PA3
 #   → a normalização é feita pelo próprio driver; não há `abs-range` para ler.
 #
 # COM `adc-joystick` (mainline puro):
-#   ABS_X 15..1023 · ABS_Y 1023..15 (invertido) · ABS_RX · ABS_RY idem
+#   ABS_X 15..1023 · ABS_Y 15..1023 · ABS_RX 15..1023 · ABS_RY 15..1023
 #   abs-flat 30 · abs-fuzz 20 · poll 60 ms · centro ≈ 519
-#   → normalizar é (valor-519)/504, com inversão nos eixos Y e RY.
+#   → normalizar é (valor-519)/504, SEM inversão: o driver já normaliza.
+#
+# **O Y e o RY vêm invertidos no DTS, e o driver desfaz isso.** O DTS (herdado
+# do X55) declara `abs-range = <1023 15>` em axis@1 (ABS_Y) e axis@3 (ABS_RY);
+# o `adc-joystick` (`drivers/input/joystick/adc-joystick.c`) marca
+# `inverted = true`, troca a faixa para 15..1023 e reporta `(max + min) - val`.
+# Medido no X55 em 19/12/2026 com EVIOCGABS em /dev/input/event1:
+#
+#   ABS_Y  value=482  min=15  max=1023     ← NÃO é 1023..15
+#
+# Por isso o mapa declara 15..1023 nos quatro eixos, como o evdev entrega.
+# Declarar 1023..15 (lido do DTS cru) inverte DUAS VEZES, e o cima vira baixo.
 #
 # Os valores abaixo são do **mainline**. Com o driver do projeto eles não se
 # aplicam — o driver entrega o eixo já escalado.
 axis_x_min = 15
 axis_x_max = 1023
-axis_y_min = 1023
-axis_y_max = 15
+axis_y_min = 15
+axis_y_max = 1023
 axis_rx_min = 15
 axis_rx_max = 1023
-axis_ry_min = 1023
-axis_ry_max = 15
+axis_ry_min = 15
+axis_ry_max = 1023
 axis_y_deadzone = 30

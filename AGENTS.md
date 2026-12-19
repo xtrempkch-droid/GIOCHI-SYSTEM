@@ -8585,6 +8585,122 @@ aparece depois de um `kill -9` e é **benigno**; e o **`compat.ini` do usuário*
 (`PSP/SYSTEM/compat.ini`) é lido depois do do sistema e aceita `ALL = true`
 (`Compatibility.cpp:211`) — é como forçar uma flag por um minuto sem rebuildar.
 
+### 12.99-C A 2.0.1 resolveu os personagens invisiveis — era depth clamp no fragmento
+
+Feche da investigacao do 12.99-B. A **v2.0.1** (16/12/2026, 376 commits sobre a
+2.0) compila com o mesmo sysroot e **resolve o defeito**: os personagens
+aparecem no X55.
+
+**A causa, pelo commit `f1be663a` (11/12/2026, dois dias depois da 2.0):**
+
+> *GPU: Don't emulate depth clamp in the fragment shader for skinned draws*
+
+O panfrost **nao tem depth clamp** (o `caps-probe` mediu: `GPU_USE_DEPTH_CLAMP`
+desligado). As draws **com skinning** pulam o teste de bounding box e vao para
+`UncheckedClipInfoFlags()`, que na **2.0** fazia:
+
+```cpp
+if (needFragmentDepthClamp() && !gstate_c.Use(GPU_USE_DEPTH_CLAMP)) {
+    flags |= ClipInfoFlags::Valid | ClipInfoFlags::DepthClampFragment;
+}
+```
+
+Resultado: **toda** draw com skinning (os personagens) passava a escrever
+`gl_FragDepth` no fragment shader (`clamp(projZ / 65536, 0, 1)`, com
+`projZ = v_zw.x / v_zw.y`). Esse valor diverge do Z real da rasterizacao e o
+teste de profundidade descarta os pixels — o resto da cena (nao-skinned) nunca
+entrava nesse ramo. Na **2.0.1** a linha ganhou `&& !skinned`.
+
+Isso fecha o que os testes anteriores tinham delimitado: o **software renderer**
+(sem depth clamp de fragmento) desenhava; a arvore era pristina; o decoder
+validava (`validateJit`, zero divergencias); e o fallback de geometria
+(range culling, min/max Z) nao era a causa. Sobrava o **fragmento** — e era o
+`gl_FragDepth`.
+
+**O que mudou no repositorio:** `scripts/ppsspp-build.sh` passou a
+`PP_VERSION=2.0.1` e `PP_SOURCE_SHA256=a06ddc78…0e196` (o do release);
+o patch de rotacao continua aplicando (`patch --dry-run`: hunk a ~21 linhas de
+offset). Pacote: `out/ppsspp/ppsspp-2.0.1-aarch64-r1.tar.gz` (22 MB, sha256
+`82d2eeca…`).
+
+**Medido no X55 (19/12/2026), apos o aparelho ser zerado e reinstalado do zero:**
+
+| Medida | 2.0 | 2.0.1 |
+| --- | ---: | ---: |
+| cores distintas na regiao central | 1 872 | **42 643** |
+| pixels vermelhos do marcador do NPC | 0 | **3 578** |
+| animacao em 5 s | — | **28,15%** dos pixels |
+
+Log: `PPSSPP 2.0.1` + `Booted …iso`; os unicos `E[` sao os de sempre
+(sceAudio channel busy, sceVideocodecCopyYCbCr 0x0 das cutscenes AVC sem
+ffmpeg). Ha **pequenos defeitos graficos restantes** relatados pelo dono do
+projeto, ainda nao investigados (ver `docs/ppsspp-2.0-estado.md` §11.4).
+
+### 12.99-D O eixo Y da X55 vinha invertido DUAS vezes — o mapa lê o DTS cru, e o driver já desfaz aquilo
+
+Relatado pelo dono do projeto em 19/12/2026: *"suspeito que o direcional cima
+e baixo estao invertidos. ponho para cima o personagem vai para baixo"*.
+
+**O mapa declarava `axis_y_min = 1023 / axis_y_max = 15`** (e o mesmo para
+`axis_ry`), lido do `abs-range = <1023 15>` do DTS. O `giochi-gamepad` então
+invertia o eixo — e fazia a coisa certa **se o evdev entregasse o range cru**.
+Não entrega.
+
+O driver `adc-joystick` (`drivers/input/joystick/adc-joystick.c`) faz:
+
+```c
+if (range[0] > range[1]) { axes[i].inverted = true; swap(range[0], range[1]); }
+input_set_abs_params(input, code, range[0], range[1], fuzz, flat);
+...
+if (inverted) val = (max + min) - val;   /* adc_joystick_invert */
+```
+
+Ou seja: **o evdev recebe min=15, max=1023 em ordem crescente**, e o valor do
+"cima" é o mínimo. Medido no X55 com `EVIOCGABS` em `/dev/input/event1`:
+
+```text
+ABS_X  min=15  max=1023
+ABS_Y  min=15  max=1023     ← NÃO é 1023..15
+ABS_RX min=15  max=1023
+ABS_RY min=15  max=1023
+```
+
+O kernel documenta a convenção
+(`Documentation/input/gamepad.rst`): *"for ABS values negative is left/up,
+positive is right/down"*. Logo **cima = 15**. Com o mapa invertido, o
+`giochi-gamepad` aplicava a inversão uma segunda vez (15 → +32767) e o jogo
+recebia "baixo".
+
+**A correção:** `axis_y_min/max` e `axis_ry_min/max` passam a **15/1023** nos
+`buttons.map` do X55 e do X35H (que herda o DTS). O `fdt.mjs` foi corrigido
+para emitir a faixa do **evdev** (`Math.min/Math.max`), porque gerar o mapa a
+partir do `abs-range` cru foi a origem do defeito — e o `rawMin`/`rawMax`
+guardam o valor cru para quem precisar.
+
+**Prova no aparelho:** `entrada-probe.py --mapa /etc/giochi/buttons.map
+--bin /usr/bin/giochi-gamepad`:
+
+```text
+ABS_Y=15:   virtual -32767 (esperado -32767)   ← cima = negativo
+ABS_Y=1023: virtual  32767 (esperado  32767)   ← baixo = positivo
+PASS o controle virtual entrega botões e eixos, com SYN_REPORT
+```
+
+E o estado do aparelho foi atualizado em runtime (`/etc/giochi/buttons.map` +
+`S52gamepad` reiniciado); o SDL do PPSSPP reabriu o device virtual novo
+(`/proc/<pid>/fd` tinha `event5 (deleted)` e um `event5` novo).
+
+**A lição:** o DT é a fonte do hardware, não do **evdev**. Entre um e outro há
+um driver que transforma. A faixa que o mapa tem de declarar é a que o
+`EVIOCGABS` responde no nó — a mesma pergunta da §12.30 ("pergunte pela
+consequência").
+
+Testes que prendem: `tests/gamepad-virtual.test.mjs` (X55 não pode sair
+`INVERTIDO`, e um mapa sintético com `min > max` continua invertendo de
+verdade), `tests/sdl-input-probe.test.mjs` (X55 `axis_y_min = 15`, não 1023)
+e `tests/fdt.test.mjs` (o gerador emite 15..1023, com `rawMin/rawMax`
+preservados).
+
 ## 13. Aparelhos
 
 | ID | Pasta | SoC | Arch | Status | Falta |

@@ -74,17 +74,37 @@ DTS do próprio aparelho.
 
 `adc-joystick` no `saradc`, quatro canais:
 
-| Canal | Eixo | Faixa |
-| --- | --- | --- |
-| 0 | `ABS_X` | 15 → 1023 |
-| 1 | `ABS_Y` | 1023 → 15 (invertido) |
-| 2 | `ABS_RX` | 15 → 1023 |
-| 3 | `ABS_RY` | 1023 → 15 (invertido) |
+| Canal | Eixo | Faixa no DTS (`abs-range`) | O que o **evdev** entrega |
+| --- | --- | --- | --- |
+| 0 | `ABS_X` | 15 → 1023 | 15 → 1023 |
+| 1 | `ABS_Y` | 1023 → 15 | **15 → 1023** |
+| 2 | `ABS_RX` | 15 → 1023 | 15 → 1023 |
+| 3 | `ABS_RY` | 1023 → 15 | **15 → 1023** |
 
 `abs-flat = 30`, `abs-fuzz = 20`, `poll-interval = 60 ms`. Centro ≈ 519.
 
-**Isso dispensa ioctl `EVIOCGABS`**: a faixa está no DTS, então pode morar no
-arquivo do aparelho. Normalizar é `(valor - centro) / meia_faixa`.
+**O DTS não é o que o evdev entrega, e esse é o erro que invertia o cima/baixo.**
+O `adc-joystick` (`drivers/input/joystick/adc-joystick.c`) lê `abs-range` e, se
+`range[0] > range[1]`, marca `inverted = true`, troca a faixa e reporta
+`(max + min) - val`. Medido no X55 em 19/12/2026 com `EVIOCGABS` em
+`/dev/input/event1`:
+
+```text
+ABS_X  value=487  min=15  max=1023
+ABS_Y  value=482  min=15  max=1023     ← NÃO é 1023..15
+ABS_RX value=493  min=15  max=1023
+ABS_RY value=488  min=15  max=1023
+```
+
+Por isso o `buttons.map` do X55 e do X35H declara **15..1023 nos quatro
+eixos**. Declarar `1023..15` (lido do DTS cru) inverte duas vezes: o
+`giochi-gamepad` inverte de novo e o cima vira baixo — foi o defeito relatado
+em 19/12/2026. Pelo kernel (`Documentation/input/gamepad.rst`), "for ABS values
+negative is left/up, positive is right/down"; com `min=15`, **cima = 15**.
+
+**A lição:** a faixa que vale é a do `EVIOCGABS` no device, não a do `abs-range`
+cru quando existe um driver no meio que transforma o valor. Normalizar é
+`(valor - centro) / meia_faixa`, sem inversão nos quatro.
 
 ### 4. Volume é tecla, não mixer
 

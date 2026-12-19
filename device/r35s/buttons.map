@@ -40,8 +40,9 @@ voldown = KEY_VOLUMEDOWN   # VOLUMEDOWN
 # `(valor - 519) / 504`. Usar a fórmula da X55 neste aparelho dá curso de 2% no
 # meio da faixa — o carro não vira.
 #
-# Nenhum eixo é invertido (min < max nos quatro). Isso **difere** da X55, cujo
-# `adc-joystick` declara o Y e o RY como 1023..15.
+# Nenhum eixo é invertido (min < max nos quatro). Na X55 também não: o
+# `adc-joystick` desfaz a inversão do DTS (`abs-range = <1023 15>`) antes de
+# reportar, e o evdev entrega 15..1023 nos quatro (EVIOCGABS, 19/12/2026).
 #
 # O centro do Y e do RY mede -15, e não 0. É folga mecânica do potenciômetro,
 # dentro do `flat=32` que o kernel declara: quem ignorar valores abaixo de

@@ -247,10 +247,10 @@ O virtual não removeu o acesso ao hardware. Se o seu caso é ler o físico:
 2. use as chaves `axis_*_min`/`axis_*_max` do mapa para calibrar. As duas
    faixas medidas são diferentes, e copiar uma na outra dá curso errado:
 
-| Aparelho | Faixa física | Invertido |
+| Aparelho | Faixa física (evdev) | Invertido |
 | --- | --- | --- |
 | R35S | **-1800..1800** (o driver normaliza) | não |
-| X55 / X35H | **15..1023** | **Y e RY** (1023..15) |
+| X55 / X35H | **15..1023** nos quatro | **não** — o `adc-joystick` já desfaz o `abs-range` invertido do DTS (EVIOCGABS, 19/12/2026) |
 
 3. **não recalibre o virtual com a fórmula do físico.** Se você abriu
    `Giochi Gamepad`, a faixa já é -32767..32767.

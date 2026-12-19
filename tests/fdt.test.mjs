@@ -198,9 +198,15 @@ test("extrai eixos do adc-joystick com faixa", () => {
   assert.equal(x.max, 1023);
   assert.equal(x.flat, 30);
 
+  // O DTS declara abs-range = <1023 15>, mas o `adc-joystick` troca a faixa e
+  // inverte o valor antes de reportar: o EVDEV entrega 15..1023 (EVIOCGABS na
+  // X55, 19/12/2026). O mapa tem de declarar a faixa do evdev — gravar o
+  // abs-range cru faz o `giochi-gamepad` inverter de novo e o cima vira baixo.
   const y = result.axes.find((axis) => axis.symbol === "ABS_Y");
-  assert.equal(y.min, 1023, "faixa invertida preservada");
-  assert.equal(y.max, 15);
+  assert.equal(y.min, 15, "o evdev entrega min crescente — o driver já inverteu");
+  assert.equal(y.max, 1023);
+  assert.equal(y.rawMin, 1023, "o valor cru do DTS fica preservado em rawMin");
+  assert.equal(y.rawMax, 15);
 });
 
 test("código sem nome lógico vai para unknown", () => {
@@ -231,6 +237,8 @@ test("renderButtonsMap produz mapa utilizável", () => {
   assert.match(text, /^up\s+= BTN_DPAD_UP/m);
   assert.match(text, /^axis_x_min\s+= 15/m);
   assert.match(text, /^axis_x_max\s+= 1023/m);
+  assert.match(text, /^axis_y_min\s+= 15/m, "o mapa sai com a faixa do evdev, crescente");
+  assert.match(text, /^axis_y_max\s+= 1023/m);
   assert.match(text, /gerado de teste\.dtb/);
 });
 

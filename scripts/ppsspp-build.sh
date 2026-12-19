@@ -86,9 +86,9 @@ IMAGE="${GIOCHI_BUILDER_IMAGE:-giochi-builder:2}"
 #
 # O SDL3 leva o patch de rotação do painel (`patches/sdl3/`), senão o X55
 # desenha em retrato e o usuário vê tudo deitado (§12.95/§12.99).
-PP_VERSION="${GIOCHI_PPSSPP_VERSION:-2.0}"
+PP_VERSION="${GIOCHI_PPSSPP_VERSION:-2.0.1}"
 PP_URL="https://github.com/hrydgard/ppsspp/releases/download/v${PP_VERSION}/ppsspp-${PP_VERSION}.tar.xz"
-PP_SOURCE_SHA256="c0950f209c62284e7c2429d8668a42ab0c3d2a65c9402440a76475499d40d2da"
+PP_SOURCE_SHA256="a06ddc7820e0a411bfd55eef87a2a9d5508a1d01aec70b4825e361fc87b0e196"
 
 SDL3_VERSION="${GIOCHI_SDL3_VERSION:-3.4.22}"
 SDL3_URL="https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz"

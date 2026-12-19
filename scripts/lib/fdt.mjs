@@ -236,12 +236,22 @@ export function buttonsFromFdt(root) {
         const symbol = AXIS_CODES.get(code) ?? `ABS_?0x${code.toString(16)}`;
         const range = axis.props.get("abs-range");
         const flat = readU32Prop(axis.props, "abs-flat");
+        // O `abs-range` do DTS é a faixa CRUA do ADC. O driver `adc-joystick`
+        // (`drivers/input/joystick/adc-joystick.c`) troca a faixa e inverte o
+        // valor quando range[0] > range[1]; o evdev então entrega min..max em
+        // ordem crescente (medido com EVIOCGABS na X55 em 19/12/2026:
+        // ABS_Y = 15..1023, não 1023..15). Gravar o `abs-range` cru faz o
+        // `giochi-gamepad` inverter de novo — e o cima vira baixo.
+        const range0 = range && range.length >= 8 ? range.readUInt32BE(0) : null;
+        const range1 = range && range.length >= 8 ? range.readUInt32BE(4) : null;
         axes.push({
           symbol,
           code,
           node: `${path}/${axis.name}`,
-          min: range && range.length >= 8 ? range.readUInt32BE(0) : null,
-          max: range && range.length >= 8 ? range.readUInt32BE(4) : null,
+          min: range0 === null ? null : Math.min(range0, range1),
+          max: range0 === null ? null : Math.max(range0, range1),
+          rawMin: range0,
+          rawMax: range1,
           flat,
         });
       }
@@ -309,7 +319,12 @@ export function renderButtonsMap({ buttons, axes, unknown }, source) {
   }
 
   if (axes.length > 0) {
-    lines.push("", "# ── analógico ───────────────────────────────────────────────");
+    lines.push(
+      "",
+      "# ── analógico ───────────────────────────────────────────────",
+      "# Faixa do EVDEV (`EVIOCGABS`). O `abs-range` do DTS pode vir invertido;",
+      "# o `adc-joystick` troca/inverte antes de reportar, e é o evdev que vale.",
+    );
     for (const axis of axes) {
       if (axis.min === null) {
         lines.push(`# ${axis.symbol}: abs-range ausente no DTS`);

@@ -69,7 +69,7 @@ Três verificações que custaram tempo e ficam registradas:
 | Suspeita | Medição | Veredito |
 | --- | --- | --- |
 | BOM (`ef bb bf`) antes de `[ControlMapping]` | `Common/Data/Format/IniFile.cpp:480` remove BOM na leitura | não é defeito |
-| `An.Up = 4003` invertido | `InputState.h:73` → `4000 + axis*2 + (dir<0)`; `KeyCodes.h:268` → `Y=1` ⇒ 4003 = Y **negativo**. O `adc-joystick` declara Y como `1023..15` (lido em `/proc/device-tree`) e o `giochi-gamepad` inverte | está certo |
+| `An.Up = 4003` invertido | `InputState.h:73` → `4000 + axis*2 + (dir<0)`; `KeyCodes.h:268` → `Y=1` ⇒ 4003 = Y **negativo**. **Corrigido em 19/12/2026:** o `adc-joystick` entrega `ABS_Y` 15..1023 (EVIOCGABS) — o DTS tem `<1023 15>` e o driver inverte; o mapa declarava 1023..15 e o `giochi-gamepad` invertia de novo | **estava errado** |
 | `An.Right = 4000` | `X=0` ⇒ 4000 = X positivo; `axis_x_min=15/max=1023` | está certo |
 
 ### A causa, lida no fonte
@@ -515,3 +515,115 @@ O que **não** se faz é continuar trocando flag e olhando a tela: cada rodada
 custa um build de 4 min, 26 MB de `scp` e uma pergunta a quem está com o
 aparelho — e o resultado é binário (apareceu/não apareceu), sem dizer **por
 quê**. O §10.3 existe para trocar isso por uma medida.
+
+---
+
+## 11. RESOLVIDO — 2.0.1 (16/12/2026): os personagens aparecem
+
+Saiu a **v2.0.1** em 16/12/2026 (376 commits sobre a 2.0). Compilada contra o
+mesmo sysroot do X55 e instalada no aparelho: **os personagens aparecem**.
+
+### 11.1 A causa: o depth clamp no fragment shader nas draws com skinning
+
+O commit que fecha o caso é `f1be663a` (**11/12/2026**, dois dias depois da
+2.0):
+
+> *GPU: Don't emulate depth clamp in the fragment shader for skinned draws*
+>
+> On GPUs without depth clamp, skinned draws (which skip the bounding box test)
+> got the fragment depth clamp whenever the game clamps depth, nearly always.
+> Writing `gl_FragDepth` turns off early depth testing […] Characters rarely
+> reach the near or far plane, and hardware depth clamp still does them.
+
+O mecanismo, lido no fonte:
+
+1. o panfrost **não tem depth clamp** (o `caps-probe` já tinha medido:
+   `GPU_USE_DEPTH_CLAMP` desligado);
+2. draws **com skinning** pulam o teste de bounding box e vão para
+   `UncheckedClipInfoFlags()`, que em **2.0** fazia:
+
+   ```cpp
+   if (needFragmentDepthClamp() && !gstate_c.Use(GPU_USE_DEPTH_CLAMP)) {
+       flags |= ClipInfoFlags::Valid | ClipInfoFlags::DepthClampFragment;
+   }
+   ```
+
+   — ou seja, **toda** draw com skinning (os personagens) passava a escrever
+   `gl_FragDepth` no fragment shader: `clamp(projZ / 65536, 0, 1)`, com
+   `projZ = v_zw.x / v_zw.y`;
+3. em **2.0.1** a mesma linha virou `… && !skinned` — e as draws com skinning
+   voltam a usar o depth clamp do hardware (ou nenhum).
+
+Por que isso deixava o personagem **invisível** na 2.0: o `gl_FragDepth`
+calculado desse jeito (via `v_zw` interpolado) diverge do Z real da
+rasterização, e o teste de profundidade descarta os pixels. O resto da cena
+(não-skinned) nunca entrava nesse ramo — daí "só os personagens somem".
+
+É exatamente o que os testes anteriores tinham delimitado: **software
+renderer** (sem depth clamp de fragmento) desenhava; a árvore era pristina; o
+decoder (validateJit) batia; e o fallback de geometria (clip/cull/minmax) não
+era a causa — sobrava o **fragmento**. A 2.0.1 só tinha que tirar do
+fragmento das draws com skinning um `gl_FragDepth` que a 2.0 passou a escrever.
+
+### 11.2 O que foi feito
+
+| Peça | Mudança |
+| --- | --- |
+| `scripts/ppsspp-build.sh` | `PP_VERSION` = **2.0.1**; `PP_SOURCE_SHA256` = `a06ddc78…0e196` (o do release) |
+| `patches/ppsspp/0001-fbo-de-rotacao-do-painel.patch` | **aplica** na 2.0.1 (`patch --dry-run`: hunk a 21 linhas de offset) |
+| pacote | `out/ppsspp/ppsspp-2.0.1-aarch64-r1.tar.gz` (22 MB, sha256 `82d2eeca…`) |
+| aparelho | instalado por `giochi-psp --instalar`, `VERSION` = 2.0.1 |
+
+### 11.3 Medido no X55 em 19/12/2026 (a captura pedida)
+
+O aparelho tinha sido **zerado** (`/user` reformatado: 114,8 G livres) — o
+PPSSPP foi reinstalado do zero (pacote 2.0.1), o ISO do MHP3rd recopiado, e a
+captura refeita com a cena de campo carregada:
+
+| Medida | **2.0** (§10) | **2.0.1** (esta rodada) |
+| --- | --- | --- |
+| cores distintas na região central (500×400) | 1 872 | **42 643** |
+| pixels vermelhos do marcador do NPC | **0** | **3 578** |
+| animação entre duas capturas (5 s) | — | **28,15 %** dos pixels mudaram |
+| vista | 1280×720, sem tarja, sem costura | idem |
+
+O `giochi-psp --status` confirma `versão: 2.0.1 (pacote instalado)`; o log
+mostra `PPSSPP 2.0.1` no boot e o `Booted …iso`; os únicos `E[` são os de
+sempre (sceAudio channel busy e o `sceVideocodecCopyYCbCr 0x0` das cutscenes
+AVC sem ffmpeg).
+
+Artefato: as duas capturas da vista girada estão em
+`files/capturas-201/v201b-vista.png` e `v201c-vista.png` do estado da sessão.
+
+### 11.4 Bug pequeno relatado pelo dono do projeto
+
+Com a 2.0.1 os personagens aparecem, mas há **pequenos defeitos gráficos
+restantes** que ainda não foram investigados (registrado aqui para não se
+perder). O detector de costura do `captura-analisar.py` acusou linhas
+horizontais em `y=29, 49, 56, 550, 710` na vista — podem ser elementos de UI
+(barras) ou artefato real; a investigação fica para a próxima sessão, agora
+com a cena certa para medir.
+
+---
+
+## 12. 19/12/2026 — o analógico vertical estava invertido (e o mapa lia o DTS cru)
+
+Relato do dono do projeto: *"suspeito que o direcional cima e baixo estão
+invertidos. ponho para cima o personagem vai para baixo"*.
+
+**Causa:** o `buttons.map` do X55 e do X35H declarava `axis_y_min = 1023 /
+axis_y_max = 15` (lido do `abs-range = <1023 15>` do DTS), e o
+`giochi-gamepad` invertia — o que seria certo **se o evdev entregasse o range
+cru**. O driver `adc-joystick` marca `inverted`, troca a faixa e reporta
+`(max + min) - val`; o evdev entrega **min=15, max=1023** nos quatro eixos
+(`EVIOCGABS` em `/dev/input/event1`, 19/12/2026). A inversão acontecia duas
+vezes e o cima (evdev 15, pela convenção do kernel: "negative is left/up")
+saía como +32767 = baixo.
+
+**Correção:** `axis_y_min/max` e `axis_ry_min/max` = **15/1023** nos dois
+mapas; o `fdt.mjs` passou a emitir a faixa do evdev (`Math.min/Math.max`) em
+vez do `abs-range` cru; testes atualizados (`gamepad-virtual`,
+`sdl-input-probe`, `fdt`). Prova no aparelho com `entrada-probe.py`:
+`ABS_Y=15 → virtual -32767`, `ABS_Y=1023 → virtual 32767`.
+
+Detalhe completo e a lição em `AGENTS.md` §12.99-D.
