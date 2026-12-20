@@ -25,6 +25,7 @@ Uso:
     scripts/entrada-injetar.py --apertar START --vezes 3
     scripts/entrada-injetar.py --sequencia "START,START,A" --intervalo 0.4
     scripts/entrada-injetar.py --segurar A --segundos 2
+    scripts/entrada-injetar.py --combo "SELECT,L1" --segundos 0.6
 
 Sai 1 com mensagem quando `/dev/uinput` não existe ou não abre — nó que
 existe e não funciona é pior que nó ausente (AGENTS §12.15).
@@ -147,6 +148,20 @@ class Controle:
         self._evento(EV_KEY, code, 0)
         self._sincronizar()
 
+    def combo(self, nomes, segundos=0.5):
+        # DOIS botoes no MESMO quadro (um SYN_REPORT depois de ligar os dois):
+        # e' assim que o combo `Select + L1` do PPSSPP e' reconhecido — ele
+        # avalia o `MultiInputMapping` com os dois membros apertados juntos.
+        # Apertar um, esperar e apertar o outro nao dispara o combo.
+        codes = [codigo(n) for n in nomes]
+        for c in codes:
+            self._evento(EV_KEY, c, 1)
+        self._sincronizar()
+        time.sleep(segundos)
+        for c in reversed(codes):
+            self._evento(EV_KEY, c, 0)
+        self._sincronizar()
+
     def eixo(self, nome, valor):
         code = {"X": ABS_X, "Y": ABS_Y, "RX": ABS_RX, "RY": ABS_RY}[nome]
         self._evento(EV_ABS, code, int(valor))
@@ -187,6 +202,7 @@ def main():
     ap.add_argument("--apertar")
     ap.add_argument("--sequencia")
     ap.add_argument("--segurar")
+    ap.add_argument("--combo", help="aperta dois ou mais botões juntos: \"SELECT,L1\"")
     ap.add_argument("--segundos", type=float, default=2.0)
     ap.add_argument("--vezes", type=int, default=1)
     ap.add_argument("--intervalo", type=float, default=0.35)
@@ -197,7 +213,7 @@ def main():
     args = ap.parse_args()
 
     if args.help or (not args.listar and not args.apertar and not args.sequencia
-                     and not args.segurar):
+                     and not args.segurar and not args.combo):
         print(__doc__)
         return 0
     if args.listar:
@@ -207,7 +223,13 @@ def main():
     controle = Controle(args.nome)
     try:
         time.sleep(args.espera)
-        if args.segurar:
+        if args.combo:
+            nomes = [n.strip() for n in args.combo.split(",") if n.strip()]
+            if len(nomes) < 2:
+                falhar("--combo precisa de dois ou mais botões: 'SELECT,L1'")
+            controle.combo(nomes, args.segundos)
+            print("combo %s (%ss)" % ("+".join(n.upper() for n in nomes), args.segundos))
+        elif args.segurar:
             code = codigo(args.segurar)
             controle._evento(EV_KEY, code, 1)
             controle._sincronizar()

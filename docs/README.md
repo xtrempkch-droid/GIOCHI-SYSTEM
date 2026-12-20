@@ -63,6 +63,11 @@
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e
   a regra de licença do `libmali`: **fora** da imagem base.
+- [panvk (Vulkan sobre panfrost): avaliado](avaliacao-panvk.md) — **não entra**
+  no Mesa 24.0.9: o driver exige `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` e se
+  declara não conformante, o clear por render pass sem draw não executa, o
+  PPSSPP 2.0.1 não tem WSI Vulkan no KMSDRM e o Buildroot 2025.02 não tem
+  símbolo para ele. Medido com `scripts/vulkan-probe.sh --run`.
 - [O flip do KMSDRM](kmsdrm-flip.md) — por que o tempo de desenho **soma** ao
   vblank (issue #20). O fonte do SDL2 2.30.12 lido linha a linha, as quatro
   hipóteses que produzem o mesmo sintoma, e a sonda que as separa no aparelho:

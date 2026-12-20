@@ -618,6 +618,55 @@ personagens aparecem (região central com 42 643 cores contra 1 872 na 2.0, e os
 3 578 pixels vermelhos do marcador do NPC). Dois defeitos gráficos pequenos
 relatados pelo dono do projeto ficam em aberto (§11.4 do documento de estado).
 
+### 4-C.6 O botão de menu: `Pause = Select + L1` (20/12/2026)
+
+O PPSSPP 2.0.1 não tinha **nenhum** botão para abrir o menu de pausa. O PSP não
+tem botão de menu, e o PPSSPP abre o pause com um VIRTKEY (`VIRTKEY_PAUSE`,
+`Core/KeyMap.cpp:489`) cujo padrão é a tecla **ESC** (`KeyMapDefaults.cpp`) —
+que este aparelho não tem. E o `LoadFromIni` (`Core/KeyMap.cpp:855-880`)
+**apaga** o default de todo botão cujo nome está em `psp_button_names` antes de
+ler o valor: como o nosso `controls.ini` não citava `Pause`, o menu não abria
+por **nenhum** caminho, com todos os outros botões funcionando.
+
+O PPSSPP aceita **combo** no próprio valor: `MultiInputMapping::FromConfigString`
+separa os membros por `:` e o `ControlMapper::UpdatePSPState` multiplica os
+valores (`product`), então o `Pause` só dispara com os dois apertados. Enquanto
+o combo está completo, o `UpdateComboSuppression` suprime o Select e o L
+sozinhos — o que é o desejado num combo de menu.
+
+A escolha foi do dono do projeto: **Select + L1** (`NKCODE` 196 e 193; device
+10, o `padId=0` da 2.0 — §4-C.2):
+
+```ini
+Pause = 10-196:10-193
+```
+
+| Peça | O que mudou |
+| --- | --- |
+| `device/common/rootfs-overlay/usr/bin/giochi-psp` | `_controls_do_projeto` emite `Pause`; `aplicar_controle` confere `Cross` **e** `Pause` (um ini antigo com o Cross certo mas sem `Pause` é reescrito); `--status` reporta `menu: Select + L1` ou avisa (sem reprovar os botões) |
+| `scripts/entrada-injetar.py` | `--combo "SELECT,L1"` — os dois `EV_KEY` no **mesmo** `SYN_REPORT` (é assim que o PPSSPP reconhece o `MultiInputMapping`) |
+
+Medido no X55 em 20/12/2026, com o MHP3rd rodando (diferença média em 0-255
+contra a captura do menu de pause; 100% dos pixels mudaram = é outra cena):
+
+| Ação | Tela depois | Diferença média vs pause |
+| --- | --- | --- |
+| `SELECT` sozinho | o jogo (não abre o menu) | 46,7 |
+| `L1` sozinho | o jogo (não abre o menu) | 38,2 |
+| `SELECT + L1` (combo) | **o menu de pause** | **9,3** |
+
+Só o combo abre o menu. O controle virtual (`S52gamepad`) já entregava Select e
+L1; o que faltava era o `Pause` no `controls.ini`.
+
+**A rotação não foi mexida, e por quê.** A suspeita ("mudar 270 → 90 já
+resolve") partiu do sintoma "os jogos não abrem" — que era o blit do SDL2
+deixando o VBO de rotação ligado (`AGENTS §12.100`), não o sentido do giro. O
+PPSSPP não passa pelo SDL2: o giro dele é o SDL3 embutido + o
+`InternalScreenRotation` do app (§12.99-A). Medido no X55 com a 2.0.1: o menu e
+o jogo aparecem na vista 720p girada 270° correta, e o `sdl-rotacao-probe`
+(SDL3 do pacote) desenhou os quatro quadrantes certos na vista girada. O painel
+é retrato (`720×1280`, `panel.rotation: 270`), então 90 continuaria errado.
+
 ## 5. O hardware: o X55 medido, o R35S não
 
 O que decide "dá para jogar PSP nisto" é CPU e GPU, não a versão do emulador.

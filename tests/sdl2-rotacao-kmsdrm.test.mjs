@@ -22,12 +22,15 @@ const ler = (p) => readFile(p, "utf8");
 // de 4 quadrantes do probe aparece na vista do usuario com os cantos certos, e
 // o PPSSPP preenche 100% de 1280x720 sem tarja.
 
-test("o patch existe e toca os tres arquivos do backend KMSDRM", async () => {
+test("o patch existe e toca o backend KMSDRM e o gancho em SDL_video.c", async () => {
   const p = await ler(PATCH);
   for (const f of [
     "src/video/kmsdrm/SDL_kmsdrmvideo.h",
     "src/video/kmsdrm/SDL_kmsdrmvideo.c",
     "src/video/kmsdrm/SDL_kmsdrmopengles.c",
+    // O gancho de `glBindFramebuffer(0)` mora em SDL_video.c, em
+    // `SDL_GL_GetProcAddress` — e' por ali que o app recebe as funcoes GL.
+    "src/video/SDL_video.c",
   ]) {
     assert.match(p, new RegExp(`^\\+\\+\\+ b/${f.replace(/\./g, "\\.")}`, "m"), `o patch nao toca ${f}`);
   }
@@ -66,35 +69,36 @@ test("sem rotacao, nada muda: o caminho antigo roda inteiro", async () => {
   assert.match(p, /panel_rotation/, "o campo tem de existir no DisplayData");
 });
 
-test("o FBO/programa NAO nascem no CreateContext: ali o contexto nao esta corrente", async () => {
+test("o FBO nasce no CreateContext, com MakeCurrent de reserva", async () => {
   const p = await ler(PATCH);
-  // Esta e' a correcao da issue #24, e ela inverte a versao anterior deste
-  // teste — que prendia justamente o defeito.
+  // A historia deste teste e' a da issue #24, e ele ja' foi INVERTIDO duas
+  // vezes — as duas pelo aparelho:
   //
-  // Criar o contexto NAO o deixa corrente no KMSDRM; quem liga o contexto a
-  // superficie e' o MakeCurrent. Os objetos GL (FBO, textura, programa, VBO)
-  // criados no CreateContext nasciam sem contexto corrente, e o draw com eles
-  // mandava a GPU ler descritor nao mapeado:
+  //   13/12: o FBO nascia no CreateContext e o contexto NAO estava corrente
+  //          ali (o EGL ainda nao tinha feito MakeCurrent efetivo) -> page
+  //          fault todo quadro. Passou-se a criar no MakeCurrent.
+  //   19/12: com a criacao so' no MakeCurrent o FBO NUNCA nascia no renderer
+  //          opengles2: logo apos SDL_GL_CreateContext o SDL considera o
+  //          contexto corrente, e o SDL_GL_MakeCurrent seguinte cai no atalho
+  //          "ja' e' corrente" — o KMSDRM_GLES_MakeCurrent do driver nao roda.
+  //          O launcher desenhava 720x720 no canto do buffer 720x1280.
   //
-  //   panfrost: Unhandled Page fault in AS0 ... TRANSLATION_FAULT_1, READ
-  //   panfrost: js fault, js=1, status=JOB_BUS_FAULT
-  //
-  // uma vez a cada dois quadros, com a tela piscando e ficando preta.
-  assert.match(p, /\+SDL_GLContext KMSDRM_GLES_CreateContext/, "o CreateContext continua existindo");
-  // O corpo da funcao no patch vai do `+SDL_GLContext KMSDRM_GLES_CreateContext`
-  // ate' a primeira linha `+}` depois dele.
+  // O que fecha as duas: criar no CreateContext (onde `SDL_EGL_CreateContext`
+  // ja' terminou em eglMakeCurrent) E manter o MakeCurrent como reserva para
+  // quem troca de contexto depois.
   const ini = p.indexOf("+SDL_GLContext KMSDRM_GLES_CreateContext");
+  assert.ok(ini > 0, "o CreateContext continua existindo");
   const funcao = p.slice(ini, p.indexOf("\n+}", ini));
-  assert.doesNotMatch(funcao, /rot_cria|rot_bind/,
-    "o CreateContext NAO pode criar/bindar o FBO: sem contexto corrente os objetos saem invalidos");
-  // E o MakeCurrent passa a ser o ponto de criacao.
-  assert.match(p, /\+int KMSDRM_GLES_MakeCurrent/, "tem de substituir o MakeCurrent");
+  assert.match(funcao, /rot_cria/, "o CreateContext tem de criar o FBO: o MakeCurrent seguinte cai no atalho");
+  assert.match(funcao, /rot_bind/, "e bindar depois de criar");
+  assert.match(funcao, /egl_surface != EGL_NO_SURFACE/, "sem superficie EGL nao ha' contexto onde criar");
   const mki = p.indexOf("+int KMSDRM_GLES_MakeCurrent");
+  assert.ok(mki > 0, "o MakeCurrent tem de existir");
   assert.match(p.slice(mki, p.indexOf("\n+}", mki)), /rot_cria/,
-    "o MakeCurrent e' o primeiro ponto com contexto de verdade: e' ele que cria");
+    "o MakeCurrent fica de reserva (troca de contexto depois do CreateContext)");
 });
 
-test("o blit devolve o estado GL do app: programa, framebuffer, viewport, textura e VBO", async () => {
+test("o blit devolve o estado GL do app: programa, framebuffer, viewport, textura, VBO e capacidades", async () => {
   const p = await ler(PATCH);
   // Mexer no estado global sem restaurar faz o proximo draw do app rodar com o
   // estado do blit. O renderer do SDL guarda a copia dele e so' reenvia quando
@@ -105,6 +109,7 @@ test("o blit devolve o estado GL do app: programa, framebuffer, viewport, textur
     ["RGL_VIEWPORT", "viewport"],
     ["RGL_ACTIVE_TEXTURE", "unidade de textura ativa"],
     ["RGL_ARRAY_BUFFER_BINDING", "VBO ligado"],
+    ["RGL_TEXTURE_BINDING_2D", "textura ligada na unidade 0 (o app passava a amostrar o rot_tex, o proprio FBO)"],
   ]) {
     // Definicao E uso: so' a definicao nao restaura nada, e so' o uso nao compila.
     assert.ok(new RegExp(`^\\+#define ${simbolo}\\s`, "m").test(p),
@@ -112,9 +117,35 @@ test("o blit devolve o estado GL do app: programa, framebuffer, viewport, textur
     assert.ok(p.includes(`r_glGetIntegerv(${simbolo}`),
       `o blit tem de salvar/restaurar ${motivo} (falta o r_glGetIntegerv de ${simbolo})`);
   }
-  // E os atributos de vertice, que sao globais e no GLES2 nao tem VAO garantido.
+  // O unbind do ARRAY_BUFFER tem de ser SEMPRE — inclusive quando o app nao
+  // tinha VBO nenhum (`vbo_antes` = 0). O `if (vbo_antes)` de antes deixava o
+  // rot_vbo (64 bytes) ligado, e o renderer GLES2 do SDL chama
+  // `glVertexAttribPointer` com ponteiro de CPU (client-side arrays): o Mesa
+  // trata o ponteiro como OFFSET dentro do buffer e o panfrost lia descritor
+  // nunca mapeado — `Unhandled Page fault in AS0 ... TRANSLATION_FAULT_1`,
+  // `ATTRIBUTE_BUFFER ... Size 82270656`. Era o sintoma "o jogo nao abre".
+  const iUnbind = p.indexOf("r_glBindBuffer(0x8892 /* ARRAY_BUFFER */, (rot_uint) vbo_antes);");
+  assert.ok(iUnbind > 0, "o blit tem de devolver o ARRAY_BUFFER do app (sempre, mesmo 0)");
+  // Sem os comentarios: o texto do proprio patch CITA o bug (`if (vbo_antes)`),
+  // e o teste nao pode reprovar a explicacao. O que nao pode existir e' o `if`
+  // no CODIGO.
+  const semComentarios = p.slice(p.indexOf("diff --git")).replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(semComentarios, /if\s*\(\s*vbo_antes\s*\)/,
+    "`if (vbo_antes)` foi o bug: o unbind nao pode ser condicional");
+  // Os atributos de vertice sao globais e no GLES2 nao tem VAO garantido: tem
+  // de sair enable, size, type, stride, normalized, pointer E o buffer ligado
+  // no instante do glVertexAttribPointer (o atributo guarda o buffer que
+  // estiver em ARRAY_BUFFER quando o pointer e' setado).
   assert.match(p, /r_glGetVertexAttribiv/, "tem de salvar quais atributos estavam ligados");
-  assert.match(p, /r_glDisableVertexAttribArray/, "e desligar os que o blit ligou");
+  assert.match(p, /r_glGetVertexAttribPointerv/, "e o ponteiro/tamanho/stride/tipo/buffer de cada atributo do blit");
+  assert.match(p, /RGL_ATTRIB_BUFFER_BINDING/, "inclusive o ARRAY_BUFFER que o atributo foi gravado");
+  assert.match(p, /rot_attrib_devolve/, "e ha' uma funcao unica de devolucao (o par salva/devolve)");
+  // Capacidades: o renderer do SDL so' reenvia Enable/Disable quando muda.
+  for (const cap of ["RGL_DEPTH_TEST", "RGL_BLEND", "RGL_SCISSOR_TEST", "RGL_CULL_FACE"]) {
+    assert.match(p, new RegExp(`r_glIsEnabled\\(${cap}\\)`), `o blit tem de salvar o estado de ${cap}`);
+  }
+  assert.match(p, /ROT_P\(r_glIsEnabled/, "r_glIsEnabled carregado");
+  assert.match(p, /ROT_P\(r_glEnable\b/, "r_glEnable carregado");
 });
 
 test("o blit liga a textura do FBO na unidade 0 em vez de herdar a do app", async () => {
@@ -138,6 +169,31 @@ test("o blit usa VBO: o GLES do Mesa recusa client-side arrays", async () => {
   assert.match(p, /glGenBuffers/, "tem de criar VBO");
   assert.match(p, /glBufferData/, "e subir os vertices");
   assert.match(p, /ROT_P\(r_glBindBuffer/, "e bindar antes do draw");
+});
+
+test("glBindFramebuffer(0) e' redirecionado para o FBO de rotacao; o blit usa o ponteiro REAL", async () => {
+  const p = await ler(PATCH);
+  // O FBO de rotacao so' vale para quem desenha no framebuffer CORRENTE. Um
+  // app que liga explicitamente ao 0 — o glow da engine faz
+  // (`gl.bind_framebuffer(glow::FRAMEBUFFER, None)`) — desenhava na JANELA (a
+  // superficie EGL do GBM); o swap limpava esse buffer e apresentava o FBO de
+  // rotacao, que so' tinha o glClear: TELA PRETA com o jogo rodando (medido no
+  // X55 em 20/12/2026: giochi-cobrinha vivo, master do DRM, log normal,
+  // scanout 100% preto, 1 cor distinta).
+  //
+  // O gancho fica em `SDL_GL_GetProcAddress` (SDL_video.c), que e' por onde o
+  // app recebe as funcoes GL — o glow usa exatamente esse caminho.
+  assert.match(p, /if \(func != NULL && SDL_strcmp\(proc, "glBindFramebuffer"\) == 0\)/,
+    "o gancho tem de ser so' para glBindFramebuffer, e so' quando ha' funcao");
+  assert.match(p, /func = KMSDRM_RotGLBindFramebuffer\(func\)/, "e devolver o redirecionador");
+  assert.match(p, /ifdef SDL_VIDEO_DRIVER_KMSDRM/, "fora do KMSDRM o ponteiro sai como veio");
+  assert.match(p, /if \(fb == 0 && rot_fbo_ativo != 0\)/, "so' o 0 e' redirecionado, e so' quando ha' FBO");
+  assert.match(p, /rot_bind_real\)\(alvo, fb\);/, "qualquer outro id vai direto ao ponteiro real");
+  // O PROPRIO blit NAO pode passar pelo redirecionador: ele precisa ligar o
+  // framebuffer 0 de verdade — senao desenharia o quadro girado no proprio FBO
+  // que esta' amostrando (o glClear do blit apagaria o destino).
+  assert.match(p, /\*\(void \*\*\)\(\&r_glBindFramebuffer\) = _this->GL_GetProcAddress\(_this, "glBindFramebuffer"\);/,
+    "o blit tem de carregar o ponteiro real pela GL_GetProcAddress do driver");
 });
 
 test("o programa checa LINK com glGetProgramiv, nao glGetShaderiv", async () => {

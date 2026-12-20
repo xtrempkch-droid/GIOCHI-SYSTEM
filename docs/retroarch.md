@@ -235,6 +235,45 @@ tela cheia gira o próprio conteúdo (§12.88).
 Por isso o `retroarch.cfg` do pacote **não** fixa `video_rotation`: fixá-lo daria
 a impressão de que o problema está resolvido.
 
+### Contraprova (20/12/2026): `glcore` não passa pelo SDL2 — `gl` + `gl_sdl` passa
+
+O `video_driver = glcore` do pacote usa o caminho KMS/EGL **próprio** do
+RetroArch, e não o KMSDRM do SDL2 — logo não vê o patch de rotação do SDL2
+(`buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch`) e a
+tela fica em 720×540 no buffer retrato (paisagem escalada, sem giro).
+
+Medido no X55 em 20/12/2026 com `--appendconfig` (o `giochi-retro` não muda o
+cfg do pacote; a troca é no cfg do usuário ou pelo append):
+
+| `video_driver` | `video_context_driver` | Resultado |
+| --- | --- | --- |
+| `glcore` (o do pacote) | (vazio) | roda, sem giro: 720×540 no buffer retrato |
+| `glcore` | `gl_sdl` | o SDL2 é usado (`KMSDRM: ...`, `FBO de 1280x720 criado para o app`), mas o `glcore` **falha no shader**: lê `Version: OpenGL ES 3.1` como `%u.%u` → 0 → `GLSL 0.00 is not supported` → `Cannot open video driver. Exiting` |
+| **`gl`** | **`gl_sdl`** | **funciona e gira**: `[GL] Found GL context: "gl_sdl"`, `KMSDRM: FBO de 1280x720 criado para o app`, `Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost)`, `OpenGL ES 3.1 Mesa 24.0.9` |
+
+Log do `gl` + `gl_sdl` (menu RGUI, captura do scanout por DRM):
+
+```text
+INFO: KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+INFO: KMSDRM: apresentando em 1280x720 (o painel e' 720x1280)
+INFO: KMSDRM: FBO de 1280x720 criado para o app
+[INFO] [GL] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[INFO] [GL] Version: OpenGL ES 3.1 Mesa 24.0.9.
+```
+
+A captura da vista girada mostra o menu RGUI em pé, preenchendo 1280×720 (7
+cores; 100% de conteúdo em x e y, sem tarja) — é a mesma transformação que o
+`sdl-rotacao-probe` mediu no SDL3 e que o `drm-capture` confirma. O único erro
+que sobra no log é `snd_seq_open failed` (MIDI), benigno.
+
+**O que isso é:** a contraprova do patch de rotação do SDL2 num app
+independente — quem roda por SDL2 KMSDRM recebe o giro, quem não passa por ele
+(`glcore`) não recebe. **O que isso não é:** prova de jogo por `gl` + `gl_sdl`.
+O menu RGUI é a única coisa medida com essa combinação (não havia core baixado
+no aparelho nesta rodada), e por isso o `retroarch.cfg` do pacote continua
+`glcore`. Quem precisar de RetroArch girado tem, aqui, a configuração a testar
+— e a saber que o `glcore` pode falhar dependendo do contexto que recebe.
+
 Se um dia o `linuxraw` for necessário (não há motivo hoje), ele exige
 `/dev/tty0` explícito **e** o `bwrap` sem `--new-session` nos ports libretro —
 o caminho mais caro dos três.

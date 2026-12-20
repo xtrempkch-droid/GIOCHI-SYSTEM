@@ -244,6 +244,26 @@ _achar_pad() {
 # reescreve inteiro ao salvar config pela UI. Por isso `aplicar_controle` guarda
 # uma cópia do original e compara **os valores**, não um marcador de comentário
 # — marcador o PPSSPP apagaria na primeira gravação dele.
+#
+# ## `Pause = Select + L1`: o botão de menu que o PSP não tem
+#
+# O PSP não tem botão de menu, e o PPSSPP abre o pause com um VIRTKEY
+# (`VIRTKEY_PAUSE`, `Core/KeyMap.cpp:489`). O padrão dele é a tecla **ESC**
+# (`KeyMapDefaults.cpp`), que este aparelho não tem. E o `LoadFromIni` apaga o
+# default de TODO botão cujo nome aparece em `psp_button_names` antes de ler o
+# valor (`KeyMap.cpp:855-880`): como o nosso controls.ini não citava `Pause`,
+# não havia **nenhum** caminho para abrir o menu no aparelho — medido: o pause
+# não abria nem com todos os botões funcionando.
+#
+# O PPSSPP aceita combo no próprio valor: `MultiInputMapping::FromConfigString`
+# separa os membros por `:` e o `ControlMapper::UpdatePSPState` multiplica os
+# valores (`product`), então o VIRTKEY dispara só com os dois apertados. Enquanto
+# o combo está completo, o `UpdateComboSuppression` suprime o Select e o L
+# sozinhos — o que é o que se quer num combo de menu.
+#
+# A escolha foi do dono do projeto — **Select + L1** — porque são dois botões
+# que o jogo não usa simultaneamente para nada, e não gasta o único botão
+# "home" (que é OPCIONAL no mapa da X55, §12.22).
 _controls_do_projeto() {
     _d="$1"
     cat <<EOF
@@ -260,6 +280,7 @@ L = $_d-193
 R = $_d-192
 Start = $_d-197
 Select = $_d-196
+Pause = $_d-196:$_d-193
 An.Up = $_d-4003
 An.Down = $_d-4002
 An.Left = $_d-4001
@@ -381,10 +402,13 @@ aplicar_controle() {
         aviso "  PPSSPP fica sem device com botão — e o sintoma é 'nada responde'"
         return 1
     fi
-    # Já está com o mapa do projeto? Comparar o Cross é suficiente: se ele tem
-    # o NKCODE 190 no pad certo, o resto foi escrito pela mesma função.
+    # Já está com o mapa do projeto? O Cross diz o device e o resto da mesma
+    # geração do mapa; o `Pause` é conferido à parte porque ele foi acrescentado
+    # DEPOIS — um controls.ini com o Cross certo mas sem o combo (imagem antiga,
+    # ou gravado pelo PPSSPP antes desta versão) deixaria o menu sem botão.
     _atual=$(sed -n 's/^Cross[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
-    if [ "$_atual" = "$PAD_ID-190" ]; then
+    _atual_pause=$(sed -n 's/^Pause[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
+    if [ "$_atual" = "$PAD_ID-190" ] && [ "$_atual_pause" = "$PAD_ID-196:$PAD_ID-193" ]; then
         return 0
     fi
     if [ -f "$CONTROLS" ] && [ ! -f "$CONTROLS.antes-do-giochi" ]; then
@@ -779,8 +803,17 @@ mostrar_status() {
     # sem um erro e o jogo abre com **nenhum** botão respondendo — o pior tipo.
     if _achar_pad; then
         _cross=$(sed -n 's/^Cross[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
+        _pause=$(sed -n 's/^Pause[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
         if [ "$_cross" = "$PAD_ID-190" ]; then
             ok "controle: $PAD_NOME = device $PAD_ID do PPSSPP ($PAD_NO), mapa do projeto aplicado"
+            if [ "$_pause" = "$PAD_ID-196:$PAD_ID-193" ]; then
+                ok "menu:    Select + L1 (Pause = $_pause) abre o pause do PPSSPP"
+            else
+                # Não é `_falhas`: o jogo abre e os botões respondem; só o menu
+                # fica sem atalho (é o inofensivo dos dois).
+                aviso "menu:    sem Pause (Select + L1) no controls.ini — o pause não abre"
+                aviso "  conserte com: giochi-psp --controle"
+            fi
         elif [ -z "$_cross" ]; then
             aviso "controle: o PPSSPP não tem mapa ($CONTROLS vazio) — os botões não respondem"
             aviso "  conserte com: giochi-psp --controle"
@@ -821,26 +854,38 @@ _padroes_jogos() {
     done
 }
 
+# **`while ... read`, nunca `for x in $(...)`.** O `$(...)` sofre *word splitting*
+# no espaço: "Monster Hunter Portrait.iso" virava quatro "jogos", `--jogos`
+# listava cada palavra e `--rodar 1` resolvia para `/user/ppsspp/jogos/Monster`
+# — "não achei o jogo: .../Monster" num jogo que está lá (medido no X55 em
+# 20/12/2026, com o único ISO do aparelho tendo espaços no nome).
 _jogo_por_numero() {
     _i=0
     _quero="$1"
-    for _p in $(_padroes_jogos); do
+    _achado=""
+    while IFS= read -r _p; do
         _i=$((_i + 1))
         if [ "$_i" -eq "$_quero" ]; then
-            printf '%s' "$_p"
-            return 0
+            _achado="$_p"
+            break
         fi
-    done
-    return 1
+    done <<EOF
+$(_padroes_jogos)
+EOF
+    [ -n "$_achado" ] || return 1
+    printf '%s' "$_achado"
 }
 
 listar_jogos() {
     [ -d "$JOGOS" ] || { aviso "sem a pasta de jogos: $JOGOS"; return 1; }
     _n=0
-    for _f in $(_padroes_jogos); do
+    while IFS= read -r _f; do
+        [ -n "$_f" ] || continue
         _n=$((_n + 1))
         printf '  %2d  %-42s %s\n' "$_n" "${_f##*/}" "$(_tam_mib "$_f")"
-    done
+    done <<EOF
+$(_padroes_jogos)
+EOF
     if [ "$_n" -eq 0 ]; then
         echo "  (nenhum) — copie os .iso/.cso do jogo para $JOGOS"
         return 1
@@ -892,6 +937,7 @@ case "${1:-}" in
         if aplicar_controle; then
             ok "controle: $PAD_NOME é o device $PAD_ID do PPSSPP ($PAD_NO, índice $PAD_IDX do SDL)"
             ok "mapa: $CONTROLS (Cross=190, Circle=189, L=193, R=192)"
+            ok "menu: Select + L1 (Pause = $PAD_ID-196:$PAD_ID-193)"
             exit 0
         fi
         exit 1 ;;

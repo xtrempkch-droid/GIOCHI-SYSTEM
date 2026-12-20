@@ -18,7 +18,7 @@ nossa árvore (`build/build/mesa3d-24.0.0/docs/features.txt`).
 | --- | --- | --- | --- | --- |
 | **Mesa/panfrost** (nossa escolha) | software livre | 3.1 | **não** | **sim** |
 | `libmali` da ARM | blob proprietário | 3.2 | **sim** | sim |
-| `panvk` (Vulkan sobre panfrost) | software livre, experimental | — | improvável | parcial |
+| `panvk` (Vulkan sobre panfrost) | software livre, experimental — avaliado e **fora** no Mesa 24.0.9: [`avaliacao-panvk.md`](avaliacao-panvk.md) | — | improvável | parcial |
 
 A linha que decide, copiada do `features.txt` real:
 

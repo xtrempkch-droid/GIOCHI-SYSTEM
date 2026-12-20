@@ -90,3 +90,19 @@ test("o documento de estado separa o que caiu do que sobra", () => {
   }
   assert.match(doc, /98,6%|98\.6%/, "o numero que invalida o A/B por captura tem de estar la");
 });
+
+test("o injetor tem --combo: dois botoes no MESMO SYN_REPORT", () => {
+  const src = ler(INJETOR);
+  // O combo do PPSSPP (`Pause = 10-196:10-193`, Select + L1) e' avaliado com os
+  // DOIS membros apertados ao mesmo tempo (`ControlMapper::UpdatePSPState`,
+  // `product`). Apertar um, esperar, apertar o outro nao dispara.
+  assert.match(src, /add_argument\("--combo"/, "falta --combo");
+  assert.match(src, /def combo\(self, nomes/, "falta o metodo combo");
+  // A ordem importa: ligar TODOS os botoes antes de UM unico `_sincronizar()`.
+  const iDef = src.indexOf("def combo(");
+  const corpo = src.slice(iDef, src.indexOf("\n    def ", iDef + 1));
+  const iSync = corpo.indexOf("_sincronizar()");
+  const iLoop = corpo.indexOf("for c in codes:");
+  assert.ok(iLoop > 0 && iSync > iLoop,
+    "os dois botoes tem de ser ligados antes do primeiro SYN_REPORT — senao nao e' combo");
+});

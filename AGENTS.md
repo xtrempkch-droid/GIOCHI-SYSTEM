@@ -12890,3 +12890,153 @@ A regra que fica: **a sonda dá os três números, e é a relação entre eles q
 responde.** `draw + swap` constante = pipelining (não há o que otimizar na
 plataforma). `draw ≈ frame` = o custo é do desenho. `swap ≈ 0` = quem cadencia é
 outra coisa. Sem os três, a conclusão é palpite.
+
+### 12.100 `glBindFramebuffer(0)` redirecionado, e o blit devolvendo o estado GL — "os jogos não abrem" (20/12/2026)
+
+Relato do dono do projeto: *"ainda o bug de os jogos não abrirem"* — depois de
+o §12.97 ter feito o toolkit (SDL2) girar a tela. O launcher subia e desenhava;
+os jogos SDL2 (`cobrinha`, `neon-drift`) abriam com o processo vivo, DRM master
+e log normal, e o scanout ficava **100% preto**.
+
+Três defeitos no patch de rotação do SDL2, todos no mesmo blit:
+
+| Defeito | Efeito medido | Correção |
+| --- | --- | --- |
+| o app chamava `glBindFramebuffer(0)` (o `glow` da engine faz isso) | desenhava na janela; o swap apresentava o FBO de rotação **vazio** → tela preta com o jogo rodando | `SDL_GL_GetProcAddress` devolve um redirecionador para `glBindFramebuffer` que mapeia `0` → FBO de rotação; o próprio blit usa o ponteiro REAL (`_this->GL_GetProcAddress`), senão ligaria o FBO que está amostrando |
+| o blit deixava o `rot_vbo` ligado quando o app tinha `ARRAY_BUFFER = 0` (o `if (vbo_antes)` pulava a restauração) | o `glVertexAttribPointer` com ponteiro de CPU do renderer GLES2 virava offset dentro de 64 bytes; trace do panfrost: `ATTRIBUTE_BUFFER ... Size 82270656` → `Unhandled Page fault ... TRANSLATION_FAULT_1`, uma vez a cada dois quadros | `ARRAY_BUFFER` **sempre** desligado/restaurado; `TEXTURE_BINDING_2D` da unidade 0; os dois atributos de vértice (enable, size, type, stride, normalized, pointer e buffer ligado); capacidades `DEPTH_TEST`/`BLEND`/`SCISSOR_TEST`/`CULL_FACE`; o VBO só é reenviado quando o giro/tamanho muda |
+| o FBO só nascia no `KMSDRM_GLES_MakeCurrent` | no renderer `opengles2` o SDL considera o contexto corrente logo após o `CreateContext`, e o `MakeCurrent` seguinte cai no atalho "já é corrente" sem chamar o driver → FBO nunca criado, launcher desenha 720×720 no canto inferior esquerdo | `rot_cria` no `CreateContext` **e** no `MakeCurrent` (reserva para quem troca de contexto) |
+
+O patch foi **regerado do tarball pristino** (`SDL2-2.30.12.tar.gz`) contra a
+árvore de trabalho — `patch -p1 --dry-run` limpo e o resultado byte-idêntico ao
+`work` —, com o cabeçalho explicando os quatro motivos (inclui o
+`glBindFramebuffer`). Armadilha: o cabeçalho **não pode conter a palavra
+"PPSSPP"** — `tests/ppsspp.test.mjs` varre `buildroot-external/` atrás dela
+(GPL não entra pela porta dos fundos, §12.90); quem escrever usa "o emulador de
+PSP".
+
+Medido no X55 em 20/12/2026 com a libSDL2 `b2092df0e3412562508db4fe4d268eaf`:
+
+```text
+sdltest 60 quadros (2 draws) -> 60 quadros, 0 page faults   (eram 30)
+launcher                     -> 0 faults, vista 88% da referência
+cobrinha                     -> 5 779 cores
+neon-drift                   -> 10 021 cores
+PPSSPP 2.0.1                 -> desenha (SDL3 embutido, fora deste patch)
+```
+
+`tests/sdl2-rotacao-kmsdrm.test.mjs` foi a **16 casos** e prende o blit inteiro
+(`rot_attrib_devolve`, `r_glGetVertexAttribPointerv`, `RGL_TEXTURE_BINDING_2D`,
+`RGL_ATTRIB_BUFFER_BINDING`, `r_glIsEnabled`/`r_glEnable`, a ausência de
+`if (vbo_antes)` no corpo do diff, a criação nos dois pontos e o redirecionador
+em `SDL_video.c`). Verificado por mutação: devolver o `rot_cria` só ao
+`MakeCurrent` reprova; tirar o salvamento do programa reprova; ligar a textura
+depois do draw reprova.
+
+### 12.101 O PPSSPP não tinha botão de menu: o `LoadFromIni` apaga o default do `Pause` (20/12/2026)
+
+O PPSSPP 2.0.1 no X55 abria os jogos e **nenhum botão abria o menu de pausa**.
+O PSP não tem botão de menu; o PPSSPP usa um VIRTKEY (`VIRTKEY_PAUSE`,
+`Core/KeyMap.cpp:489`) cujo default é a tecla **ESC** (`KeyMapDefaults.cpp`),
+que este aparelho não tem. E o `LoadFromIni` (`Core/KeyMap.cpp:855-880`)
+**apaga** o default de todo botão cujo nome está em `psp_button_names` antes de
+ler o valor — como o nosso `controls.ini` não citava `Pause`, não havia caminho
+nenhum para o menu, com todos os outros botões funcionando.
+
+O PPSSPP aceita **combo** no valor: `MultiInputMapping::FromConfigString`
+separa os membros por `:`; o `ControlMapper::UpdatePSPState` multiplica os
+valores; o `UpdateComboSuppression` suprime o Select e o L sozinhos enquanto o
+combo está completo. A escolha do dono do projeto — **Select + L1** — virou:
+
+```ini
+Pause = <device>-196:<device>-193      # 196=Select (NKCODE), 193=L; device 10 na 2.0
+```
+
+| Peça | O que mudou |
+| --- | --- |
+| `device/common/rootfs-overlay/usr/bin/giochi-psp` | `_controls_do_projeto` emite `Pause`; `aplicar_controle` confere `Cross` **e** `Pause` (ini antigo com o Cross certo e sem `Pause` é reescrito); `--status` reporta `menu: Select + L1` ou **avisa** sem reprovar os botões; `--controle` imprime a linha do menu |
+| `scripts/entrada-injetar.py` | `--combo "SELECT,L1"`: os dois `EV_KEY` vão no **mesmo** `SYN_REPORT` (o PPSSPP avalia o `MultiInputMapping` com os dois apertados juntos; um, esperar, o outro, não dispara) |
+
+Medido no X55 em 20/12/2026 com o MHP3rd rodando (diferença média em 0-255
+contra a captura do menu de pause; 100% dos pixels mudaram = outra cena):
+
+| Ação | Tela | Diferença média vs pause |
+| --- | --- | --- |
+| `SELECT` sozinho | o jogo | 46,7 |
+| `L1` sozinho | o jogo | 38,2 |
+| baseline (nada) | o jogo | 37,0 |
+| **`SELECT + L1`** | **o menu de pause** | **9,3** |
+
+No mesmo dia, `_padroes_jogos` era consumido com `for _p in $(...)` — *word
+splitting* no espaço: um ISO `Monster Hunter Portable 3rd.iso` virava quatro
+itens e `--rodar 1` resolvia `/user/ppsspp/jogos/Monster`. Trocado por
+`while IFS= read -r`; os dois casos estão em `tests/giochi-psp.test.mjs`
+(+4 casos, incluindo o `Pause` e o espaço) e `tests/bancada-ppsspp.test.mjs`
+(+1, `--combo`).
+
+### 12.102 O RetroArch como contraprova: `glcore` não usa o SDL2, `gl` + `gl_sdl` usa (20/12/2026)
+
+Pedido do dono do projeto: *"pode usar o retroarch como contraprova (estava com
+o mesmo sintoma)"* — a contraprova da rotação do SDL2 num app independente. O
+runtime `retroarch-1.22.2-aarch64-r4` foi instalado no X55 e rodado com
+`--appendconfig` (o cfg do pacote não foi tocado):
+
+| `video_driver` | `video_context_driver` | Resultado medido |
+| --- | --- | --- |
+| `glcore` (o do pacote) | (vazio) | roda sem giro: 720×540 no buffer retrato, paisagem escalada |
+| `glcore` | `gl_sdl` | o SDL2 é usado (`KMSDRM: painel 'Left Side Up' → apresentar girado 270 graus`, `FBO de 1280x720 criado para o app`), mas o `glcore` **falha no shader**: lê `Version: OpenGL ES 3.1` com `sscanf("%u.%u")` → 0 → `error: GLSL 0.00 is not supported` → `Cannot open video driver. Exiting` |
+| **`gl`** | **`gl_sdl`** | **funciona e gira**: `[GL] Found GL context: "gl_sdl"`, `KMSDRM: FBO de 1280x720 criado para o app`, `Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost)`, `OpenGL ES 3.1 Mesa 24.0.9` |
+
+A captura do scanout com o `gl` + `gl_sdl` (menu RGUI) mostrou o menu **em pé,
+1280×720, 100% de conteúdo em x e y, sem tarja** (7 cores) — a mesma
+transformação que o `sdl-rotacao-probe` mediu no SDL3. O único erro no log foi
+`snd_seq_open failed` (MIDI), benigno.
+
+**O que isso prova:** quem passa pelo SDL2 KMSDRM recebe o giro do patch do
+SDL2; o `glcore` sozinho não passa e não recebe. **O que NÃO prova:** um jogo
+com core rodando por `gl` + `gl_sdl` (não havia core baixado no aparelho nesta
+rodada) — por isso o `retroarch.cfg` do pacote continua `glcore`, e o caminho
+para quem precisar de RetroArch girado está registrado em
+[`docs/retroarch.md`](docs/retroarch.md) §5-A.
+
+### 12.103 O panvk do Mesa 24.0.9 se recusa a abrir sem override — e não entra na imagem (21/12/2026)
+
+Pergunta do dono do projeto: *"o panfrost tem Vulkan (panvk) ... parece que
+está estável, se estiver estável vale pôr no projeto"*. Medido no X55 em
+21/12/2026 (`commit=71fa755b`, Mesa 24.0.9, `Mali-G52 r1 (Panfrost)`), com o
+probe `scripts/vulkan-probe.c` + `scripts/vulkan-probe.sh`:
+
+| Verificação | Resultado |
+| --- | --- |
+| `vkEnumeratePhysicalDevices` **sem** variável | **0 devices** — `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER` é obrigatório (`panvk_device.c`: *"panvk is not a conformant vulkan implementation, testing use only"*) |
+| com `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` | `Mali-G52 r1 (Panfrost)`, api **1.0.274**, queue `flags=0x7`, heap 983 MiB; imprime o aviso de não conformante |
+| `vkCmdClearColorImage` + copy + fence + leitura | **PASS** — `64,128,191,255` (a GPU executa e o resultado chega ao host) |
+| render pass `loadOp = CLEAR` **sem draw** | **FALHOU** — `0,0,0,0`; no panvk 24.0.9 o clear só sai no job de fragmento, que só nasce depois de um draw (`cmd_close_batch`/`cmd_alloc_fb_desc`) |
+| tamanho | `libvulkan_panfrost.so` 7 916 744 B + `libvulkan.so.1` 661 064 B + ICD json 149 B ≈ 8,5 MB |
+
+Quatro bloqueios independentes:
+
+1. o driver **se declara não conformante** e exige um override de ambiente para
+   abrir; sem ele, nenhum app enxerga GPU; com ele, todo app enxerga uma
+   implementação declaradamente experimental;
+2. **o PPSSPP 2.0.1 não consegue usar Vulkan no KMSDRM**: o
+   `DetermineVulkanWindowSystem` (`SDL/SDLUtil.cpp`) só conhece X11/Wayland/
+   Metal e responde *"Unable to determine Vulkan window system from SDL3 window
+   properties"*, caindo no OpenGL — habilitar panvk não muda nada no emulador
+   que motivou a pergunta;
+3. o **Buildroot 2025.02 não tem símbolo para o panvk** (`package/mesa3d/Config.in`
+   só tem broadcom/intel/swrast/virtio; `mesa3d.mk` só passa `-Dvulkan-drivers=`
+   com `BR2_PACKAGE_MESA3D_VULKAN_DRIVER` ligado) — exigiria patch no mesa3d,
+   loader e hook de ICD;
+4. ~8,5 MB para **zero** apps da imagem que usem Vulkan hoje (launcher/engine
+   são GLES3, `graphics_api_min: vulkan` é recusado; RetroArch foi compilado com
+   `--disable-vulkan`; PPSSPP não tem WSI).
+
+**Decisão: não habilitar.** O documento é [`docs/avaliacao-panvk.md`](docs/avaliacao-panvk.md);
+`tests/panvk.test.mjs` (7 casos) falha se alguém ligar `BR2_PACKAGE_VULKAN_LOADER=y`
+ou `vulkan-drivers=...panfrost` em config da imagem, e exige que o doc conserve
+os fatos medidos (override, api 1.0.274, clear-img PASS × render pass FAIL,
+limite do PPSSPP, tamanhos). A construção do panvk foi feita **só no work
+local** (`meson configure . -Dvulkan-drivers=panfrost` no build do mesa3d-24.0.9
+e `BR2_PACKAGE_VULKAN_LOADER=y` no `.config` do work) — nada disso está em
+fragmento, defconfig ou `buildroot-external/`, e o próximo build volta ao que a
+árvore declara.

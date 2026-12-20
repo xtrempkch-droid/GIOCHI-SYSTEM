@@ -301,3 +301,83 @@ test("a 2.0 força o pad 0: o VERSION do pacote decide o id, e o 1.x continua va
   assert.match(st.out, /versão: 2\.0/, "o status diz a versão instalada");
   assert.match(st.out, /device 10 do PPSSPP/, "e o id que foi para o ini");
 });
+
+test("o mapa traz Pause = Select + L1 — o único botão de menu que o PSP não tem", async () => {
+  // O PSP não tem botão de menu; o PPSSPP abre o pause por um VIRTKEY
+  // (`VIRTKEY_PAUSE`, Core/KeyMap.cpp:489) cujo default é a tecla ESC. E o
+  // `LoadFromIni` APAGA o default de todo botão nomeado em `psp_button_names`
+  // antes de ler o valor do ini (KeyMap.cpp:855-880): um controls.ini sem a
+  // linha `Pause` deixa o menu sem NENHUM atalho no gamepad.
+  //
+  // O combo usa `:` (MultiInputMapping::FromConfigString, KeyMap.cpp:1064) e o
+  // ControlMapper multiplica os valores (`product`): dispara só com os dois.
+  // Escolha do dono do projeto: Select + L1, sem gastar o botão home (que é
+  // OPCIONAL no mapa da X55, §12.22).
+  const { pp, env } = await bancada();
+  const r = await rodar(env, ["--controle"]);
+  assert.equal(r.code, 0, r.out);
+  const texto = await ini(pp);
+  assert.match(texto, /^Pause = 11-196:11-193$/m, `sem o combo Select+L1:\n${texto}`);
+  // Os dois lados do combo têm de ser botões de gamepad do projeto: Select é
+  // 196 (BTN_SELECT) e L é 193 (BTN_TL). Nada de teclado (`1-…`).
+  assert.doesNotMatch(texto, /^Pause = 1-/m, "Pause no teclado não abre nada no aparelho");
+});
+
+test("aplicar_controle reescreve um ini antigo que tem o Cross certo mas não tem Pause", async () => {
+  // O Pause entrou DEPOIS do mapa base. Um controls.ini com `Cross = 11-190`
+  // (gravado por uma imagem anterior, ou pelo próprio PPSSPP) passaria na
+  // checagem antiga, que só olhava o Cross, e ficaria sem menu para sempre.
+  const { pp, env } = await bancada();
+  const alvo = path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini");
+  await mkdir(path.dirname(alvo), { recursive: true });
+  await writeFile(alvo, "[ControlMapping]\nCross = 11-190\nSelect = 11-196\nL = 11-193\n");
+
+  const r = await rodar(env, ["--controle"]);
+  assert.equal(r.code, 0, r.out);
+  const texto = await ini(pp);
+  assert.match(texto, /^Pause = 11-196:11-193$/m, `o ini velho não ganhou o Pause:\n${texto}`);
+  // E o original continua guardado (não foi sobrescrito sem cópia).
+  assert.match(await ler(alvo + ".antes-do-giochi"), /^Cross = 11-190$/m);
+});
+
+test("--status avisa quando falta o Pause, sem reprovar os botões que funcionam", async () => {
+  const { pp, env } = await bancada();
+  const alvo = path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini");
+  await mkdir(path.dirname(alvo), { recursive: true });
+  await writeFile(alvo, "[ControlMapping]\nCross = 11-190\n");
+
+  const st = await rodar(env, ["--status"]);
+  assert.match(st.out, /menu:.*sem Pause/, st.out);
+  assert.match(st.out, /giochi-psp --controle/, "e dá o comando que conserta");
+  // O jogo abre e os botões respondem; o menu sem atalho é aviso, não falha.
+  assert.match(st.out, /controle: Giochi Gamepad = device 11 do PPSSPP/);
+});
+
+test("--jogos e --rodar <numero> respeitam espaço no nome do jogo", async () => {
+  // Medido no X55 em 20/12/2026: o único ISO tinha espaços no nome
+  // ("Monster Hunter Portable 3rd (BR) ....iso"). O `for x in $(...)` sofria
+  // word splitting: `--jogos` listava cada palavra como um jogo e `--rodar 1`
+  // resolvia para `.../jogos/Monster` — "não achei o jogo" num jogo que está lá.
+  const { pp, env, jogos } = await bancada();
+  const nome = "Monster Hunter Portable 3rd (BR).iso";
+  await writeFile(path.join(jogos, nome), "");
+
+  const lista = await rodar(env, ["--jogos"]);
+  assert.equal(lista.code, 0, lista.out);
+  // A linha do jogo com espaços tem de sair inteira, e como UM item so'.
+  const linha = lista.out.split("\n").find((l) => l.includes("Monster Hunter"));
+  assert.ok(linha, `o jogo com espaços sumiu da lista:\n${lista.out}`);
+  assert.match(linha, /Monster Hunter Portable 3rd \(BR\)\.iso\s/,
+    `a linha saiu cortada (word splitting?): ${JSON.stringify(linha)}`);
+  const n = (lista.out.match(/^\s+\d+\s+/gm) ?? []).length;
+  assert.equal(n, 4, `esperava 4 jogos (a, b, c e o com espaços); saiu:\n${lista.out}`);
+  const nomes = (lista.out.match(/^\s+(\d+)\s+/gm) ?? []).map((s) => s.trim());
+  assert.deepEqual(nomes, ["1", "2", "3", "4"], `numeração quebrada:\n${lista.out}`);
+
+  // Achar pelo número tem de chegar ao ARQUIVO INTEIRO — era aqui que
+  // `.../jogos/Monster` aparecia como "não achei o jogo".
+  const numero = linha.trim().split(/\s+/)[0];
+  const r = await rodar(env, ["--rodar", numero]);
+  assert.match(r.out, /Monster Hunter Portable 3rd \(BR\)\.iso/, r.out);
+  assert.doesNotMatch(r.out, /não achei o jogo/, r.out);
+});

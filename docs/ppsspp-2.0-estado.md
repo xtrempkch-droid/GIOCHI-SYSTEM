@@ -13,11 +13,11 @@ e no `AGENTS.md` §12.99/§12.99-A. Aqui fica **o que falta**.
 
 | | |
 | --- | --- |
-| **botões** | **RESOLVIDO** — a rotação interna do jogo girava o mapa de entrada; `RotateControlsWithScreen = False` |
-| **gráfico** | **ABERTO** — todos os modelos de personagem são invisíveis na GPU; no renderizador de software aparecem |
+| **botões** | **RESOLVIDO** — a rotação interna do jogo girava o mapa de entrada; `RotateControlsWithScreen = False` (§3) |
+| **gráfico** | **RESOLVIDO na 2.0.1** — era o depth clamp no fragment shader das draws com skinning (§11) |
 | eliminado | efeitos de framebuffer, resolução interna, JIT de vértices, transform em software, arredondamento de profundidade, rotação interna, patch do SDL3, patch do PPSSPP, árvore adulterada |
-| sobrou | o caminho **GLES + panfrost**: shader de fragmento, amostragem de textura ou o driver |
-| próximo passo | alinhar a captura do aparelho com a **do PC** no mesmo ponto — a referência já existe |
+| sobrou | os pequenos defeitos gráficos relatados (§11.4) — em aberto |
+| depois (20/12) | botão de menu `Select + L1` (§13), rotação confirmada correta, e o blit do SDL2 corrigido (`AGENTS §12.100`) |
 
 ---
 
@@ -648,3 +648,53 @@ Medido no X55 com `scripts/entrada-usb-probe.py`:
 continua `PASS`.
 
 Detalhe no `AGENTS.md` §12.99-D ("O `giochi-gamepad` duplicava os fds…").
+
+
+## 13. 20/12/2026 — o botão de menu, e a rotação que já estava certa
+
+Três pedidos do dono do projeto no mesmo dia, e o resultado medido no X55
+(imagem `main-71fa755`, libSDL2 `b2092df0…`, PPSSPP 2.0.1 recém-instalado no
+aparelho zerado em 19/12):
+
+### 13.1 `Select + L1` abre o menu de pause
+
+O PPSSPP 2.0.1 não tinha **nenhum** botão para abrir o pause: o `Pause` é um
+VIRTKEY cujo default é a tecla ESC, e o `LoadFromIni` apaga o default de todo
+botão cujo nome aparece em `psp_button_names` — como o nosso `controls.ini` não
+citava `Pause`, não havia caminho. `giochi-psp` passou a escrever
+`Pause = <device>-196:<device>-193` (Select + L1; `196`=Select, `193`=L;
+`<device>` = 10 na 2.0, `padId=0`).
+
+Medido com o MHP3rd rodando (`/tmp/entrada-injetar.py --combo "SELECT,L1"`):
+o combo troca a tela pelo menu de pause (diferença média 9,3/255 contra a captura
+do pause); **Select sozinho** (46,7) e **L1 sozinho** (38,2) continuam no jogo.
+Detalhe e o porquê do `:` no valor: [`evaluacao-ppsspp.md`](evaluacao-ppsspp.md)
+§4-C.6.
+
+### 13.2 A rotação não precisou mudar (270 continua certo)
+
+A suspeita ("mudar 270 → 90 já resolve") era sintoma de outra coisa: o blit do
+patch de rotação do **SDL2** deixava o VBO do blit ligado, e os apps SDL2
+(launcher, `cobrinha`, `neon-drift`) desenhavam com atributo apontando para
+lixo → page fault na GPU / tela preta (`AGENTS §12.100`). O PPSSPP não passa
+pelo SDL2 — o giro dele é o SDL3 embutido + `InternalScreenRotation` — e o menu
+e o jogo estavam na vista 720p girada 270° correta o tempo todo. O painel é
+retrato (`720×1280`, `panel.rotation: 270`); 90 continuaria errado.
+
+### 13.3 `--rodar <número>` com espaço no nome do jogo
+
+`_padroes_jogos` era consumido com `for _p in $(...)`, que faz *word splitting*:
+um ISO chamado `Monster Hunter Portable 3rd.iso` virava quatro itens na
+listagem e `--rodar 1` resolvia para `/user/ppsspp/jogos/Monster`. Trocado por
+`while IFS= read -r`; teste em `tests/giochi-psp.test.mjs`.
+
+### 13.4 Contraprova no RetroArch, e o panvk avaliado
+
+- **RetroArch** (`glcore` do pacote não usa o SDL2; `gl` + `gl_sdl` usa e gira):
+  medido no menu RGUI, 1280×720 na vista girada — ver
+  [`retroarch.md`](retroarch.md) §5-A ("Contraprova").
+- **panvk (Vulkan sobre panfrost)**: medido e **não** habilitado — o Mesa 24.0.9
+  se recusa a abrir sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, o clear por
+  render pass sem draw não executa, o PPSSPP não tem WSI Vulkan no KMSDRM e o
+  Buildroot 2025.02 não tem símbolo para ele. Ver
+  [`avaliacao-panvk.md`](avaliacao-panvk.md) e `AGENTS §12.103`.

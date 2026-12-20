@@ -105,17 +105,55 @@ framebuffer do GBM. A detecção é pela propriedade DRM `panel orientation` —
 há lista de aparelhos, e painel paisagem (R35S, X35H) não muda uma linha de
 comportamento. `SDL_VIDEO_KMSDRM_ROTATE=0|90|180|270` sobrepõe, para A/B.
 
-**A armadilha que custou a issue #24:** os objetos GL (FBO, textura, programa,
-VBO) eram criados em `KMSDRM_GLES_CreateContext`, e **criar o contexto não o
-deixa corrente no KMSDRM** — quem liga o contexto à superfície é o
-`MakeCurrent`. Os objetos nasciam sem contexto e o draw com eles mandava a GPU
-ler descritor não mapeado: `Unhandled Page fault ... TRANSLATION_FAULT_1`, uma
-vez a cada dois quadros, tela piscando e preta. A criação agora acontece no
+**A armadilha que custou a issue #24 (13/12):** os objetos GL (FBO, textura,
+programa, VBO) eram criados em `KMSDRM_GLES_CreateContext`, e **criar o
+contexto não o deixa corrente no KMSDRM** — quem liga o contexto à superfície
+é o `MakeCurrent`. Os objetos nasciam sem contexto e o draw com eles mandava a
+GPU ler descritor não mapeado: `Unhandled Page fault ... TRANSLATION_FAULT_1`,
+uma vez a cada dois quadros, tela piscando e preta. A criação foi para o
 `MakeCurrent`.
 
-E o blit **devolve** o estado GL do app (programa, framebuffer, viewport,
-textura ativa, VBO e atributos de vértice): mexer em estado global sem
-restaurar faz o próximo draw do app rodar com o estado do blit.
+**O FBO tem de nascer nos DOIS pontos (19/12):** com a criação só no
+`MakeCurrent` o FBO **nunca nascia** no renderer `opengles2` — logo após
+`SDL_GL_CreateContext` o SDL considera o contexto corrente e o
+`SDL_GL_MakeCurrent` seguinte cai no atalho "já é corrente", sem chamar o
+driver. Sem FBO, `rot_apresenta` saía cedo e a tela ficava sem giro (o
+launcher desenhava 720x720 no canto inferior esquerdo do buffer 720x1280). O
+`CreateContext` cria (onde o `SDL_EGL_CreateContext` já terminou em
+`eglMakeCurrent`) e o `MakeCurrent` fica de reserva para quem troca de
+contexto depois.
+
+**O blit devolve o estado GL inteiro (20/12, "os jogos não abrem"):** salva e
+restaura programa, framebuffer, viewport, textura ativa, `TEXTURE_BINDING_2D`
+da unidade 0, `ARRAY_BUFFER` **sempre** (inclusive quando o app tinha 0 — o
+`if (vbo_antes)` de antes deixava o `rot_vbo` ligado e o `glVertexAttribPointer`
+com ponteiro de CPU do renderer GLES2 do SDL virava um offset dentro de 64
+bytes: o trace do panfrost mostrou `ATTRIBUTE_BUFFER ... Size 82270656`),
+os dois atributos de vértice que usa (enable, size, type, stride, normalized,
+pointer e o buffer ligado) e as capacidades `DEPTH_TEST`/`BLEND`/
+`SCISSOR_TEST`/`CULL_FACE`. O `glBufferData` só roda quando o giro ou o
+tamanho mudam (reeleção de BO por quadro dava page fault).
+
+**`glBindFramebuffer(0)` é redirecionado para o FBO de rotação (20/12):** o
+FBO só vale para quem desenha no framebuffer corrente. O glow da engine liga
+explicitamente ao 0 (`gl.bind_framebuffer(glow::FRAMEBUFFER, None)`), desenhava
+na janela e o swap apresentava o FBO vazio — tela preta com o jogo rodando
+(`giochi-cobrinha` vivo, master do DRM, log normal, scanout 100% preto).
+`SDL_GL_GetProcAddress` (que é por onde o app recebe as funções GL) devolve,
+para `glBindFramebuffer`, um redirecionador que mapeia `0` → FBO de rotação
+quando ele existe. O próprio blit usa o ponteiro real
+(`_this->GL_GetProcAddress`), senão ligaria o FBO que está amostrando.
+
+Medido no X55 em 20/12/2026 (libSDL2 md5 `b2092df0…`): `sdltest` textura 60
+quadros 0 page faults (eram 30); launcher 0 faults, vista 88% da referência;
+`cobrinha` e `neon-drift` desenham; PPSSPP 2.0.1 desenha (SDL3 embutido, fora
+deste patch).
+
+**Contraprova num app independente (20/12/2026):** o RetroArch rodado com
+`video_driver = "gl"` + `video_context_driver = "gl_sdl"` passa pelo SDL2
+KMSDRM e aparece girado (1280×720 na vista, `KMSDRM: FBO de 1280x720 criado para
+o app`); com o `glcore` do pacote — que usa KMS/EGL próprio — não gira. Ver
+[`retroarch.md`](retroarch.md) §5-A.
 
 ## 6. Como conferir num aparelho
 
