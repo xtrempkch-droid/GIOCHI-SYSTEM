@@ -97,6 +97,29 @@ MEDIDO NO X55 em 20/12/2026, com este patch (libSDL2 md5 b2092df0...):
     0 page faults. Ele nao passa por este patch: troca o buffer por
     eglSwapBuffers direto, fora do SDL_GL_SwapWindow.
 
+6) 22/12/2026 — a SEGUNDA janela do processo morria com SIGSEGV.
+   `KMSDRM_DestroyWindow` chama `SDL_EGL_UnloadLibrary` quando a ultima
+   janela e' destruida, e o `dlclose` invalida TODOS os `r_gl*` guardados no
+   patch. O launcher volta do jogo, recria a janela e o `rot_cria` chamava
+   `r_glGetIntegerv(GL_ACTIVE_TEXTURE)` num ponteiro morto. Medido no X55
+   com `print-fatal-signals=1`, logo depois do gesto START+B encerrar o
+   emulador:
+
+     giochi-launcher: potentially unexpected fatal signal 11
+     pc : 0000ffffad7f91c0   (endereco da libGLESv2 ja' descarregada)
+     x0 : 0x84e0  = GL_ACTIVE_TEXTURE
+     x4 : 0x84c0  = GL_TEXTURE0
+
+   `KMSDRM_RotEsqueceGL`, chamado pelo `KMSDRM_DestroyWindow` logo apos o
+   unload, zera `rot_gl_pronto`/`rot_bind_real`/`rot_fbo_ativo`; o
+   `rot_carrega_gl` da janela nova recarrega os ponteiros da biblioteca nova.
+
+MEDIDO NO X55 em 22/12/2026, com este patch:
+  * o gesto START+B (do launcher) encerra o emulador de PSP; o launcher
+    recria a janela e CONTINUA vivo (antes: saia com 139 e a tela ficava
+    parada ate' o giochi-init reiniciar);
+  * o launcher recriado desenha de novo (captura do scanout nao preta).
+
 Issue #24 do GIOCHI-SYSTEM.
 diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
 index e20c702..d9470bf 100644
@@ -121,10 +144,10 @@ index e20c702..d9470bf 100644
  }
  
 diff --git a/src/video/kmsdrm/SDL_kmsdrmopengles.c b/src/video/kmsdrm/SDL_kmsdrmopengles.c
-index 3115862..3d4086f 100644
+index 3115862..4c67ab4 100644
 --- a/src/video/kmsdrm/SDL_kmsdrmopengles.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmopengles.c
-@@ -68,7 +68,660 @@ void KMSDRM_GLES_UnloadLibrary(_THIS)
+@@ -68,7 +68,686 @@ void KMSDRM_GLES_UnloadLibrary(_THIS)
         so we manually unload the library whenever we want. */
  }
  
@@ -234,6 +257,32 @@ index 3115862..3d4086f 100644
 +/* Estado do redirecionamento de `glBindFramebuffer(0)` (ver mais abaixo). */
 +static void *rot_bind_real = NULL;
 +static rot_uint rot_fbo_ativo = 0;
++
++/* Giochi System: o SDL DESCARREGA a libEGL/libGLESv2 quando a ultima janela e'
++   destruida (`SDL_EGL_UnloadLibrary`, chamado por KMSDRM_DestroyWindow). Os
++   ponteiros `r_gl*` guardados aqui apontam para um mapeamento que deixa de
++   existir, e a SEGUNDA janela do processo — o launcher volta do jogo e recria
++   a dele — morre com SIGSEGV em `rot_cria`.
++
++   Medido no X55 em 22/12/2026 (print-fatal-signals=1), logo depois do gesto
++   START+B encerrar o emulador e o launcher recriar a interface:
++
++     pc : 0000ffffad7f91c0   (endereco da libGLESv2 ja' descarregada)
++     x0 : 0x84e0  = GL_ACTIVE_TEXTURE
++     x1 : stack   (destino do glGetIntegerv)
++     x4 : 0x84c0  = GL_TEXTURE0
++
++   — a PRIMEIRA chamada do `rot_cria` numa janela nova:
++   `r_glGetIntegerv(RGL_ACTIVE_TEXTURE, &active_antes)`. `rot_gl_pronto`
++   continuava 1, entao `rot_carrega_gl` voltava cedo sem recarregar nada.
++
++   O `KMSDRM_DestroyWindow` chama esta funcao logo depois do unload. */
++void KMSDRM_RotEsqueceGL(void)
++{
++    rot_gl_pronto = 0;
++    rot_bind_real = NULL;
++    rot_fbo_ativo = 0;
++}
 +
 +static int rot_carrega_gl(SDL_VideoDevice *_this)
 +{
@@ -786,7 +835,7 @@ index 3115862..3d4086f 100644
  
      int KMSDRM_GLES_SetSwapInterval(_THIS, int interval)
  {
-@@ -125,6 +778,14 @@ int KMSDRM_GLES_SwapWindow(_THIS, SDL_Window *window)
+@@ -125,6 +804,14 @@ int KMSDRM_GLES_SwapWindow(_THIS, SDL_Window *window)
  
      windata->bo = windata->next_bo;
  
@@ -801,7 +850,7 @@ index 3115862..3d4086f 100644
      /* Mark a buffer to become the next front buffer.
         This won't happen until pagelip completes. */
      if (!(_this->egl_data->eglSwapBuffers(_this->egl_data->egl_display,
-@@ -204,10 +865,38 @@ int KMSDRM_GLES_SwapWindow(_THIS, SDL_Window *window)
+@@ -204,10 +891,38 @@ int KMSDRM_GLES_SwapWindow(_THIS, SDL_Window *window)
          }
      }
  
@@ -842,7 +891,7 @@ index 3115862..3d4086f 100644
  #endif /* SDL_VIDEO_DRIVER_KMSDRM */
  
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-index 8f080c2..d186ba1 100644
+index 8f080c2..3e5cce8 100644
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
 @@ -45,6 +45,106 @@
@@ -1004,6 +1053,22 @@ index 8f080c2..d186ba1 100644
  
      windata->egl_surface_dirty = SDL_FALSE;
  
+@@ -1442,6 +1556,15 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
+             if (_this->egl_data) {
+                 SDL_EGL_UnloadLibrary(_this);
+                 _this->gl_config.driver_loaded = 0;
++                {
++                    /* Giochi System: os ponteiros de GL guardados pelo patch
++                       de rotacao apontam para a biblioteca que acabou de ser
++                       descarregada. Sem esquecer, a proxima janela do processo
++                       (o launcher voltando do jogo) chama endereco morto.
++                       Ver KMSDRM_RotEsqueceGL em SDL_kmsdrmopengles.c. */
++                    extern void KMSDRM_RotEsqueceGL(void);
++                    KMSDRM_RotEsqueceGL();
++                }
+             }
+ 
+             /* Free display plane, and destroy GBM device. */
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.h b/src/video/kmsdrm/SDL_kmsdrmvideo.h
 index 1643143..2ac6e7f 100644
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.h

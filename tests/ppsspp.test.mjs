@@ -695,3 +695,51 @@ test("a rotacao do jogo NAO pode girar o mapa de botoes", async () => {
   assert.doesNotMatch(codigo, /RotateControlsWithScreen = True/,
     "`True` gira o direcional e o analogico 90 graus — e' o defeito");
 });
+
+test("o patch de saida pelo controle: Exit App vale no menu, e no jogo quem decide e' o EmuScreen", async () => {
+  // Relato do dono do projeto em 22/12/2026: com o PPSSPP aberto no X55 nao
+  // havia botao nem gesto para fechar o app — so' pelo terminal (Ctrl+C/kill)
+  // ou pelo gesto START+B do launcher (que na epoca ainda derrubava o launcher
+  // com SIGSEGV, ver o patch do SDL2).
+  //
+  // Causa medida no fonte 2.0.1: o layout RETRATO do menu principal (janela
+  // 720x1280 da X55) NAO desenha o botao Exit (MainScreen.cpp) e o
+  // `VIRTKEY_EXIT_APP` ("Exit App", Core/KeyMap.cpp:532) so' era tratado no
+  // EmuScreen. No menu, o `NativeKey` so' deixa o ControlMapper ver solturas
+  // de tecla — o combo nunca completaria sem o passKeyThrough.
+  const p = await readFile(
+    path.join(ROOT, "patches/ppsspp/0002-sair-do-app-com-botao.patch"), "utf8");
+
+  // (1) O GlobalListener trata o VIRTKEY_EXIT_APP DE FORA DO JOGO. O guarda
+  // `!PSP_IsInited()` e' o que mantem o fluxo do EmuScreen (com a confirmacao
+  // de progresso nao salvo) intacto enquanto um jogo roda.
+  assert.match(p, /case VIRTKEY_EXIT_APP:/, "o GlobalListener tem de tratar o VIRTKEY_EXIT_APP");
+  assert.match(p, /if \(down && !PSP_IsInited\(\)\) \{\s*\n\+?\s*System_ExitApp\(\);/,
+    "so' fora do jogo (no jogo o EmuScreen trata, com confirmacao)");
+  // (2) O par de teclas do combo chega ao mapper tambem no menu.
+  assert.match(p, /static bool IsExitAppKey\(const KeyInput &key\)/);
+  assert.match(p, /InputMappingsFromPspButton\(VIRTKEY_EXIT_APP, &mappings, false\)/);
+  assert.match(p, /IsFullscreenToggleKey\(key\) \|\| IsExitAppKey\(key\)/,
+    "o NativeKey tem de mandar as teclas do Exit App ao ControlMapper fora do jogo");
+  // (3) O patch e' irmão do 0001: toca so' UI/NativeApp.cpp, e o build aplica
+  // todos os `patches/ppsspp/*.patch` (o loop ja' existe no ppsspp-build.sh).
+  assert.match(p, /^\+\+\+ b\/UI\/NativeApp\.cpp$/m);
+  const b = await readFile(BUILD, "utf8");
+  assert.match(b, /"patches\/ppsspp\/\*\.patch"|patches\/ppsspp\/\*\.patch/,
+    "o ppsspp-build.sh tem de aplicar todos os patches de patches/ppsspp/");
+});
+
+test("o patch do SDL3 tambem esquece os ponteiros de GL no unload do EGL", async () => {
+  // O mesmo defeito do SDL2 (medido no X55 em 22/12/2026: `giochi-launcher`
+  // saia com 139 na segunda janela do processo, pc na libGLESv2 ja'
+  // descarregada). O SDL3 chama `SDL_EGL_UnloadLibrary` no DestroyWindow da
+  // ultima janela (src/video/kmsdrm/SDL_kmsdrmvideo.c:2208), e o reset tem de
+  // ficar DEPOIS do unload.
+  const p = await readFile(PATCH_SDL3, "utf8");
+  assert.match(p, /^\+void KMSDRM_RotEsqueceGL\(void\)\n\+\{\n\+    rot_gl_pronto = 0;\n\+    rot_bind_real = NULL;\n\+    rot_fbo_ativo = 0;/m,
+    "o SDL3 tem de zerar rot_gl_pronto, rot_bind_real e rot_fbo_ativo");
+  const posUnload = p.indexOf("SDL_EGL_UnloadLibrary(_this);");
+  assert.ok(posUnload > 0, "o patch tem de tocar o DestroyWindow do SDL_kmsdrmvideo.c");
+  const posEsquece = p.indexOf("KMSDRM_RotEsqueceGL();", posUnload);
+  assert.ok(posEsquece > posUnload, "a chamada tem de vir depois do unload");
+});

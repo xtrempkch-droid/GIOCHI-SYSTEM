@@ -353,6 +353,54 @@ test("--status avisa quando falta o Pause, sem reprovar os botões que funcionam
   assert.match(st.out, /controle: Giochi Gamepad = device 11 do PPSSPP/);
 });
 
+test("o mapa traz Exit App = Select + Start — o menu retrato não tem botão Exit", async () => {
+  // O menu principal do PPSSPP no layout retrato (janela 720x1280 da X55)
+  // NÃO desenha o botão Exit (MainScreen.cpp: "portrait: icon buttons only,
+  // and no exit button"), e o VIRTKEY_EXIT_APP ("Exit App", KeyMap.cpp:532)
+  // só era tratado no EmuScreen. Medido no X55 em 22/12/2026: com o PPSSPP
+  // aberto nenhum botão fechava o app — só o gesto START+B do launcher ou
+  // matar o processo por SSH.
+  //
+  // O patch 0002 leva o Exit App ao GlobalListener (fora do jogo) e passa o
+  // combo ao mapper no menu. O combo é Select + Start: não colide com o
+  // Pause = Select + L1.
+  const { pp, env } = await bancada();
+  const r = await rodar(env, ["--controle"]);
+  assert.equal(r.code, 0, r.out);
+  const texto = await ini(pp);
+  assert.match(texto, /^Exit App = 11-196:11-197$/m, `sem o combo Select+Start:\n${texto}`);
+  assert.doesNotMatch(texto, /^Exit App = 1-/m, "Exit App no teclado não sai nada no aparelho");
+  assert.match(r.out, /saída: Select \+ Start \(Exit App = 11-196:11-197\)/);
+});
+
+test("aplicar_controle reescreve um ini com Cross e Pause certos mas sem Exit App", async () => {
+  // O Exit App entrou DEPOIS do Pause. Um controls.ini com Cross e Pause certos
+  // (imagem de 20/12) passaria na checagem anterior e ficaria SEM saída no menu.
+  const { pp, env } = await bancada();
+  const alvo = path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini");
+  await mkdir(path.dirname(alvo), { recursive: true });
+  await writeFile(alvo, "[ControlMapping]\nCross = 11-190\nPause = 11-196:11-193\n");
+
+  const r = await rodar(env, ["--controle"]);
+  assert.equal(r.code, 0, r.out);
+  const texto = await ini(pp);
+  assert.match(texto, /^Exit App = 11-196:11-197$/m, `o ini velho não ganhou o Exit App:\n${texto}`);
+  assert.match(await ler(alvo + ".antes-do-giochi"), /^Cross = 11-190$/m);
+});
+
+test("--status avisa quando falta o Exit App, sem reprovar os botões", async () => {
+  const { pp, env } = await bancada();
+  const alvo = path.join(pp, ".config/ppsspp/PSP/SYSTEM/controls.ini");
+  await mkdir(path.dirname(alvo), { recursive: true });
+  await writeFile(alvo, "[ControlMapping]\nCross = 11-190\nPause = 11-196:11-193\n");
+
+  const st = await rodar(env, ["--status"]);
+  assert.match(st.out, /saída:.*sem Exit App/, st.out);
+  assert.match(st.out, /giochi-psp --controle/, "e dá o comando que conserta");
+  assert.match(st.out, /controle: Giochi Gamepad = device 11 do PPSSPP/);
+  assert.doesNotMatch(st.out, /FAIL.*saída/i, "sem saída no menu é aviso, os botões funcionam");
+});
+
 test("--jogos e --rodar <numero> respeitam espaço no nome do jogo", async () => {
   // Medido no X55 em 20/12/2026: o único ISO tinha espaços no nome
   // ("Monster Hunter Portable 3rd (BR) ....iso"). O `for x in $(...)` sofria

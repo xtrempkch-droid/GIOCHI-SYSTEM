@@ -13040,3 +13040,108 @@ local** (`meson configure . -Dvulkan-drivers=panfrost` no build do mesa3d-24.0.9
 e `BR2_PACKAGE_VULKAN_LOADER=y` no `.config` do work) — nada disso está em
 fragmento, defconfig ou `buildroot-external/`, e o próximo build volta ao que a
 árvore declara.
+
+### 12.104 O PPSSPP nao tinha saida pelo controle — e o gesto do launcher morria com 139 (22/12/2026)
+
+Relato do dono do projeto: *"o ppsspp demostrou um bug interesante, nao ha
+formas de sair do app . via terminal podemos das CTRL+c e cancelar o processo
+( kill process) mas quando esta no dispositivo nao tem botao ou outra forma de
+sair"*. Medido no X55 (`main-d78628b`, PPSSPP 2.0.1, libSDL2 `b2092df0…`) e
+corrigido em tres frentes — **duas delas de defeitos nossos, nao do PPSSPP**.
+
+#### 1. O menu retrato nao tem botao Exit, e o `VIRTKEY_EXIT_APP` so' valia no jogo
+
+Lido no fonte da 2.0.1:
+
+* `UI/MainScreen.cpp` (layout retrato, `g_display.dp_yres > dp_xres * 1.1` —
+  que e' o do X55 com a janela 720x1280): *"portrait: icon buttons only, and no
+  exit button"*. O botao **Exit** so' existe no layout paisagem, que este
+  aparelho nao usa.
+* `Core/KeyMap.cpp:532`: `{VIRTKEY_EXIT_APP, "Exit App"}` — o nome existe no
+  `controls.ini`, mas `UI/EmuScreen.cpp:1065` (`ProcessVKey`) era o **unico**
+  lugar que o tratava. No menu nada acontecia.
+* `UI/NativeApp.cpp:1848`: fora do jogo o `NativeKey` so' deixa o
+  `ControlMapper` ver **solturas** de tecla (`passKeyThrough` ligado apenas no
+  `UP`). Um combo nunca completaria no menu — mesmo que houvesse quem o
+  tratasse.
+
+**Correcao** — `patches/ppsspp/0002-sair-do-app-com-botao.patch` (o build ja'
+aplica todos os `patches/ppsspp/*.patch`):
+
+* `GlobalListener::OnVKey` trata `VIRTKEY_EXIT_APP` quando o jogo **nao** esta'
+  rodando (`!PSP_IsInited()`): `System_ExitApp()`. No jogo o `EmuScreen`
+  continua dono — a confirmacao de "progresso nao salvo" (300 s) fica intacta.
+* `IsExitAppKey(key)` (igual ao `IsFullscreenToggleKey` que ja' existia) e o
+  `passKeyThrough` no `NativeKey` para as teclas do combo fora do jogo.
+
+E o `controls.ini` do projeto ganhou `Exit App = <device>-196:<device>-197`
+(**Select + Start**; `196` = Select, `197` = Start; device 10 na 2.0,
+§12.99). `giochi-psp` passou a: emitir a linha em `_controls_do_projeto`,
+conferir **Cross + Pause + Exit App** no `aplicar_controle` (um ini antigo com
+o Cross certo e sem `Exit App` e' reescrito), e reportar em `--status` e
+`--controle`: `saída: Select + Start (Exit App = 10-196:10-197) fecha o app —
+no jogo e no menu`.
+
+#### 2. O gesto START+B do launcher existia — e o launcher morria com SIGSEGV
+
+O `GIOCHI-APP` ja' tem o gesto de emergencia (`Vigia` / `GestoDeSaida`: `start`
++ `b` por 1,5 s mata o filho). Medido no X55: o filho morre, o launcher loga
+`saída de emergência — ppsspp encerrado à mão (START+B por 1.5 s)` — e **entra
+em SIGSEGV** (`giochi-launcher saiu com 139`, `potentially unexpected fatal
+signal 11`):
+
+```text
+pc : 0000ffffad7f91c0    (endereco da libGLESv2 ja' descarregada)
+x0 : 0x84e0   = GL_ACTIVE_TEXTURE
+x4 : 0x84c0   = GL_TEXTURE0
+```
+
+A causa e' do nosso patch de rotacao do SDL2: `KMSDRM_DestroyWindow` chama
+`SDL_EGL_UnloadLibrary` — e o `dlclose` invalida **todos** os `r_gl*` que o
+patch guarda em estaticos. `rot_gl_pronto` continuava 1, entao `rot_carrega_gl`
+voltava cedo na janela nova, e o `rot_cria` chamava
+`r_glGetIntegerv(RGL_ACTIVE_TEXTURE, …)` num ponteiro morto. E' a primeira
+chamada de `rot_cria` na segunda janela do processo — o launcher voltando do
+jogo — e explica os `launcher saiu com 139` periodicos do `init.log`.
+
+**Correcao nos DOIS patches (SDL2 e SDL3):** `KMSDRM_RotEsqueceGL()` zera
+`rot_gl_pronto`, `rot_bind_real` e `rot_fbo_ativo`, chamada pelo
+`KMSDRM_DestroyWindow` **depois** do `SDL_EGL_UnloadLibrary`. A janela nova
+recarrega tudo da biblioteca nova pelo `rot_carrega_gl`. (O SDL3 tem o mesmo
+desenho — o `ppsspp` usa SDL3 embutido; o reset entrou junto.)
+
+#### 3. Medido no X55 em 22/12/2026 (libSDL2 `27121768…`, pacote PPSSPP `r2`)
+
+| Onde | Acao | Resultado |
+| --- | --- | --- |
+| menu do PPSSPP | `SELECT+START` 1,5 s (via caminho do launcher `--lancar ppsspp`) | PPSSPP sai com **codigo 0**, launcher continua vivo (sem `139`), recria o FBO `1280x720`, `renderer: opengles2 (acelerado, vsync)`, captura do scanout **100%** (1280x720, sem tarja) |
+| MHP3rd rodando | `SELECT+START` 1,5 s (`giochi-psp --rodar 1`) | `PPSSPPSDL` sai, log em `Leaving main` |
+| menu do PPSSPP | gesto **START+B** do launcher | filho morto, launcher **nao** morre mais; volta desenhando (captura 100%) |
+
+O pacote do PPSSPP subiu para **`r2`** (`PP_PKG_REV` em `scripts/ppsspp-build.sh`)
+porque o conteudo mudou: o patch 0002 e o `controls.ini` com `Exit App`. Trocar
+conteudo sob um hash publicado e' a mesma classe do `buildroot.sha256`.
+
+#### O que NAO foi medido
+
+* o popup de confirmacao de "progresso nao salvo" (so' aparece depois de
+  **300 s** sem salvar; `AskForExitConfirmationAfterSeconds`). Nesse caso um
+  aviso pede Sim/Nao — `Cross` confirma, `Circle` cancela;
+* o combo com um jogo rodando **pausado** pelo `Pause = Select + L1` (o caminho
+  do menu de pause: "Exit to menu" volta ao menu do PPSSPP; o `Select + Start`
+  e' quem fecha o app);
+* no **R35S** e no **X35H** (mesmo SDL3/SDL2 patch, painel paisagem; o R35S
+  estava indisponivel nesta sessao).
+
+#### 4. Licao de metodo
+
+O pedido do usuario ("nao ha como sair do app") tinha **duas** causas em
+camadas diferentes: uma de **produto** (o menu retrato do PPSSPP nao tem botao
+Exit, e o gesto do launcher nao era conhecido nem funciona) e uma de
+**corrupcao silenciosa** (o `dlclose` invalida ponteiros que ninguem zerou —
+o crash so' aparece na **segunda** janela do processo, por isso build, probe e
+primeiro lancamento passam). A mesma regra do §12.30: o teste perguntou pela
+primeira janela, e o defeito morava na segunda. O `KMSDRM_RotEsqueceGL` fecha
+a classe para **qualquer** segundo lancamento, e o teste novo
+(`tests/sdl2-rotacao-kmsdrm.test.mjs`) exige o reset **depois** do
+`SDL_EGL_UnloadLibrary`.

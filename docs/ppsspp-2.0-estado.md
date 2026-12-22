@@ -698,3 +698,48 @@ listagem e `--rodar 1` resolvia para `/user/ppsspp/jogos/Monster`. Trocado por
   render pass sem draw não executa, o PPSSPP não tem WSI Vulkan no KMSDRM e o
   Buildroot 2025.02 não tem símbolo para ele. Ver
   [`avaliacao-panvk.md`](avaliacao-panvk.md) e `AGENTS §12.103`.
+
+---
+
+## 14. 22/12/2026 — sair do app pelo controle: `Select + Start` (`Exit App`)
+
+Relato do dono do projeto: *"o ppsspp demonstrou um bug interessante — não há
+forma de sair do app; via terminal podemos dar Ctrl+C e cancelar o processo, mas
+quando está no dispositivo não tem botão ou outra forma de sair"*.
+
+**Três caminhos foram medidos no X55 (`main-d78628b`, PPSSPP 2.0.1):**
+
+| Caminho | Situação medida |
+| --- | --- |
+| botão **Exit** do menu principal | **não existe** no layout retrato — o X55 usa a janela 720x1280 e o `MainScreen.cpp` só desenha esse botão no layout paisagem ("portrait: icon buttons only, and no exit button") |
+| `VIRTKEY_EXIT_APP` no `controls.ini` | o `KeyMap.cpp` define `"Exit App"`, mas o **EmuScreen** era o único que o tratava (`ProcessVKey`); no menu nada acontecia |
+| gesto **START+B** do launcher | existe desde o `GIOCHI-APP` (`Vigia`), e **matava o launcher com SIGSEGV** ao voltar do jogo — o `libSDL2` guardava ponteiros de GL de uma biblioteca já descarregada pelo `dlclose` do `SDL_EGL_UnloadLibrary` (segunda janela do processo; `pc` em `libGLESv2`, `x0 = 0x84e0 = GL_ACTIVE_TEXTURE`) |
+
+### O que ficou
+
+| Peça | O que faz |
+| --- | --- |
+| `patches/ppsspp/0002-sair-do-app-com-botao.patch` | `GlobalListener::OnVKey` trata `VIRTKEY_EXIT_APP` **fora do jogo** (`!PSP_IsInited()`) → `System_ExitApp()`; `IsExitAppKey` + `passKeyThrough` no `NativeKey` levam o combo ao `ControlMapper` no menu. No jogo quem trata continua sendo o `EmuScreen` (com a confirmação de progresso não salvo de sempre, `AskForExitConfirmationAfterSeconds = 300`) |
+| `giochi-psp` | `Exit App = <device>-196:<device>-197` no `controls.ini` (**Select + Start**); `aplicar_controle` confere `Cross`, `Pause` **e** `Exit App`; `--status` reporta `saída: Select + Start … fecha o app — no jogo e no menu` ou avisa |
+| `buildroot-external/patches/sdl2/…` e `patches/sdl3/…` | `KMSDRM_RotEsqueceGL()` zera `rot_gl_pronto`/`rot_bind_real`/`rot_fbo_ativo` **depois** do `SDL_EGL_UnloadLibrary` no `DestroyWindow`; a janela nova re-carrega os ponteiros da biblioteca nova |
+| `scripts/ppsspp-build.sh` | revisão do pacote **`r2`** (conteúdo mudou: 0002 + o novo `controls.ini` no `--instalar`) |
+
+**Medido no X55 em 22/12/2026**, com a libSDL2 `27121768…` (recompilada), o
+`giochi-psp` novo e o pacote `ppsspp-2.0.1-aarch64-r2`
+
+- **No menu** (launcher `--lancar ppsspp` → `SELECT+START` 1,5 s): PPSSPP sai com
+  **código 0** (`sistema: ppsspp terminou (código 0)`), o launcher continua vivo,
+  recria o FBO e a captura do scanout dá **100% de conteúdo** (1280x720, sem
+  tarja).
+- **No jogo** (MHP3rd via `giochi-psp --rodar 1` → `SELECT+START` 1,5 s):
+  `PPSSPPSDL` sai, log termina em `Leaving main`.
+- **Gesto START+B do launcher** (`--lancar ppsspp` → `START+0x130` por 8 s): o
+  launcher mata o filho (`saída de emergência … START+B por 1.5 s`),
+  **não morre mais com 139** — recria o FBO `1280x720` e volta desenhando
+  (`renderer: opengles2 (acelerado, vsync)`, captura 100%).
+
+**O que não foi medido:** a confirmação de "progresso não salvo" (o popup só
+aparece depois de 300 s sem salvar) — nesse caso um aviso pede `Sim/Não` e o
+`Cross` confirma; e a combinação do `Exit App` com o `InternalScreenRotation`
+(no X55 o jogo usa rotação interna 2, e o combo é lido pelo `ControlMapper`
+antes da rotação de tela).

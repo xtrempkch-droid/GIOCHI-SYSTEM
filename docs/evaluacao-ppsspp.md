@@ -667,6 +667,45 @@ o jogo aparecem na vista 720p girada 270° correta, e o `sdl-rotacao-probe`
 (SDL3 do pacote) desenhou os quatro quadrantes certos na vista girada. O painel
 é retrato (`720×1280`, `panel.rotation: 270`), então 90 continuaria errado.
 
+### 4-C.7 Sair do app pelo controle: `Exit App = Select + Start` (22/12/2026)
+
+No X55 com o PPSSPP 2.0.1 aberto **não havia botão nem gesto para fechar o app**
+— só pelo terminal (Ctrl+C / kill). As três razões, medidas no fonte:
+
+- o menu principal em **retrato** (janela 720x1280) **não desenha o botão Exit**
+  (`MainScreen.cpp`: "portrait: icon buttons only, and no exit button"; o botão
+  só existe no layout paisagem);
+- o `VIRTKEY_EXIT_APP` (`"Exit App"`, `Core/KeyMap.cpp:532`) só era tratado no
+  `EmuScreen::ProcessVKey` — no menu o `ControlMapper` só recebe **solturas** de
+  tecla (`NativeKey`), então o combo nem completava;
+- o gesto **START+B** do launcher (que existe o `GIOCHI-APP`, `Vigia`) matava o
+  filho e então o **launcher morria com SIGSEGV (139)** ao recriar a janela — o
+  `libSDL2` guardava ponteiros de GL de uma biblioteca já descarregada pelo
+  `SDL_EGL_UnloadLibrary` no `KMSDRM_DestroyWindow` (ver `AGENTS §12.104`).
+
+O que ficou:
+
+```ini
+Exit App = 10-196:10-197      ; Select + Start, no controls.ini do projeto
+```
+
+`patches/ppsspp/0002-sair-do-app-com-botao.patch` leva o `VIRTKEY_EXIT_APP` ao
+`GlobalListener` **fora do jogo** (`!PSP_IsInited()` → `System_ExitApp()`) e o
+`NativeKey` passa o combo ao `ControlMapper` no menu. No jogo o `EmuScreen`
+continua tratando (com a confirmação de progresso não salvo de 300 s).
+
+Medido no X55 em 22/12/2026 (pacote `ppsspp-2.0.1-aarch64-r2`, libSDL2
+`27121768…`):
+
+| Onde | Ação | Resultado |
+| --- | --- | --- |
+| menu do PPSSPP | `SELECT+START` 1,5 s | PPSSPP sai com **código 0**; launcher continua vivo, FBO recriado, captura 100% |
+| MHP3rd rodando | `SELECT+START` 1,5 s | `PPSSPPSDL` sai, log em `Leaving main` |
+| menu do PPSSPP | launcher `START+B` (gesto de emergência) | filho morto, launcher **não** morre mais com 139, captura 100% |
+
+**Atenção:** depois de 300 s sem salvar, o PPSSPP mostra o popup de confirmação
+— `Cross` = Sim, `Circle` = Não.
+
 ## 5. O hardware: o X55 medido, o R35S não
 
 O que decide "dá para jogar PSP nisto" é CPU e GPU, não a versão do emulador.

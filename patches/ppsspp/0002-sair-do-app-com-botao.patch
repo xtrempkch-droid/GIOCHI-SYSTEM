@@ -1,0 +1,75 @@
+Giochi System — "Exit App" pelo controle, em qualquer tela do PPSSPP
+
+O layout RETRATO do menu principal (g_display.dp_yres > dp_xres * 1.1, que e'
+o do X55 com a janela 720x1280) NAO desenha o botao Exit (MainScreen.cpp:
+"portrait: icon buttons only, and no exit button"). E o VIRTKEY_EXIT_APP so'
+era tratado no EmuScreen (ProcessVKey). Resultado medido no X55 em 22/12/2026:
+com o PPSSPP aberto, nenhum botao fecha o app — so' o gesto START+B do
+launcher ou matar o processo por SSH.
+
+Este patch faz tres coisas em UI/NativeApp.cpp:
+  1. GlobalListener::OnVKey trata VIRTKEY_EXIT_APP quando o jogo NAO esta'
+     rodando (PSP_IsInited() falso): System_ExitApp(). No jogo quem trata
+     continua sendo o EmuScreen, com a confirmacao de progresso nao salvo.
+  2. IsExitAppKey(key): o par de teclas do combo, como IsFullscreenToggleKey.
+  3. NativeKey passa essas teclas ao ControlMapper fora do jogo — no menu o
+     mapper so' recebe solturas de tecla, e sem isto o combo nunca completa.
+
+O combo e' declarado no controls.ini do projeto (`Exit App = 10-196:10-197`,
+Select + Start). Ver device/common/rootfs-overlay/usr/bin/giochi-psp.
+--- a/UI/NativeApp.cpp
++++ b/UI/NativeApp.cpp
+@@ -304,6 +304,19 @@
+ 				System_ApplyFullscreenState();
+ 			}
+ 			break;
++		case VIRTKEY_EXIT_APP:
++			// Giochi System: "Exit App" pelo controle, em QUALQUER tela.
++			// Sem isto o menu principal do PPSSPP nao tem como fechar o app: o
++			// layout retrato (g_display.dp_yres > dp_xres) nao desenha o botao
++			// Exit (MainScreen.cpp: "portrait: icon buttons only, and no exit
++			// button"), e o VIRTKEY_EXIT_APP so' era tratado no EmuScreen.
++			// No jogo (PSP_IsInited) quem trata e' o EmuScreen, com a mesma
++			// confirmacao de progresso nao salvo de sempre; aqui e' para o menu
++			// (e telas sem jogo), que nao tem saida propria.
++			if (down && !PSP_IsInited()) {
++				System_ExitApp();
++			}
++			break;
+ 		default:
+ 			break;
+ 		}
+@@ -328,6 +341,24 @@
+ 	return false;
+ }
+ 
++// Giochi System: o mesmo para o "Exit App" — no menu o mapper so' recebe
++// solturas de tecla, e sem isto o combo nunca completaria fora do jogo.
++static bool IsExitAppKey(const KeyInput &key) {
++	std::vector<KeyMap::MultiInputMapping> mappings;
++	if (!KeyMap::InputMappingsFromPspButton(VIRTKEY_EXIT_APP, &mappings, false)) {
++		return false;
++	}
++	const InputMapping input(key.deviceId, key.keyCode);
++	for (const KeyMap::MultiInputMapping &mapping : mappings) {
++		for (const InputMapping &part : mapping.mappings) {
++			if (part == input) {
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
+ static void AssertCancelCallback(const char *message, void *userdata) {
+ 	NOTICE_LOG(Log::CPU, "Broke after assert: %s", message);
+ 	Core_Break(BreakReason::AssertChoice);
+@@ -1845,7 +1876,7 @@
+ 	}
+ 
+ 	// Outside the game, the mapper otherwise only gets key releases. Not while a key is being mapped.
+-	if (!(inputMode & InputMode::AllKeys) && !imguiHasKeyboard && (key.flags & (KeyInputFlags::UP | KeyInputFlags::DOWN)) && IsFullscreenToggleKey(key)) {
++	if (!(inputMode & InputMode::AllKeys) && !imguiHasKeyboard && (key.flags & (KeyInputFlags::UP | KeyInputFlags::DOWN)) && (IsFullscreenToggleKey(key) || IsExitAppKey(key))) {
+ 		passKeyThrough = true;
+ 	}
+ 

@@ -530,7 +530,11 @@ fi
 # como root, isso é `/root/.config` — na **partição do sistema**, que é apagada
 # quando a imagem é regravada. O `giochi-psp` passa `--config` e `--save-data`
 # apontando para `/user/ppsspp/…`; este script só cria as pastas.
-PP_PKG_REV="${GIOCHI_PPSSPP_PKG_REV:-r1}"
+# r2 (22/12/2026): o patch 0002 leva o Exit App ao menu (Select+Start fecha o
+# app) e o `controls.ini` ganhou a linha `Exit App`. O conteúdo mudou, então o
+# nome do pacote mudou junto — trocar o arquivo sob um hash já publicado é a
+# mesma classe do `buildroot.sha256` (§12.89).
+PP_PKG_REV="${GIOCHI_PPSSPP_PKG_REV:-r2}"
 PKG="$OUT/ppsspp-$PP_VERSION-aarch64"
 rm -rf "$PKG"
 mkdir -p "$PKG/ppsspp/bin" "$PKG/ppsspp/lib" "$PKG/ppsspp/assets" \

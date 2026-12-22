@@ -362,3 +362,33 @@ test("o gate do post-build FALHA de verdade quando o libSDL2 nao tem o patch", a
     for (const d of dirs) await rm(d, { recursive: true, force: true });
   }
 });
+
+test("o patch esquece os ponteiros de GL no unload — a SEGUNDA janela do processo", async () => {
+  // Medido no X55 em 22/12/2026, com o launcher em `--lancar ppsspp` e o gesto
+  // START+B encerrando o emulador: o launcher recria a janela e morre com
+  // SIGSEGV (exit 139):
+  //
+  //   pc : 0000ffffad7f91c0   (libGLESv2 ja' descarregada)
+  //   x0 : 0x84e0  = GL_ACTIVE_TEXTURE
+  //   x4 : 0x84c0  = GL_TEXTURE0
+  //
+  // A primeira chamada do `rot_cria` numa janela nova e'
+  // `r_glGetIntegerv(RGL_ACTIVE_TEXTURE, &active_antes)`. `KMSDRM_DestroyWindow`
+  // chama `SDL_EGL_UnloadLibrary` (dlclose) na ultima janela, e o
+  // `rot_gl_pronto` continuava 1: o `rot_carrega_gl` voltava cedo e o ponteiro
+  // velho era chamado. O reset tem de morar DEPOIS do unload, senao o
+  // `rot_fsb_bind` ainda usa `rot_bind_real` de uma biblioteca que foi embora.
+  const p = await ler(PATCH);
+  assert.match(p, /^\+void KMSDRM_RotEsqueceGL\(void\)\n\+\{\n\+    rot_gl_pronto = 0;\n\+    rot_bind_real = NULL;\n\+    rot_fbo_ativo = 0;/m,
+    "o reset tem de zerar rot_gl_pronto, rot_bind_real e rot_fbo_ativo");
+  // Chamada no DestroyWindow, DEPOIS de SDL_EGL_UnloadLibrary(_this).
+  const posUnload = p.indexOf("SDL_EGL_UnloadLibrary(_this);");
+  assert.ok(posUnload > 0, "o patch tem de tocar o DestroyWindow, onde o SDL descarrega a libGLES");
+  const posEsquece = p.indexOf("KMSDRM_RotEsqueceGL();", posUnload);
+  assert.ok(posEsquece > posUnload, "KMSDRM_RotEsqueceGL tem de ser chamada DEPOIS do unload");
+  assert.match(p.slice(posUnload, posEsquece + 40), /driver_loaded = 0;[\s\S]{0,900}KMSDRM_RotEsqueceGL\(\);/,
+    "e no mesmo bloco do unload (quando a ultima janela e' destruida)");
+  // O `rot_carrega_gl` continua recarregando — e' ele que repara a janela nova.
+  assert.match(p, /if \(rot_gl_pronto\) \{\s*\n\+?\s*return 1;/,
+    "sem o guarda, rot_carrega_gl nao tem o que zerar");
+});

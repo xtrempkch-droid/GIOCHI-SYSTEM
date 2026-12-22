@@ -264,6 +264,20 @@ _achar_pad() {
 # A escolha foi do dono do projeto — **Select + L1** — porque são dois botões
 # que o jogo não usa simultaneamente para nada, e não gasta o único botão
 # "home" (que é OPCIONAL no mapa da X55, §12.22).
+#
+# ## `Exit App = Select + Start`: sair do app também no menu
+#
+# O menu principal do PPSSPP **não tem botão Exit** no layout retrato: o X55
+# tem a janela 720x1280 e `MainScreen.cpp` só desenha o botão Exit no layout
+# paisagem ("portrait: icon buttons only, and no exit button"). E o
+# `VIRTKEY_EXIT_APP` (`"Exit App"`, `Core/KeyMap.cpp:532`) só era tratado no
+# `EmuScreen` — no menu nada fechava o app (medido no X55 em 22/12/2026: só o
+# gesto START+B do launcher ou matar o processo por SSH).
+#
+# `patches/ppsspp/0002-sair-do-app-com-botao.patch` faz o `GlobalListener`
+# tratar o `VIRTKEY_EXIT_APP` fora do jogo (e o `NativeKey` passa o combo ao
+# mapper no menu). O combo é **Select + Start** (Select+Start é o "sair" de
+# emulador mais comum, e não colide com o `Pause = Select + L1`).
 _controls_do_projeto() {
     _d="$1"
     cat <<EOF
@@ -281,6 +295,7 @@ R = $_d-192
 Start = $_d-197
 Select = $_d-196
 Pause = $_d-196:$_d-193
+Exit App = $_d-196:$_d-197
 An.Up = $_d-4003
 An.Down = $_d-4002
 An.Left = $_d-4001
@@ -403,12 +418,15 @@ aplicar_controle() {
         return 1
     fi
     # Já está com o mapa do projeto? O Cross diz o device e o resto da mesma
-    # geração do mapa; o `Pause` é conferido à parte porque ele foi acrescentado
-    # DEPOIS — um controls.ini com o Cross certo mas sem o combo (imagem antiga,
-    # ou gravado pelo PPSSPP antes desta versão) deixaria o menu sem botão.
+    # geração do mapa; o `Pause` e o `Exit App` são conferidos à parte porque
+    # foram acrescentados DEPOIS — um controls.ini com o Cross certo mas sem os
+    # combos (imagem antiga, ou gravado pelo PPSSPP antes desta versão)
+    # deixaria o menu sem botão e/ou o app sem saída.
     _atual=$(sed -n 's/^Cross[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
     _atual_pause=$(sed -n 's/^Pause[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
-    if [ "$_atual" = "$PAD_ID-190" ] && [ "$_atual_pause" = "$PAD_ID-196:$PAD_ID-193" ]; then
+    _atual_exit=$(sed -n 's/^Exit App[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
+    if [ "$_atual" = "$PAD_ID-190" ] && [ "$_atual_pause" = "$PAD_ID-196:$PAD_ID-193" ] \
+        && [ "$_atual_exit" = "$PAD_ID-196:$PAD_ID-197" ]; then
         return 0
     fi
     if [ -f "$CONTROLS" ] && [ ! -f "$CONTROLS.antes-do-giochi" ]; then
@@ -804,6 +822,7 @@ mostrar_status() {
     if _achar_pad; then
         _cross=$(sed -n 's/^Cross[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
         _pause=$(sed -n 's/^Pause[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
+        _exit=$(sed -n 's/^Exit App[[:space:]]*=[[:space:]]*//p' "$CONTROLS" 2>/dev/null | head -n 1 | tr -d ' \r')
         if [ "$_cross" = "$PAD_ID-190" ]; then
             ok "controle: $PAD_NOME = device $PAD_ID do PPSSPP ($PAD_NO), mapa do projeto aplicado"
             if [ "$_pause" = "$PAD_ID-196:$PAD_ID-193" ]; then
@@ -813,6 +832,12 @@ mostrar_status() {
                 # fica sem atalho (é o inofensivo dos dois).
                 aviso "menu:    sem Pause (Select + L1) no controls.ini — o pause não abre"
                 aviso "  conserte com: giochi-psp --controle"
+            fi
+            if [ "$_exit" = "$PAD_ID-196:$PAD_ID-197" ]; then
+                ok "saída:   Select + Start (Exit App = $_exit) fecha o app — no jogo e no menu"
+            else
+                aviso "saída:   sem Exit App (Select + Start) no controls.ini — no menu não fecha o app"
+                aviso "  o menu retrato não tem botão Exit; conserte com: giochi-psp --controle"
             fi
         elif [ -z "$_cross" ]; then
             aviso "controle: o PPSSPP não tem mapa ($CONTROLS vazio) — os botões não respondem"
@@ -938,6 +963,7 @@ case "${1:-}" in
             ok "controle: $PAD_NOME é o device $PAD_ID do PPSSPP ($PAD_NO, índice $PAD_IDX do SDL)"
             ok "mapa: $CONTROLS (Cross=190, Circle=189, L=193, R=192)"
             ok "menu: Select + L1 (Pause = $PAD_ID-196:$PAD_ID-193)"
+            ok "saída: Select + Start (Exit App = $PAD_ID-196:$PAD_ID-197)"
             exit 0
         fi
         exit 1 ;;
