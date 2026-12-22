@@ -9,10 +9,10 @@ de terceiros**: GPL/MPL vão para `/user`, fora da imagem assinada (§15), e o
 > carrega e só falta a BIOS do PS2 (conteúdo da Sony; o r5 aceita o ES 3.1 que
 > ele pede), e **Azahar (3DS)** roda pelo **renderizador de SOFTWARE** — core
 > compilado do fonte, porque o release não tem Linux aarch64 e o caminho GLES
-> pede ES 3.2 (acima do GLES 3.1 do panfrost); sem GPU, então jogos 3D ficam
-> lentos e o fps no aparelho não foi medido (§1.5). **Vita3K** e **Cemu**
-> continuam **bloqueados** por camada gráfica medida — os motivos estão abaixo,
-> cada um com o número.
+> pede ES 3.2 (acima do GLES 3.1 do panfrost); no X55 o 3DShell (homebrew
+> 400×480) deu **13,7–14,5 fps** (§1.6) e jogos 3D ficam lentos. **Vita3K** e
+> **Cemu** continuam **bloqueados** por camada gráfica medida — os motivos
+> estão abaixo, cada um com o número.
 
 ## 1. Os cores do buildbot, medidos
 
@@ -193,7 +193,35 @@ homebrew.
 
 **O que isso significa na prática:** o core **não usa a GPU**. A emulação do
 3DS fica toda na CPU (4× Cortex-A55 no X55) — jogos 2D e homebrew são o alvo;
-jogos 3D ficam lentos, e **o fps no aparelho NÃO foi medido** (só o host).
+jogos 3D ficam lentos. Medido no X55 em 22/12/2026 (§1.6): o 3DShell a 400×480
+deu **13,7–14,5 fps** no renderizador de software.
+
+## 1.6 Medido no X55 em 22/12/2026 (o aparelho foi conectado na mesma noite)
+
+A imagem do X55 é a de 20/12 (`commit=d78628b`), anterior a estes commits: os
+wrappers novos foram copiados por SSH (`.novo` + `mv`, atômico — §12.99-A) e o
+RetroArch **r5** foi instalado com `giochi-retro --instalar` (o cartão tinha o
+runtime de 03/12, cujo cfg ainda tinha `video_driver = "glcore"` sem o
+`video_context_driver = ""`). Os cores foram instalados por
+`giochi-3ds --instalar` / `giochi-retro --instalar-core`.
+
+| Core | Como | Resultado no X55 |
+| --- | --- | --- |
+| **Azahar (3DS)** | `giochi-3ds --rodar 1` (3DShell.3dsx, 1 985 040 B) com o DRM liberado | roda: `[Core] Geometry: 400x480, Aspect: 0.833, FPS: 60.00`, `[KMS] New FB: 720x1280`, opções salvas em `/user/retroarch/.config/retroarch/config/Azahar/Azahar.opt`; ficou no ar até o `timeout` (rc 143) |
+| **Azahar — throughput do software** | frontend mínimo (sem DRM, `clock_gettime`): `60` e `300` `retro_run()` | **60 quadros em 4 127 ms (14,5 fps); 300 em 21 908 ms (13,7 fps)**, 400×480, `pixel_nao_preto=21598` |
+| **Flycast GLES3** | `giochi-dc --rodar 2` (Crazy Taxi 2 `.gdi`) | `[HW] Requesting OpenGLES3 context.`, `Did not load bios, using reios`, `REIOS: Booting up`, `OpenGL ES 3.1 Mesa 24.0.9`, `Geometry: 640x480, FPS: 59.83`; ficou no ar até o `timeout` (rc 143). O `[libretro ERROR] Unable to find bios…` é do `msgboxf` do Flycast e é **não-fatal** — o core segue para o HLE |
+| **ScummVM** | `giochi-scummvm --rodar 1` (`/user/games/bass`) | escolheu `sky:sky — Beneath a Steel Sky (v0.0372 CD/DOS)`; o core pediu GL de desktop, o RetroArch (GLES) recusou e ele seguiu no renderizador de software; `Geometry: 1280x720`, panfrost ES 3.1; ficou no ar até o `timeout` (rc 143) |
+| **PCSX2 (LRPS2)** | `giochi-retro --instalar-core /tmp/pcsx2_libretro.so.zip` | core de 11 039 816 B instalado; `giochi-ps2 --status` OK e **BIOS ausente** (como esperado — sem ela o wrapper recusa o `--rodar`) |
+
+Antes disto o cartão tinha `scummvm_libretro.so`, `pcsx2_libretro.so` e
+`flycast_libretro.so` do buildbot com **0 byte** (o `--status` acusava "NÃO é
+ELF64 aarch64" — e estava certo: um arquivo vazio não é ELF).
+
+**O que o fps do Azahar diz:** ~14 fps no 3DShell (um menu 2D a 400×480) com a
+CPU inteira. É o teto do renderizador de software no Cortex-A55; jogos 3D ficam
+abaixo disso. O PPSSPP do X55 entrega 60 fps porque usa a GPU (G52). O homebrew
+não tem a carga de um jogo comercial, e nenhum jogo comercial de 3DS foi
+testado.
 
 ## 2. O RetroArch r5
 
@@ -261,25 +289,22 @@ O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
 
 ## 5. O que NÃO foi medido
 
-- **Nada disto rodou no aparelho nesta data** (o X55 estava desconectado sem
-  bateria, 22/12/2026). As medições de core são do host com
-  `qemu-aarch64-static` (carregamento, contexto, geometria); o ScummVM no
-  aparelho é da medição anterior (com r4 + cfg sem gl_sdl).
-- **Desempenho no RK3566** (fps de Flycast, ScummVM, PCSX2) — nenhum número.
+- **Desempenho no RK3566**: só o Azahar tem número (13,7–14,5 fps no 3DShell a
+  400×480, renderizador de software, §1.6). Flycast, ScummVM e PPSSPP não
+  tiveram fps medido no X55 — só carregaram e ficaram no ar até o `timeout`.
 - **PCSX2 com BIOS e jogo**: não havia BIOS. E as extensões GLES do panfrost que
   o renderizador GL do LRPS2 exige (`GL_EXT_shader_io_blocks`,
   `glDrawElementsBaseVertex`) não foram lidas no aparelho.
-- **Flycast com jogo de verdade desenhando no aparelho** (só o carregamento no
-  host com Crazy Taxi 2).
-- **Azahar no aparelho**: o core foi compilado e empacotado, e no host (qemu +
-  RetroArch r5) ele carrega o 3DShell.3dsx e desenha 60 quadros de 400x480 sem
-  GPU (`pixel_nao_preto=21598`). **Não foi medido no X55**: nem o fps do
-  renderizador de software (a expectativa é lenta em 3D — é CPU pura), nem um
-  jogo comercial (homebrew não tem a mesma carga), nem o instalador no
-  aparelho. Os dados do 3DS (nand/sdmc) ficam em
+- **Flycast com jogo desenhando até o menu** (só o boot do REIOS com Crazy
+  Taxi 2, `Geometry 640x480`; sem captura de quadro).
+- **Azahar com jogo comercial ou jogo 3D**: o número é do 3DShell (homebrew
+  2D); um jogo 3D fica abaixo disso. Os dados do 3DS (nand/sdmc) ficam em
   `/user/retroarch/.config/retroarch/saves/Azahar/Azahar`.
 - **Vita3K/Cemu** — bloqueados antes de qualquer tentativa de jogo (Vulkan/GL e
   libudev/firmware).
+- **A imagem de release não tem estes wrappers**: o cartão do X55 recebeu os
+  wrappers e o r5 por SSH; ela é de 20/12 (`d78628b`). O próximo build do
+  `main` os inclui.
 
 O que fica preso nos testes: `tests/flycast-gles.test.mjs` (fonte/commit/hash,
 patch, flags, gates no artefato, GPL fora da imagem), `tests/azahar-build.test.mjs`

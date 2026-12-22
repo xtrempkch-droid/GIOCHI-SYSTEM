@@ -18,6 +18,10 @@ verdade e não por leitura:
   empacota **ffmpeg 6.1.2** (mesmos SONAMEs). Um ffmpeg mínimo (só decodificador
   H.264, LGPL-2.1+) mediu **4,0 MB** (avcodec 2,53 + avutil 0,89 + swscale 0,47
   + swresample 0,10 MiB);
+- **os limites do GLES 3.1 do panfrost atendem `wgpu::Limits::downlevel_defaults()`**
+  (medido no X55 em 22/12/2026: storage buffers 8, storage textures 32,
+  compute 256 invocações / 32 KiB / workgroup 256×256×256 / 65535 por dimensão)
+  — o patch de 1 linha não falha por limite no aparelho (§2.3);
 - **dois bugs do upstream no caminho Linux**, reproduzidos rodando o binário
   v0.2.0 e o build do fonte no host:
   1. o modo de apresentação padrão é `Immediate`, e o app **entra em pânico**
@@ -155,17 +159,53 @@ diff --git a/crates/xcloud-app/src/main.rs b/crates/xcloud-app/src/main.rs
      };
 ```
 
-`downlevel_defaults()` tem storage buffers 4, storage textures 4, workgroups
-1024 — o que o xcloud-gpu pede. **No host isto rodou em OpenGL 4.6 de
-desktop** (o `wgpu-hal` em EGL tenta desktop GL primeiro e só cai para GLES
-se o contexto desktop falhar). O caminho **GLES 3.1 do panfrost não foi
-medido**; o que se sabe do `wgpu-hal` 30 é que ele lê
-`GL_MAX_VERTEX_IMAGE_UNIFORMS`/`GL_MAX_FRAGMENT_IMAGE_UNIFORMS` (GLES 3.1) para
-`max_storage_textures_per_shader_stage` e `GL_MAX_COMPUTE_*` para os limites de
-compute — se o panfrost responder 0 em algum, o `request_device` falha com
-`LimitsExceeded` (falha alto, não silenciosa). O `wgpu` 30 tem `gles` e
-`vulkan` nos defaults (verificado em `wgpu-30.0.2/Cargo.toml`; `egui-wgpu` 0.38
-liga `wgpu/default`), e o `WGPU_BACKEND=gl` força o GL.
+`downlevel_defaults()` pede: storage buffers 4, storage textures 4, limiar de
+storage 128 MiB, uniform binding 16 KiB, `max_compute_workgroup_storage_size`
+16352, invocations 256, workgroup 256×256×64, workgroups por dimensão 65535,
+uniform blocks 12 por estágio e textura 2D 2048 (o app ainda sobe para 8192).
+**No host o patch rodou em OpenGL 4.6 de desktop** (o `wgpu-hal` em EGL tenta
+desktop GL primeiro e só cai para GLES se o contexto desktop falhar).
+
+### 2.3 A pergunta que decidia: os limites do GLES 3.1 do panfrost, medidos no X55
+
+O `wgpu-hal` 30 é quem deriva o limite do adaptador a partir das queries GLES
+(`src/gles/adapter.rs`): `max_storage_textures_per_shader_stage` =
+min(`GL_MAX_VERTEX_IMAGE_UNIFORMS`, `GL_MAX_FRAGMENT_IMAGE_UNIFORMS`) — se o de
+vértice for 0, usa o de fragmento; `max_storage_buffers_per_shader_stage` idem
+com `..._SHADER_STORAGE_BLOCKS`; os `max_compute_*` vêm de `GL_MAX_COMPUTE_*`.
+E `request_device` valida o `required_limits` (`downlevel_defaults()`) contra
+esses valores.
+
+Medido no X55 em 22/12/2026 (imagem `d78628b`, Mesa 24.0.9, probe EGL+GLES
+compilado com o toolchain do build e rodado por SSH; `GL_RENDERER = Mali-G52 r1
+(Panfrost)`, `GL_VERSION = OpenGL ES 3.1 Mesa 24.0.9`):
+
+| Query GLES | X55 (panfrost) | `downlevel_defaults()` pede | passa? |
+| --- | ---: | ---: | --- |
+| `GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS` | 0 | — (cai no de fragmento) | — |
+| `GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS` | **8** | `max_storage_buffers_per_shader_stage` 4 | sim |
+| `GL_MAX_VERTEX_IMAGE_UNIFORMS` | 0 | — (cai no de fragmento) | — |
+| `GL_MAX_FRAGMENT_IMAGE_UNIFORMS` | **32** | `max_storage_textures_per_shader_stage` 4 | sim |
+| `GL_MAX_SHADER_STORAGE_BLOCK_SIZE` | 134 217 728 | ≠ 0 (habilita storage) | sim |
+| `GL_MAX_COMPUTE_SHARED_MEMORY_SIZE` | **32 768** | 16 352 | sim |
+| `GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS` | **256** | 256 | sim |
+| `GL_MAX_COMPUTE_WORK_GROUP_SIZE` | **256 × 256 × 256** | 256 × 256 × 64 | sim |
+| `GL_MAX_COMPUTE_WORK_GROUP_COUNT` (por dimensão) | **65 535** ×3 | 65 535 | sim |
+| `GL_MAX_FRAGMENT_UNIFORM_BLOCKS` / `..._VERTEX_...` | 15 / 15 | `max_uniform_buffers_per_shader_stage` 12 | sim |
+| `GL_MAX_UNIFORM_BLOCK_SIZE` | 65 536 | `max_uniform_buffer_binding_size` 16 KiB | sim |
+| `GL_MAX_TEXTURE_SIZE` | 8192 | 8192 (`max_texture_dimension_2d`, que o app sobe) | sim |
+| `GL_MAX_COLOR_ATTACHMENTS` | 8 | 8 | sim |
+| `GL_MAX_SAMPLES` | 4 | 4 | sim |
+| `GL_MAX_VARYING_COMPONENTS` | 128 (÷4 = 32) | `max_inter_stage_shader_variables` 16 | sim |
+
+**Todos os limites do adaptador atendem `downlevel_defaults()` com folga** — no
+panfrost, `request_device` com o patch não falha por limite. O que **não** foi
+medido é o `wgpu-core` aceitando e desenhando no GLES 3.1: o `--smoke` com
+`WGPU_BACKEND=gl` rodou no host **em OpenGL 4.6**, não em GLES, e no aparelho
+o app nem abre janela (a imagem de release não tem `cage`/Wayland — §3). O
+`wgpu` 30 tem `gles` e `vulkan` nos defaults (verificado em
+`wgpu-30.0.2/Cargo.toml`; `egui-wgpu` 0.38 liga `wgpu/default`), e o
+`WGPU_BACKEND=gl` força o GL.
 
 Os dois bugs são do upstream (`shyim/openxcloud`) e estão prontos para relato
 (a §7 traz um rascunho). Enquanto não corrigidos, o caminho é um patch nosso em
@@ -283,7 +323,7 @@ O caminho que segue o padrão do repositório (como `engine-build.sh` e
 | O que a Gemini disse | O que foi medido |
 | --- | --- |
 | "FFmpeg precisa estar compilado com suporte a `rkmpp` / V4L2 M2M para não travar a CPU" | o app **não tem** esse caminho: no Linux o padrão é software; VAAPI é opt-in; não há V4L2 M2M/rkmpp no fonte. E o Buildroot 2025.02 não tem driver VA para o Rockchip |
-| "`wgpu` prioriza Vulkan; precisará fazer fallback para OpenGL ES 3.1+" | o `wgpu` 30 compila `gles` por padrão, mas o app **quebra no GL** (limites webgl2 zeram compute/storage) e no modo `Immediate`; com o patch de 1 linha + `--present fifo` o GL do host dá `smoke: 0 failure(s)`. Ainda **não medido em GLES 3.1 do panfrost** |
+| "`wgpu` prioriza Vulkan; precisará fazer fallback para OpenGL ES 3.1+" | o `wgpu` 30 compila `gles` por padrão, mas o app **quebra no GL** (limites webgl2 zeram compute/storage) e no modo `Immediate`; com o patch de 1 linha + `--present fifo` o GL do host (OpenGL 4.6) dá `smoke: 0 failure(s)`. No X55 os limites do **GLES 3.1 do panfrost** atendem `downlevel_defaults()` com folga (§2.3); o app rodando em GLES de verdade **não foi medido** (a imagem não tem `cage`) |
 | "a sessão de janela exige Wayland ou X11; não roda nativo em KMS/DRM; usar `cage`" | **certo**: `winit` só `x11`/`wayland`; o `cage` já está no `config/godot.fragment` (`GIOCHI_WITH_GODOT=1`), mas **não** na imagem de release |
 | "cross-compile com `dpkg --add-architecture arm64` e pacotes Ubuntu `:arm64`" | funciona para gerar um binário, mas linka contra glibc/ffmpeg do Ubuntu — o padrão daqui é o sysroot do Buildroot; e `libudev`/`ffmpeg` **não estão** no sysroot atual (eudev vem com `GIOCHI_WITH_GODOT`; ffmpeg é decisão de imagem) |
 | "saída em `target/…/release/openxcloud`, colocar na pasta de apps + `.desktop`/manifesto" | o launcher desta árvore não usa `.desktop`: usa `/user/apps/<slug>/metadata.json` + entrypoint (o `giochi-godot`/`giochi-ports` são os moldes) |
@@ -308,10 +348,11 @@ texto fica para quem quiser abrir):
 
 ## 8. O que NÃO foi medido
 
-- **Nada no X55** (desconectado nesta data): nem o GLES 3.1 do panfrost com
-  compute/storage textures após o patch, nem o `cage` rodando o app, nem o fps
-  do H.264 em software na A55, nem stream real (login/device code, rede,
-  vídeo, áudio, controle).
+- **Nada do app rodando no X55**: o probe mediu os **limites** do GLES 3.1 do
+  panfrost (§2.3), mas o OpenXCloud não foi executado lá — a imagem de release
+  não tem `cage`/Wayland, e não há build aarch64. Nem o `cage` rodando o app,
+  nem o fps do H.264 em software na A55, nem stream real (login/device code,
+  rede, vídeo, áudio, controle).
 - **Build aarch64**: não foi feito (falta ffmpeg/libudev no sysroot do X55; ver
   §6). O tamanho aarch64 deve ficar perto dos 62 MB x86_64, não medido.
 - **VAAPI no RK3566**: bloqueado por falta de driver VA (não há
@@ -325,3 +366,28 @@ O que fica preso no teste: `tests/openxcloud.test.mjs` (GPL fora da imagem, o
 documento com os números medidos, os dois bugs e o patch, a necessidade do
 `cage`/`GIOCHI_WITH_GODOT`, o `--present fifo`, o ffmpeg 6.1.2/SONAMEs, e a
 correção do "rkmpp").
+
+## 9. Apêndice: o probe que mediu os limites (§2.3)
+
+Foi um programa C avulso (não versionado — o número e o comando ficam aqui),
+compilado com o toolchain do build do X55 e rodado por SSH:
+
+```sh
+CC="$HOME/.cache/giochi-system/work/powkiddy-x55/build/host/bin/aarch64-buildroot-linux-gnu-gcc"
+$CC -O2 -o /tmp/gl-limits-probe gl-limits-probe.c -lEGL -lGLESv2
+scp /tmp/gl-limits-probe root@10.55.0.2:/tmp/ && ssh root@10.55.0.2 /tmp/gl-limits-probe
+```
+
+O corpo: `eglGetDisplay(EGL_DEFAULT_DISPLAY)` → `eglInitialize` →
+`eglChooseConfig` ES3 (`EGL_PBUFFER_BIT`/`EGL_OPENGL_ES3_BIT`) →
+`eglCreateContext` com `EGL_CONTEXT_CLIENT_VERSION=3` →
+`eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx)`; então imprime
+`glGetString(GL_RENDERER/GL_VERSION)` e `glGetIntegerv`/`glGetIntegeri_v` das
+constantes da tabela do §2.3 (`GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS` 0x90D6,
+`GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS` 0x90DA, `GL_MAX_VERTEX_IMAGE_UNIFORMS`
+0x90CA, `GL_MAX_FRAGMENT_IMAGE_UNIFORMS` 0x90CE, `GL_MAX_SHADER_STORAGE_BLOCK_SIZE`
+0x8DE2, `GL_MAX_COMPUTE_SHARED_MEMORY_SIZE` 0x8262,
+`GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS` 0x90EB, `GL_MAX_COMPUTE_WORK_GROUP_COUNT`
+0x91BE, `GL_MAX_COMPUTE_WORK_GROUP_SIZE` 0x91BF — as duas últimas indexadas por
+`glGetIntegeri_v`). O contexto EGL surfaceless não pede o DRM master: o probe
+rodou com o launcher no ar.

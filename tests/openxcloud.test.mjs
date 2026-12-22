@@ -97,8 +97,24 @@ test("o documento registra o keyring sem D-Bus e a saida, e o swapAB do controle
   assert.match(DOC, /device code/i);
 });
 
-test("o documento marca o que NAO foi medido (sem X55, sem GLES 3.1, sem build aarch64)", () => {
+test("o documento marca o que NAO foi medido (sem execucao do app no X55, sem build aarch64)", () => {
   assert.match(DOC, /## 8\. O que NÃO foi medido/);
-  assert.match(DOC, /GLES 3\.1 do panfrost não foi medido|não foi\s+medido/i);
+  assert.match(DOC, /Nada do app rodando no X55/);
   assert.match(DOC, /Build aarch64.*não foi feito/i);
+});
+
+test("o documento registra os limites do GLES 3.1 do panfrost medidos no X55", () => {
+  // Medido em 22/12/2026 com probe EGL+GLES no X55 (Mesa 24.0.9, Mali-G52):
+  // os valores que o wgpu-hal 30 le para montar adapter.limits[] e validar
+  // o required_limits de downlevel_defaults().
+  assert.match(DOC, /### 2\.3 A pergunta que decidia/);
+  assert.match(DOC, /GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS/);
+  assert.match(DOC, /GL_MAX_FRAGMENT_IMAGE_UNIFORMS/);
+  assert.match(DOC, /GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS/);
+  assert.match(DOC, /GL_MAX_COMPUTE_SHARED_MEMORY_SIZE/);
+  assert.match(DOC, /256 × 256 × 256/);
+  assert.match(DOC, /65 535/);
+  assert.match(DOC, /32 768/);
+  assert.match(DOC, /atendem `downlevel_defaults\(\)` com folga/);
+  assert.match(DOC, /rodou no host \*\*em OpenGL 4\.6\*\*, não em GLES/);
 });

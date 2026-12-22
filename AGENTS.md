@@ -13318,12 +13318,24 @@ O gate do cache (`CMAKE_HOME_DIRECTORY`) é o do PPSSPP (§12.99): o build-dir
 carrega o aparelho (`build-<device>`) e o script limpa se o caminho do fonte no
 cache não é o de agora — container × host não se misturam (§12.40).
 
+#### Medido no X55 em 22/12/2026 (o aparelho foi conectado na mesma noite)
+
+O cartão estava com a imagem de 20/12 (`d78628b`), anterior a estes commits:
+os wrappers novos foram copiados por SSH (`.novo` + `mv`, §12.99-A), o
+RetroArch **r5** entrou por `giochi-retro --instalar` e o core por
+`giochi-3ds --instalar /tmp/azahar-aarch64-r1.tar.gz` (sha256 conferiu).
+
+| Medida | Resultado |
+| --- | --- |
+| `giochi-3ds --rodar 1` (3DShell.3dsx) com o DRM liberado | **roda**: `[Core] Geometry: 400x480, Aspect: 0.833, FPS: 60.00`, `[KMS] New FB: 720x1280`, opções em `/user/retroarch/.config/retroarch/config/Azahar/Azahar.opt`; ficou no ar até o `timeout` (rc 143) |
+| throughput do renderizador de software (frontend mínimo, sem DRM, `clock_gettime`) | **60 quadros em 4 127 ms = 14,5 fps; 300 em 21 908 ms = 13,7 fps** (400×480, `pixel_nao_preto=21598`) |
+
+Ou seja: **~14 fps no 3DShell** (menu 2D, homebrew) com a CPU inteira. É o
+teto do renderizador de software no Cortex-A55 — jogos 3D ficam abaixo.
+
 #### O que NÃO foi medido
 
-- **Nada no X55** (desconectado nesta data): nem o fps do renderizador de
-  software (é CPU pura — 4× Cortex-A55; a expectativa é lenta em 3D), nem um
-  jogo comercial (o homebrew não tem a carga de um jogo), nem o instalador no
-  aparelho.
+- **Jogo comercial ou jogo 3D** no azahar: o número é do 3DShell (homebrew 2D).
 - **Jogos `.cia`/`.3ds` criptografados** — o core recusa ("This ROM is encrypted
   and must be decrypted before use with Azahar", `citra_libretro.cpp:531`).
 - A entrada no catálogo (`id: "3ds"`, asset com o sha256 acima) foi para o
@@ -13354,7 +13366,8 @@ binário e o build do fonte — não por leitura:
 | `--smoke` com o present mode default (`Immediate`) | **pânico**: `Requested present mode Immediate is not in the list of supported present modes: [Mailbox, Fifo]` (Vulkan) / `[Fifo]` (GL), exit 101 |
 | `--smoke --present fifo`, Vulkan (RADV) | **exit 0, `smoke: 0 failure(s)`** (8 telas, `upscaler=fsr`) |
 | `--smoke --present fifo`, `WGPU_BACKEND=gl` **sem patch** | **pânico**: `Too many bindings of type StorageTextures in Stage ShaderStages(COMPUTE), limit is 0, count was 1` |
-| o mesmo **com o patch de 1 linha** | **exit 0, `smoke: 0 failure(s)`** — em OpenGL **4.6 de desktop**; GLES 3.1 do panfrost **não medido** |
+| o mesmo **com o patch de 1 linha** | **exit 0, `smoke: 0 failure(s)`** — em OpenGL **4.6 de desktop** |
+| limites do GLES 3.1 do panfrost (probe EGL+GLES no X55, 22/12/2026) | `GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS` 8 · `GL_MAX_FRAGMENT_IMAGE_UNIFORMS` 32 · `GL_MAX_COMPUTE_SHARED_MEMORY_SIZE` 32 768 · `GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS` 256 · workgroup 256×256×256 · 65 535 workgroups/dimensão · uniform blocks 15/15 · `GL_MAX_TEXTURE_SIZE` 8192 → **todos atendem `wgpu::Limits::downlevel_defaults()`** (`docs/avaliacao-openxcloud.md` §2.3) |
 
 **Os dois bugs são do upstream** (`crates/xcloud-app/src/main.rs`):
 `device_descriptor` pede `Limits::downlevel_webgl2_defaults()` quando o backend
@@ -13397,6 +13410,8 @@ e o rascunho de issue estão no doc.
 | internet | Wi-Fi da X55 ou `giochi-net --usb`; login por device code funciona sem navegador no aparelho |
 
 O sysroot local do X55 **não tem** ffmpeg nem libudev, então um build aarch64
-agora falharia no `ffmpeg-sys-next`/`gilrs`. O que **NÃO foi medido**: nada no
-X55 (ela está desconectada), GLES 3.1/panfrost com compute/storage, cage + app,
-fps de decodificação em software, stream real, build aarch64 e keyring.
+agora falharia no `ffmpeg-sys-next`/`gilrs`. O que **NÃO foi medido**: o app
+rodando no X55 (a imagem de release não tem `cage`/Wayland, então ele nem abre
+janela; os **limites** do GLES 3.1 do panfrost foram medidos por probe e passam
+o `downlevel_defaults()`), fps de decodificação em software, stream real, build
+aarch64 e keyring.
