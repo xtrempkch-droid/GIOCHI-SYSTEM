@@ -13332,3 +13332,71 @@ cache não é o de agora — container × host não se misturam (§12.40).
   software, os gates no artefato, GPL fora da imagem, o fecho do build sem
   invocar o Azahar e o wrapper `giochi-3ds`.
 
+
+### 12.107 OpenXCloud (Xbox Cloud Gaming): promissor como app de loja — dois bugs no Linux e uma peça de imagem (22/12/2026)
+
+O dono do projeto mandou o repositório `shyim/openxcloud`, a lista de pacotes do
+`PACKAGING.md` e um conselho da Gemini (rkmpp/V4L2 M2M, fallback do `wgpu` para
+GLES 3.1, `cage`, cross-compile com multiarch) e perguntou se "pode ser
+promissor". **Pode — como app de loja em `/user`, sobre imagem com
+`GIOCHI_WITH_GODOT=1`** (cage + eudev). A avaliação está em
+[`docs/avaliacao-openxcloud.md`](docs/avaliacao-openxcloud.md), presa por
+`tests/openxcloud.test.mjs` (7 casos). O que foi medido, no host, rodando o
+binário e o build do fonte — não por leitura:
+
+| Medida | Resultado |
+| --- | --- |
+| licença | **GPL-3.0-only** (`.deb` traz `LICENSE`/`THIRD_PARTY_NOTICES.md`; o binário diz GPL v3); §15 → `/user`, nunca `BR2_PACKAGE_*` |
+| release v0.2.0 | `OpenXCloud-linux-amd64.deb` 55 729 814 B (sha256 `5782a90a…`), **sem aarch64**; binário 252 692 864 B → **62 368 096 B** com `strip --strip-debug` |
+| `NEEDED` | `libudev.so.1 libavutil.so.58 libswscale.so.7 libavcodec.so.60 libasound.so.2 libgcc_s libm libc ld` — ffmpeg 6.x (o Buildroot 2025.02 tem **6.1.2**, mesmos SONAMEs); **sem link a Vulkan/GL** (Vulkan é `dlopen`) |
+| ffmpeg mínimo (só H.264, compartilhado) | `avcodec 2 526 816 + avutil 887 688 + swscale 473 632 + swresample 100 864` → **~4,0 MB**, LGPL-2.1+ |
+| build do fonte (x86_64, `--locked --release`) | 1m26s, com Rust 1.99.1 (edition 2024; `rust-toolchain.toml`); 63 197 000 B sem debug |
+| `--smoke` com o present mode default (`Immediate`) | **pânico**: `Requested present mode Immediate is not in the list of supported present modes: [Mailbox, Fifo]` (Vulkan) / `[Fifo]` (GL), exit 101 |
+| `--smoke --present fifo`, Vulkan (RADV) | **exit 0, `smoke: 0 failure(s)`** (8 telas, `upscaler=fsr`) |
+| `--smoke --present fifo`, `WGPU_BACKEND=gl` **sem patch** | **pânico**: `Too many bindings of type StorageTextures in Stage ShaderStages(COMPUTE), limit is 0, count was 1` |
+| o mesmo **com o patch de 1 linha** | **exit 0, `smoke: 0 failure(s)`** — em OpenGL **4.6 de desktop**; GLES 3.1 do panfrost **não medido** |
+
+**Os dois bugs são do upstream** (`crates/xcloud-app/src/main.rs`):
+`device_descriptor` pede `Limits::downlevel_webgl2_defaults()` quando o backend
+é `Gl` — isso zera `max_storage_textures_per_shader_stage` e todo compute, e o
+renderer de vídeo do app **é compute com storage texture** (`video.nv12_to_rgba`,
+`fsr_easu`, `fsr_rcas`; `xcloud-gpu/src/renderer.rs`). Trocar por
+`Limits::downlevel_defaults()` resolve no host; `--present fifo` (ou
+`render.presentMode = "fifo"` no settings) contorna o modo `Immediate`. O diff
+e o rascunho de issue estão no doc.
+
+#### O que a Gemini acertou e o que ela não sabia
+
+- **Certo:** precisa de Wayland ou X11 (`winit` só `x11`/`wayland`, sem
+  KMS/DRM nu) e o `cage` é o compositor mínimo — **já está no
+  `config/godot.fragment`** (`GIOCHI_WITH_GODOT=1`), mas **a imagem de release
+  não tem** (é opt-in).
+- **Errado:** "FFmpeg com rkmpp / V4L2 M2M". O app **não tem esse caminho**: no
+  Linux é software por padrão; VAAPI é opt-in (`Hwaccel::Vaapi`, baixa os
+  quadros para NV12 na CPU) e o Buildroot 2025.02 não tem driver VA para o
+  Rockchip (`libva-v4l2-request` não empacotado). O fps de H.264 em software
+  na A55 **não foi medido**.
+- **Incompleto:** "o wgpu precisa fazer fallback para GLES 3.1" — o `wgpu` 30
+  tem `gles` nos defaults e o `WGPU_BACKEND=gl` o força, mas **o fallback
+  quebrava** (limites webgl2) e o present mode padrão **derrubava** a janela.
+- **Fora do padrão daqui:** `dpkg --add-architecture arm64` linka contra
+  glibc/ffmpeg do Ubuntu em vez do sysroot do Buildroot (§12.54); o caminho é
+  `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER` + `PKG_CONFIG_SYSROOT_DIR/
+  LIBDIR` (como `engine-build.sh`).
+
+#### O que a imagem precisa, e o que falta
+
+| Peça | Estado |
+| --- | --- |
+| `libasound.so.2`, EGL/GLES (panfrost), `/dev/dri/card0` | tem |
+| `libudev.so.1` (gilrs) | **falta** — vem com `GIOCHI_WITH_GODOT=1` (eudev) |
+| `libavcodec.so.60` etc. | **falta** — decisão de imagem (`BR2_PACKAGE_FFMPEG`, 6.1.2) ou 4 MB em `/user/lib` |
+| compositor (cage/Wayland) | **falta** na release — `config/godot.fragment` (`GIOCHI_WITH_GODOT=1`, build do zero) |
+| keyring (`zbus-secret-service`, D-Bus) | **falta** — `OPENXCLOUD_MEMORY_TOKENS=1` (memória, login a cada execução) ou patch de store em arquivo |
+| controle | `gilrs` (`libudev`); mapa Xbox padrão **diverge** da convenção `A = BTN_EAST` — há `input.swapAB` para gravar `true` |
+| internet | Wi-Fi da X55 ou `giochi-net --usb`; login por device code funciona sem navegador no aparelho |
+
+O sysroot local do X55 **não tem** ffmpeg nem libudev, então um build aarch64
+agora falharia no `ffmpeg-sys-next`/`gilrs`. O que **NÃO foi medido**: nada no
+X55 (ela está desconectada), GLES 3.1/panfrost com compute/storage, cage + app,
+fps de decodificação em software, stream real, build aarch64 e keyring.

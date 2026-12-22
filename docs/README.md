@@ -73,6 +73,11 @@
   declara não conformante, o clear por render pass sem draw não executa, o
   PPSSPP 2.0.1 não tem WSI Vulkan no KMSDRM e o Buildroot 2025.02 não tem
   símbolo para ele. Medido com `scripts/vulkan-probe.sh --run`.
+- [OpenXCloud (Xbox Cloud Gaming): avaliado](avaliacao-openxcloud.md) —
+  promissor como app de loja (GPL-3.0, `/user`), sobre imagem com
+  `GIOCHI_WITH_GODOT=1` (cage + eudev). Medido no host: release só amd64,
+  dois bugs do upstream no Linux (present mode `Immediate` e limites webgl2
+  no backend GL), decodificação em software (sem rkmpp) e keyring sem D-Bus.
 - [O flip do KMSDRM](kmsdrm-flip.md) — por que o tempo de desenho **soma** ao
   vblank (issue #20). O fonte do SDL2 2.30.12 lido linha a linha, as quatro
   hipóteses que produzem o mesmo sintoma, e a sonda que as separa no aparelho:

@@ -99,3 +99,4 @@ import "./giochi-net.test.mjs";
 import "./flycast-gles.test.mjs";
 import "./emuladores-libretro.test.mjs";
 import "./azahar-build.test.mjs";
+import "./openxcloud.test.mjs";
