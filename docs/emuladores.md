@@ -7,8 +7,12 @@ de terceiros**: GPL/MPL vão para `/user`, fora da imagem assinada (§15), e o
 > **Resumo:** **Flycast** roda (core GLES3 próprio), **ScummVM** roda (core do
 > buildbot; o runtime r5 corrige o `gl_sdl` que o quebrava), **PCSX2/LRPS2**
 > carrega e só falta a BIOS do PS2 (conteúdo da Sony; o r5 aceita o ES 3.1 que
-> ele pede). **Vita3K**, **Azahar (3DS)** e **Cemu** estão **bloqueados** por
-> camada gráfica medida — os motivos estão abaixo, cada um com o número.
+> ele pede), e **Azahar (3DS)** roda pelo **renderizador de SOFTWARE** — core
+> compilado do fonte, porque o release não tem Linux aarch64 e o caminho GLES
+> pede ES 3.2 (acima do GLES 3.1 do panfrost); sem GPU, então jogos 3D ficam
+> lentos e o fps no aparelho não foi medido (§1.5). **Vita3K** e **Cemu**
+> continuam **bloqueados** por camada gráfica medida — os motivos estão abaixo,
+> cada um com o número.
 
 ## 1. Os cores do buildbot, medidos
 
@@ -24,7 +28,7 @@ respondia 200 em 22/12/2026 para `flycast`, `pcsx2`, `scummvm`, `vita3k`,
 | `citra_libretro.so` | 29,3 MB | — | **não roda**: pede OpenGL de desktop 4.3 |
 | `vita3k_libretro.so` | 26,4 MB | — | **não roda**: pede Vulkan ou OpenGL 4.4 |
 | `cemu_libretro.so` | 25,3 MB | **`libudev.so.1`** | **não roda**: sem libudev, e exige Vulkan ou OpenGL 4.5 |
-| `azahar` | — | — | **não existe no buildbot** (404) |
+| `azahar` | — | — | **não existe no buildbot** (404); compilado do fonte em **software** — §1.5 |
 
 Todos foram extraídos no host e lidos em `readelf -d` + executados com o
 RetroArch do `retroarch-build.sh` sob `qemu-aarch64-static` (driver de vídeo
@@ -134,7 +138,7 @@ no `.opt` (`ParaLLEl PS2/ParaLLEl PS2.opt`).
 | --- | --- | --- | --- |
 | **Vita3K** | Vulkan (1.1) ou OpenGL Core 4.4; firmware `psvita-*.PUP` | GLES 3.1; RetroArch `--disable-vulkan`; panvk experimental e desligado (§12.103) | **bloqueado** |
 | **Citra** (buildbot) | OpenGL Core 4.3 | GLES 3.1 | **bloqueado** |
-| **Azahar** (sucessor do Citra) | com `USING_GLES`: `RETRO_HW_CONTEXT_OPENGLES3` **3.2** (`src/citra_libretro/citra_libretro.cpp:579-581`); sem: OpenGL 4.3; Vulkan opcional | panfrost Mesa 24.0.9 reporta **OpenGL ES 3.1**; não há build Linux aarch64 do Azahar (releases `2128.0-alpha1`: linux-x86_64, android-arm64, macos, windows, ios, tvos — **sem** linux-aarch64); `USING_GLES` só é ligado no CMake para Android (`src/citra_libretro/CMakeLists.txt:72-73`) | **bloqueado** |
+| **Azahar** (sucessor do Citra) | com `USING_GLES`: `RETRO_HW_CONTEXT_OPENGLES3` **3.2** (`src/citra_libretro/citra_libretro.cpp:579-581`); sem: OpenGL 4.3; Vulkan opcional; **tem renderizador de SOFTWARE** | panfrost Mesa 24.0.9 reporta **OpenGL ES 3.1**; não há build Linux aarch64 do Azahar (releases `2128.0-alpha1`: linux-x86_64, android-arm64, macos, windows, ios, tvos — **sem** linux-aarch64); `USING_GLES` só é ligado no CMake para Android (`src/citra_libretro/CMakeLists.txt:72-73`) | **bloqueado em GL; RODA em software** (§1.5) |
 | **Cemu** | Vulkan ou OpenGL 4.5; `libudev.so.1`; não há release aarch64 oficial | `libudev` ausente; RetroArch sem Vulkan; GLES 3.1 | **bloqueado** |
 
 O Cemu é MPL-2.0 (licença compatível com a imagem), mas a pergunta do dono do
@@ -144,8 +148,52 @@ ausente) nem teria contexto gráfico.
 
 Para Azahar, mesmo compilando do fonte com `USING_GLES`, o pedido é ES **3.2**
 e o panfrost desta árvore entrega **3.1** (`GL_VERSION = OpenGL ES 3.1 Mesa
-24.0.9`, medido no §12.89); além disso o projeto é grande e o build não foi
-tentado — "não foi medido" fica registrado como lacuna, não como promessa.
+24.0.9`, medido no §12.89). O fonte, porém, tem renderizador de **software** —
+e foi assim que ele saiu do bloqueio: §1.5.
+
+## 1.5 Azahar (3DS): compilado do fonte, em renderizador de SOFTWARE
+
+Fechamento do bloqueio do §1.4. O release `2128.0-alpha1` (15/12/2026) não tem
+binário Linux aarch64, o `citra` do buildbot pede OpenGL de desktop 4.3 e o
+caminho GLES do Azahar pede **ES 3.2** (só Android, `USING_GLES`). O que o
+fonte tem — e o aparelho suporta — é o **renderizador de software**
+(`video_core/renderer_software`, opção `ENABLE_SOFTWARE_RENDERER`).
+
+| Peça | O que faz |
+| --- | --- |
+| `scripts/azahar-build.sh` | baixa o `azahar-unified-source-2128.0-alpha1.tar.xz` (43,3 MB, sha256 `eb14904a…`; traz os submódulos), configura com `-DENABLE_LIBRETRO=ON -DENABLE_OPENGL=OFF -DENABLE_VULKAN=OFF -DENABLE_SOFTWARE_RENDERER=ON -DENABLE_LTO=OFF -DENABLE_TESTS=OFF`, compila o alvo `azahar_libretro` e empacota |
+| `out/azahar/azahar-aarch64-r1.tar.gz` | `retroarch/cores/azahar_libretro.so` + `.sha256` + `LEIA-ME.txt` (tar determinístico) |
+| `giochi-3ds` | o wrapper: `--status`, `--instalar [pacote]`, `--jogos` (`.3ds/.cia/.cci/.app/.3dsx`), `--rodar <jogo\|numero>`, `--log` |
+
+O **gate das opções** lê o `CMakeCache.txt` e exige `ENABLE_SOFTWARE_RENDERER=ON`,
+`ENABLE_OPENGL=OFF` e `ENABLE_VULKAN=OFF` — `-D` de variável inexistente vira
+`UNINITIALIZED` no cache e passaria calado (§12.90). Os **gates do artefato**
+perguntam pela consequência: o blitter do software está no binário (string de
+`sw_blitter.cpp`), **nenhum** símbolo `gl*`/`egl*`/`vk*`/`SDL*`/`X11*`
+indefinido sobrou, e o `NEEDED` é só `libstdc++.so.6 libm.so.6 libmvec.so.1
+libgcc_s.so.1 libc.so.6 ld-linux-aarch64.so.1` — todas no `target/` do X55
+(`libmvec` inclusive).
+
+Medido no host (`qemu-aarch64-static`, 22/12/2026):
+
+```text
+# RetroArch 1.22.2 r5, 3DShell.3dsx (homebrew)
+[Core] Geometry: 400x480, Aspect: 0.833, FPS: 60.00, Sample rate: 32728.00 Hz.
+[Environ] SET_PIXEL_FORMAT: XRGB8888.
+Shared Font file missing. Loading open source replacement from memory
+
+# frontend mínimo (retro_init / retro_load_game / 60x retro_run)
+frames=60 max=400x480 pixel_nao_preto=21598
+```
+
+O `3dsx` é carregado direto pelo core (`FileType::THREEDSX` em
+`src/core/loader/loader.cpp:62`), e o Azahar substitui a fonte de sistema pela
+embutida (open source) quando ela falta — não é preciso dump de NAND para
+homebrew.
+
+**O que isso significa na prática:** o core **não usa a GPU**. A emulação do
+3DS fica toda na CPU (4× Cortex-A55 no X55) — jogos 2D e homebrew são o alvo;
+jogos 3D ficam lentos, e **o fps no aparelho NÃO foi medido** (só o host).
 
 ## 2. O RetroArch r5
 
@@ -167,15 +215,16 @@ cartões do launcher (`gl` + `gl_sdl`) continua vencendo, porque vem depois.
 
 | Peça | Papel |
 | --- | --- |
-| `device/common/rootfs-overlay/usr/lib/giochi/core-libretro.sh` | a lógica comum dos três wrappers (status, instalar, jogos, rodar, log) — uma cópia só (§12.49) |
+| `device/common/rootfs-overlay/usr/lib/giochi/core-libretro.sh` | a lógica comum dos quatro wrappers (status, instalar, jogos, rodar, log) — uma cópia só (§12.49) |
 | `giochi-dc` | Dreamcast/Flycast GLES3: `--instalar [pacote.tar.gz]`, `--jogos` (`.gdi/.cue/.chd/.cdi/.m3u`), `--rodar <jogo\|numero>`, `--status`, `--log` |
 | `giochi-scummvm` | ScummVM: `--instalar` (buildbot), `--jogos` (pastas com dados e `.scummvm`), `--rodar`, `--status`, `--log` |
 | `giochi-ps2` | PS2/LRPS2: `--instalar` (buildbot), `--jogos` (`.iso/.chd/.m3u/.cue/.img/.elf`), `--rodar` (recusa sem BIOS), `--status` (diz se a BIOS está lá), `--log` |
-| `giochi-retro --instalar-core <nome\|zip\|tar.gz>` | instala um core avulso: baixa do buildbot aarch64, confere ELF64/aarch64 e NEEDED (`ldd`), ou extrai um pacote local; **recusa** nomeadamente `flycast` (buildbot), `vita3k`, `cemu`, `citra` e `azahar` com o motivo medido |
+| `giochi-3ds` | 3DS/Azahar em **software**: `--instalar [azahar-aarch64-r1.tar.gz]` (pacote próprio), `--jogos` (`.3ds/.cia/.cci/.app/.3dsx`), `--rodar`, `--status` (diz que não usa a GPU e avisa do `citra_libretro.so` do buildbot), `--log` |
+| `giochi-retro --instalar-core <nome\|zip\|tar.gz>` | instala um core avulso: baixa do buildbot aarch64, confere ELF64/aarch64 e NEEDED (`ldd`), ou extrai um pacote local (e imprime o wrapper correspondente); **recusa** nomeadamente `flycast` (buildbot), `vita3k`, `cemu`, `citra` e `azahar` (agora com o ponteiro para o pacote de software) |
 | `giochi-retro --status` | além do de sempre: acusa cfg sem `video_context_driver = ""` (o defeito do gl_sdl) e diz `giochi-retro --cores` |
 | `giochi-retro --cores` | agora também escreve `video_context_driver = ""` (conserta cfg r4 sem reinstalar o runtime) |
 
-Os três wrappers **delegam o `--rodar` ao `giochi-retro --rodar`** (DRM
+Os quatro wrappers **delegam o `--rodar` ao `giochi-retro --rodar`** (DRM
 exclusivo, log com flush, órfão, `SDL_GAMECONTROLLERCONFIG` e `HOME=/user/retroarch`
 ficam num lugar só). O `--rodar <numero>` usa a **mesma** função de listagem do
 `--jogos` — se divergissem, `--rodar 2` abriria outro jogo (§12.94).
@@ -199,6 +248,12 @@ ssh root@10.55.0.2 'giochi-retro --instalar-core pcsx2'     # 11 MB
 ssh root@10.55.0.2 'giochi-scummvm --rodar "/user/games/bass"'
 # PS2: antes, copie a BIOS para /user/retroarch/.config/retroarch/system/pcsx2/bios
 ssh root@10.55.0.2 'giochi-ps2 --status && giochi-ps2 --rodar "/user/games/jogo.iso"'
+
+# Azahar (3DS, renderizador de SOFTWARE — pacote próprio, gerado por scripts/azahar-build.sh)
+scp out/azahar/azahar-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
+ssh root@10.55.0.2 'giochi-retro --instalar-core /tmp/azahar-aarch64-r1.tar.gz'
+ssh root@10.55.0.2 'giochi-3ds --status && giochi-3ds --jogos'
+ssh root@10.55.0.2 'giochi-3ds --rodar 1'
 ```
 
 O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
@@ -216,12 +271,19 @@ O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
   `glDrawElementsBaseVertex`) não foram lidas no aparelho.
 - **Flycast com jogo de verdade desenhando no aparelho** (só o carregamento no
   host com Crazy Taxi 2).
-- **Azahar compilado do fonte** — não foi tentado; o bloqueio medido é o ES 3.2
-  contra o GLES 3.1 do panfrost e a ausência de build Linux aarch64.
+- **Azahar no aparelho**: o core foi compilado e empacotado, e no host (qemu +
+  RetroArch r5) ele carrega o 3DShell.3dsx e desenha 60 quadros de 400x480 sem
+  GPU (`pixel_nao_preto=21598`). **Não foi medido no X55**: nem o fps do
+  renderizador de software (a expectativa é lenta em 3D — é CPU pura), nem um
+  jogo comercial (homebrew não tem a mesma carga), nem o instalador no
+  aparelho. Os dados do 3DS (nand/sdmc) ficam em
+  `/user/retroarch/.config/retroarch/saves/Azahar/Azahar`.
 - **Vita3K/Cemu** — bloqueados antes de qualquer tentativa de jogo (Vulkan/GL e
   libudev/firmware).
 
 O que fica preso nos testes: `tests/flycast-gles.test.mjs` (fonte/commit/hash,
-patch, flags, gates no artefato, GPL fora da imagem) e
-`tests/emuladores-libretro.test.mjs` (os três wrappers: status, jogos,
+patch, flags, gates no artefato, GPL fora da imagem), `tests/azahar-build.test.mjs`
+(fonte/tag+hash, flags de software, gates de artefato, GPL fora da imagem, fecho
+do build sem invocar o Azahar, wrapper `giochi-3ds`) e
+`tests/emuladores-libretro.test.mjs` (os quatro wrappers: status, jogos,
 `--rodar <numero>` com espaços, BIOS do PS2, recusa do flycast do buildbot).

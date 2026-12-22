@@ -1,0 +1,102 @@
+#!/bin/sh
+# ============================================================
+# giochi-3ds — Nintendo 3DS pelo core Azahar em renderizador de SOFTWARE
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-3ds --status               # core, runtime e pasta de dados do 3DS
+#   giochi-3ds --instalar [pacote]    # instala o azahar_libretro.so (tar.gz)
+#   giochi-3ds --jogos                # .3ds/.cia/.cci/.app/.3dsx em /user/games
+#   giochi-3ds --rodar <jogo|numero>  # abre o jogo
+#   giochi-3ds --log [--seguir]       # a última execução
+# giochi-system:help:end
+#
+# ## Por que o core é o nosso, e por que SEM GPU (medido em 22/12/2026)
+#
+# O Azahar 2128.0-alpha1 é GPL-3.0 (§15) e mora em /user. O release não tem
+# binário Linux aarch64 (só android-arm64, linux-x86_64, macos, windows, ios e
+# tvos), e o core `citra` do buildbot pede OpenGL de desktop 4.3.
+#
+# O próprio fonte do Azahar não resolve com GLES neste aparelho:
+#
+#   src/citra_libretro/CMakeLists.txt:72-73   USING_GLES só no Android
+#   src/citra_libretro/citra_libretro.cpp:578-582
+#       RETRO_HW_CONTEXT_OPENGLES3, versão 3.2
+#
+# e o panfrost do Mesa 24.0.9 entrega GLES **3.1** (§12.51). Logo o core é
+# compilado com o **renderizador de software** (`ENABLE_SOFTWARE_RENDERER=ON`,
+# `ENABLE_OPENGL=OFF`, `ENABLE_VULKAN=OFF`) — sem nenhum símbolo GL/Vulkan no
+# binário. A GPU fica de fora; jogos 3D ficam lentos, e o fps no aparelho
+# NÃO foi medido (`docs/emuladores.md`).
+#
+# Medido no host (qemu-aarch64-static + RetroArch 1.22.2 r5, 3DShell.3dsx):
+#   [Core] Geometry: 400x480, Aspect: 0.833, FPS: 60.00
+#   [Environ] SET_PIXEL_FORMAT: XRGB8888
+#   frontend mínimo: frames=60 max=400x480 pixel_nao_preto=21598
+#
+# O pacote sai de `scripts/azahar-build.sh` (fonte fixado + sha256).
+
+EMU_CMD="giochi-3ds"
+EMU_TITULO="Nintendo 3DS (core Azahar, renderizador de software)"
+EMU_CORE="azahar_libretro.so"
+EMU_ORIGEM="pacote"
+EMU_PACOTE="azahar-aarch64-r1.tar.gz"
+EMU_JOGOS_DIRS="/user/games /user/roms/3ds /user/roms/n3ds"
+
+# A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório
+# (testes no host) o mesmo caminho é relativo a este script; o fallback evita
+# que o `--help` do rootfs dependa de o /usr/lib do aparelho existir.
+if [ -r "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}" ]; then
+    . "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}"
+else
+    _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    . "$_dir/../lib/giochi/core-libretro.sh"
+fi
+
+dados_dir() { printf '%s\n' "$RA_DIR/.config/retroarch/saves/Azahar/Azahar"; }
+
+listar_candidatos() {
+    _exts="3ds cia cci app 3dsx"
+    for _d in $JOGOS_DIRS; do
+        [ -d "$_d" ] || continue
+        for _sub in "$_d"/*/; do
+            [ -d "$_sub" ] || continue
+            for _ext in $_exts; do
+                for _f in "$_sub"*."$_ext"; do
+                    [ -f "$_f" ] || continue
+                    printf '%s\n' "$_f"
+                done
+            done
+        done
+        for _ext in $_exts; do
+            for _f in "$_d"/*."$_ext"; do
+                [ -f "$_f" ] || continue
+                printf '%s\n' "$_f"
+            done
+        done
+    done
+}
+
+status_extra() {
+    if [ ! -f "$CORE" ] && [ -f "$CORES/citra_libretro.so" ]; then
+        aviso "há o citra_libretro.so do buildbot em $CORES — ele NÃO roda nesta imagem"
+        aviso "  (pede OpenGL de desktop 4.3); use o azahar_libretro.so"
+    fi
+    echo "  info vídeo: renderizador de SOFTWARE — o core não usa a GPU"
+    echo "              (GLES 3.2 do Azahar x GLES 3.1 do panfrost; ver docs/emuladores.md)"
+    echo "              jogos 3D ficam lentos; fps no aparelho NÃO foi medido"
+    if [ -d "$(dados_dir)" ]; then
+        ok "dados do 3DS: $(dados_dir)"
+    else
+        echo "  info dados: $(dados_dir) (o core cria no primeiro uso)"
+        echo "              a fonte de sistema é substituída pela embutida (open source)"
+    fi
+}
+
+pos_instalar() {
+    echo "  jogos: .3ds, .cia, .cci, .app e .3dsx em /user/games"
+    echo "         veja: $EMU_CMD --jogos"
+    echo "  lembrete: renderizador de SOFTWARE (sem GPU) — jogos 3D lentos"
+}
+
+emu_main "$@"

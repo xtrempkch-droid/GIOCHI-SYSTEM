@@ -7,13 +7,18 @@ para a imagem atual (medido no X55 e em host com qemu; detalhe em
 - **ScummVM** — core do buildbot (`scummvm_libretro.so`, 150 MB) roda;
 - **PCSX2/LRPS2 (PlayStation 2)** — core do buildbot (`pcsx2_libretro.so`) roda,
   exige BIOS do PS2 (conteúdo da Sony, o usuário fornece) e RetroArch r5;
-- **Vita3K, Azahar (3DS) e Cemu** — **bloqueados** (Vulkan/OpenGL 4.3/4.4/4.5 e
-  ES 3.2 contra o GLES 3.1 do panfrost; sem build Linux aarch64 do Azahar/Cemu).
-  Não pedimos entrada no catálogo para eles.
+- **Azahar (3DS)** — core compilado do fonte em **renderizador de SOFTWARE**
+  (`azahar_libretro.so`), porque o release não tem Linux aarch64, o `citra` do
+  buildbot pede OpenGL de desktop 4.3 e o caminho GLES do Azahar pede ES 3.2
+  (o panfrost do X55 entrega 3.1). Sem GPU: homebrew e jogos 2D são o alvo,
+  jogos 3D ficam lentos; **fps no aparelho não foi medido** (só no host com
+  qemu: 400x480 a 60 fps, 60 quadros desenhados);
+- **Vita3K e Cemu** — **bloqueados** (Vulkan/OpenGL 4.4/4.5 e sem build Linux
+  aarch64 do Cemu; libudev ausente). Não pedimos entrada no catálogo para eles.
 
 O que já está no Sistema (imagem construída a partir do commit desta rodada):
 
-- wrappers no rootfs: `giochi-dc`, `giochi-scummvm`, `giochi-ps2`
+- wrappers no rootfs: `giochi-dc`, `giochi-scummvm`, `giochi-ps2`, `giochi-3ds`
   (`--status`, `--instalar`, `--jogos`, `--rodar <jogo|numero>`, `--log`);
 - `giochi-retro --instalar-core <nome|zip|tar.gz>`: baixa do buildbot aarch64,
   confere ELF/NEEDED, e recusa nomeadamente `flycast` (buildbot), `vita3k`,
@@ -36,6 +41,7 @@ existem (ou foram baixados do buildbot em 22/12/2026) e devem ir para a release
 | `flycast-gles-aarch64-r1.tar.gz` | 2 699 727 | `ea6537ed705ca86b7ce2d55ab511c07f4d682cbe90bc607664dea52ea9c0ba34` | `GIOCHI-SYSTEM/out/flycast/` (`scripts/flycast-gles-build.sh`) |
 | `scummvm_libretro.so.zip` | 56 441 940 | `f600c8a4a0becb3985110a79d5ff46a027663dd0f06828b0a23fd48ef6262b4a` | buildbot aarch64 22/12/2026 |
 | `pcsx2_libretro.so.zip` | 3 880 481 | `4f5c7a4c90cef2bcdaed04c609b3832de0046aaeae4d408304d86016b63eec6b` | buildbot aarch64 22/12/2026 |
+| `azahar-aarch64-r1.tar.gz` | 10 380 104 | `d272ded2b4b768265b8fff61d3cfbf35851e6625bda3043abe354b645efee989` | `GIOCHI-SYSTEM/out/azahar/` (`scripts/azahar-build.sh`) |
 
 (Os dois zips do buildbot mudam de conteúdo todo dia — subir a cópia com o hash
 acima é o que fixa o que foi medido. O `r5` do RetroArch é obrigatório para o
@@ -50,7 +56,7 @@ Hoje `emuladores.json` aponta para `retroarch-1.22.2-aarch64-r4.tar.gz` com
 `"1.22.2-r5"` (ou equivalente) e o `sha256`/`tamanho_bytes` para os de cima.
 Sem isso, `pcsx2` e `scummvm` instalam e não rodam como medido.
 
-### 3. Três entradas novas no `emuladores.json`
+### 3. Quatro entradas novas no `emuladores.json`
 
 ```json
 {
@@ -100,8 +106,30 @@ Sem isso, `pcsx2` e `scummvm` instalam e não rodam como medido.
   "status": "giochi-ps2 --status",
   "depende": ["retroarch"],
   "aviso": "GPL-3.0-or-later: exige BIOS do PS2 (conteúdo da Sony, fornecida pelo usuário) e RetroArch r5"
+},
+{
+  "id": "3ds",
+  "titulo": "Nintendo 3DS (Azahar, software)",
+  "versao": "2128.0-alpha1-r1",
+  "licenca": "GPL-3.0",
+  "url": "https://github.com/xtrempkch-droid/GIOCHI-APP/releases/download/emuladores-1/azahar-aarch64-r1.tar.gz",
+  "arquivo": "azahar-aarch64-r1.tar.gz",
+  "formato": "tar",
+  "extrair_em": "",
+  "instalador": "",
+  "depois": [],
+  "marcador": "retroarch/cores/azahar_libretro.so",
+  "status": "giochi-3ds --status",
+  "depende": ["retroarch"],
+  "aviso": "GPL-3.0: core em renderizador de SOFTWARE (sem GPU) — jogos 3D lentos; precisa do RetroArch"
 }
 ```
+
+O `extrair_em: ""` do `3ds` (como o do `dc`) extrai o tar em `/user`, porque o
+pacote já traz `retroarch/cores/azahar_libretro.so`. O `id` `3ds` é usado como
+nome de pasta (`/user/apps/3ds/`) — se algum código de vocês precisar de um
+identificador que não comece com dígito, use `n3ds` nos dois lados (catálogo e
+`CORES`)
 
 O `depois` do `ps2` só imprime as instruções da BIOS (o core já foi extraído;
 o `--instalar` detecta o core presente e não baixa de novo). O `status` do
@@ -119,7 +147,9 @@ já com o overlay `gl` + `gl_sdl` que gira pelo SDL2):
   (o nome tem `_gles` de propósito: não sobrescreve o `flycast_libretro.so` do
   buildbot, que não roda nesta imagem);
 - `id: "scummvm"`, `Tipo::Core { arquivo: "scummvm_libretro.so" }`;
-- `id: "ps2"`, `Tipo::Core { arquivo: "pcsx2_libretro.so" }`.
+- `id: "ps2"`, `Tipo::Core { arquivo: "pcsx2_libretro.so" }`;
+
+- `id: "3ds"`, `Tipo::Core { arquivo: "azahar_libretro.so" }`.
 
 As capas (`capa: include_bytes!`) e os textos do `tutorial-emuladores.md` são do
 repo de vocês. O `markdown.mjs`/`build-help.mjs` ficam com o texto de vocês.
@@ -132,8 +162,13 @@ repo de vocês. O `markdown.mjs`/`build-help.mjs` ficam com o texto de vocês.
 - PS2: BIOS em `/user/retroarch/.config/retroarch/system/pcsx2/bios` — **não
   vem na imagem** (é dump do aparelho de quem joga); sem ela o core para em
   `Could not find any valid PS2 BIOS File`.
+- 3DS: `.3ds`, `.cia`, `.cci`, `.app` e `.3dsx` em `/user/games`; o core é de
+  **software** (não usa a GPU) — homebrew e jogos 2D são o alvo; os dados
+  (nand/sdmc) ficam em `/user/retroarch/.config/retroarch/saves/Azahar/Azahar/`
+  e o core cria o que falta (a fonte de sistema é substituída pela embutida).
 - O desempenho no RK3566 **não foi medido** (o X55 estava sem bateria na data);
   o que está provado é carregamento, contexto e geometria no host com qemu.
 
-Se quiserem, o doc completo com as medições (incluindo por que Vita3K, Azahar e
-Cemu estão bloqueados) está em `GIOCHI-SYSTEM/docs/emuladores.md`.
+Se quiserem, o doc completo com as medições (incluindo por que Vita3K e Cemu
+estão bloqueados) está em `GIOCHI-SYSTEM/docs/emuladores.md` — o §1.5 descreve
+o build do Azahar em software e o que não foi medido.

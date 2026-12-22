@@ -13163,7 +13163,7 @@ pacotes que precisam de build próprio.
 | ScummVM | buildbot `scummvm_libretro.so` (150 MB) | carrega e roda em software; o que quebrava era `video_context_driver = gl_sdl` vazando para o `glcore` → `GLSL 0.00 is not supported` | **roda** (com r5) |
 | PCSX2 (LRPS2) | buildbot `pcsx2_libretro.so` (11 MB) | carrega; para em `Could not find any valid PS2 BIOS File` (BIOS é conteúdo da Sony); pede `OPENGLES_VERSION` 3.1 — r4 recusa, **r5 aceita** (medido com core-sonda) | **roda com BIOS** (desempenho e extensões GLES não medidos) |
 | Vita3K | buildbot | pede Vulkan ou OpenGL 4.4; o RetroArch é GLES 3.1 sem Vulkan; panvk é experimental e está desligado (§12.103) | **bloqueado** |
-| Azahar (3DS) | não existe no buildbot (404) | sem release Linux aarch64 (só android-arm64, x86_64, macOS, Windows); o fonte com `USING_GLES` pede `OPENGLES3` **3.2** (`citra_libretro.cpp:579-581`) e o panfrost Mesa 24.0.9 entrega **3.1** | **bloqueado** |
+| Azahar (3DS) | não existe no buildbot (404) | sem release Linux aarch64 (só android-arm64, x86_64, macOS, Windows); o fonte com `USING_GLES` pede `OPENGLES3` **3.2** (`citra_libretro.cpp:579-581`) e o panfrost Mesa 24.0.9 entrega **3.1** | **bloqueado em GL; RODA em software** (§12.106) |
 | Cemu | buildbot | `libudev.so.1` ausente; exige Vulkan ou OpenGL 4.5; não há release aarch64 oficial | **bloqueado** |
 | Citra (antigo) | buildbot | pede OpenGL de desktop 4.3; o RetroArch é GLES | **bloqueado** |
 
@@ -13237,8 +13237,8 @@ fallback relativo ao próprio script faz o `--help` funcionar nos dois. E o
 - PCSX2 com BIOS e jogo, e as extensões GLES do panfrost exigidas pelo
   renderizador GL do LRPS2 (`GL_EXT_shader_io_blocks`,
   `glDrawElementsBaseVertex`).
-- Azahar compilado do fonte (o bloqueio medido é ES 3.2 contra GLES 3.1 e a
-  ausência de build Linux aarch64).
+- Azahar compilado do fonte: ver §12.106 — o bloqueio de GL permanece, mas o
+  renderizador de software funciona e foi empacotado.
 
 Entrada de catálogo no `GIOCHI-APP` (release `emuladores-1` e `emuladores.json`)
 depende do repo deles (§2-A): o pedido abriu como
@@ -13248,3 +13248,87 @@ depende do repo deles (§2-A): o pedido abriu como
 com os nomes (`flycast-gles-aarch64-r1.tar.gz`, `scummvm_libretro.so.zip`,
 `pcsx2_libretro.so.zip`, `retroarch-1.22.2-aarch64-r5.tar.gz`) e os `sha256`
 medidos.
+
+### 12.106 Azahar (3DS) sem GPU: o renderizador de software sai do bloqueio do §12.105
+
+O §12.105 fechou o Azahar como bloqueado porque o GL não fecha: o release
+`2128.0-alpha1` não tem Linux aarch64, o `citra` do buildbot pede OpenGL Core
+4.3 e o caminho GLES do fonte pede `RETRO_HW_CONTEXT_OPENGLES3` **3.2** contra
+o **3.1** do panfrost. O que faltava olhar é que o Azahar tem um
+**renderizador de software** de primeira — e é ele que roda aqui.
+
+#### O fonte diz, e o build mediu
+
+| Peça | O que diz |
+| --- | --- |
+| `src/citra_libretro/CMakeLists.txt:72-73` | `USING_GLES` só é definido no Android |
+| `src/citra_libretro/citra_libretro.cpp:578-582` | com `USING_GLES`, pede `OPENGLES3` com `version_major=3, version_minor=2` |
+| `CMakeLists.txt:150` | `ENABLE_SOFTWARE_RENDERER` (default ON onde não é Android) — `GraphicsAPI::Software` |
+| `src/citra_libretro/core_settings.cpp:981` | o valor `"Software"` em `citra_graphics_api` |
+| `src/core/loader/loader.cpp:50-68` | extensões aceitas: `.3ds/.cci/.cxi/.app` (NCSD/NCCH), `.cia` e `.3dsx` |
+
+`scripts/azahar-build.sh` baixa `azahar-unified-source-2128.0-alpha1.tar.xz`
+(43,3 MB, sha256 `eb14904a…`; o tarball "unified-source" traz os submódulos) e
+configura com:
+
+    -DENABLE_LIBRETRO=ON -DENABLE_OPENGL=OFF -DENABLE_VULKAN=OFF
+    -DENABLE_SOFTWARE_RENDERER=ON -DENABLE_LTO=OFF -DENABLE_TESTS=OFF
+    -DCITRA_WARNINGS_AS_ERRORS=OFF -DCITRA_USE_PRECOMPILED_HEADERS=OFF
+
+O `NEEDED` sai só com `libstdc++.so.6 libm.so.6 libmvec.so.1 libgcc_s.so.1
+libc.so.6 ld-linux-aarch64.so.1` — todas no `target/` do X55 (`libmvec`
+inclusive) — e **zero** símbolo `gl*`/`egl*`/`vk*`/`SDL*`/`X11*` indefinido.
+Pacote `out/azahar/azahar-aarch64-r1.tar.gz` (10 380 104 B, sha256
+`d272ded2…`, tar determinístico — compilar de novo dá o mesmo hash), core
+`azahar_libretro.so` de 35,6 MB em `retroarch/cores/`.
+
+Medido no host (`qemu-aarch64-static`, RetroArch 1.22.2 r5, 3DShell.3dsx do
+homebrew `joel16/3DShell`, GPL):
+
+    [Core] Geometry: 400x480, Aspect: 0.833, FPS: 60.00, Sample rate: 32728.00 Hz.
+    [Environ] SET_PIXEL_FORMAT: XRGB8888.
+    Shared Font file missing. Loading open source replacement from memory
+    # frontend mínimo (retro_init / retro_load_game / 60x retro_run):
+    frames=60 max=400x480 pixel_nao_preto=21598
+
+O core substitui a fonte de sistema pela embutida (open source) quando ela
+falta; o `.3dsx` é carregado direto (`FileType::THREEDSX`). O wrapper novo é
+`giochi-3ds` (`--status`, `--instalar [pacote]`, `--jogos`, `--rodar
+<jogo|numero>`, `--log`), com a lógica comum em `core-libretro.sh`; o
+`--instalar` sem argumento aponta o pacote (o buildbot não tem azahar) e o
+`--status` diz em letras que **não usa a GPU** e avisa do `citra_libretro.so`
+do buildbot se ele estiver lá. `giochi-retro --instalar-core azahar` continua
+recusando, agora com o ponteiro para o pacote de software; `--instalar-core
+<tar.gz>` imprime `use: giochi-3ds --rodar <jogo|numero>`.
+
+#### Dois defeitos de shell meus, os dois pegos pela execução
+
+1. **`set -o pipefail` + `grep` sem casamento** na contagem de símbolos
+   GPU: `nm … | awk … | grep -E '^(gl|egl|…)' | wc -l` — com zero casamentos
+   (o caso BOM) o `grep` sai 1, o `pipefail` propaga e o `set -e` mata o
+   script **sem mensagem**, logo depois de imprimir "opções: …". É o §12.53 de
+   novo. Trocado por um `awk` só (`$1 == "U" && $2 ~ /…/ { n++ } END { print
+   n + 0 }`), que sai 0 sempre.
+2. **`strings | grep -q` com `pipefail`**: o `grep -q` fecha o pipe ao achar e o
+   `strings` morre de SIGPIPE (141) → pipeline falha justamente quando a string
+   EXISTE. É o §12.99 (`ppsspp-deps.sh`). Trocado por `awk` que conta
+   `citra_graphics_api`.
+
+O gate do cache (`CMAKE_HOME_DIRECTORY`) é o do PPSSPP (§12.99): o build-dir
+carrega o aparelho (`build-<device>`) e o script limpa se o caminho do fonte no
+cache não é o de agora — container × host não se misturam (§12.40).
+
+#### O que NÃO foi medido
+
+- **Nada no X55** (desconectado nesta data): nem o fps do renderizador de
+  software (é CPU pura — 4× Cortex-A55; a expectativa é lenta em 3D), nem um
+  jogo comercial (o homebrew não tem a carga de um jogo), nem o instalador no
+  aparelho.
+- **Jogos `.cia`/`.3ds` criptografados** — o core recusa ("This ROM is encrypted
+  and must be decrypted before use with Azahar", `citra_libretro.cpp:531`).
+- A entrada no catálogo (`id: "3ds"`, asset com o sha256 acima) foi para o
+  pedido [GIOCHI-APP#14](https://github.com/xtrempkch-droid/GIOCHI-APP/issues/14);
+  os testes `tests/azahar-build.test.mjs` prendem fonte/tag+hash, as flags de
+  software, os gates no artefato, GPL fora da imagem, o fecho do build sem
+  invocar o Azahar e o wrapper `giochi-3ds`.
+

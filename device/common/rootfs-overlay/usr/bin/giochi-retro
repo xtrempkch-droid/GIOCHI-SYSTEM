@@ -634,6 +634,12 @@ instalar_core() {
 $_lista
 FIM
                     echo "       core(s): $(echo "$_lista" | tr '\n' ' ')"
+                    case "$_lista" in
+                        *azahar_libretro.so*)       echo "       use: giochi-3ds --rodar <jogo|numero>" ;;
+                        *flycast_gles_libretro.so*) echo "       use: giochi-dc --rodar <jogo|numero>" ;;
+                        *scummvm_libretro.so*)      echo "       use: giochi-scummvm --rodar <jogo|numero>" ;;
+                        *pcsx2_libretro.so*)        echo "       use: giochi-ps2 --status (precisa de BIOS)" ;;
+                    esac
                 fi
                 return 0 ;;
             *.zip)
@@ -677,9 +683,16 @@ FIM
         cemu)
             aviso "cemu exige Vulkan ou OpenGL 4.5 e libudev (ausente); não há build aarch64 do Cemu"
             return 1 ;;
-        citra|azahar)
-            aviso "3DS: o citra do buildbot pede OpenGL de desktop 4.3; o Azahar pede GLES 3.2"
-            aviso "  (o panfrost entrega 3.1) e não tem build Linux aarch64 — veja docs/emuladores.md"
+        citra)
+            aviso "3DS: o citra do buildbot pede OpenGL de desktop 4.3 — esta imagem é GLES/EGL"
+            aviso "  use o core do Azahar em renderizador de SOFTWARE (./scripts/azahar-build.sh):"
+            aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r1.tar.gz"
+            return 1 ;;
+        azahar)
+            aviso "o buildbot NÃO tem core azahar — o 2128.0-alpha1 não tem binário Linux aarch64"
+            aviso "  e o Azahar pede GLES 3.2 (o panfrost entrega 3.1); o core nosso é de SOFTWARE:"
+            aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r1.tar.gz"
+            aviso "  (o pacote sai de ./scripts/azahar-build.sh; veja docs/emuladores.md)"
             return 1 ;;
     esac
 

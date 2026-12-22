@@ -1,5 +1,5 @@
-// Os wrappers de core libretro: giochi-dc (Flycast GLES3), giochi-scummvm e
-// giochi-ps2 (LRPS2/PCSX2).
+// Os wrappers de core libretro: giochi-dc (Flycast GLES3), giochi-scummvm,
+// giochi-ps2 (LRPS2/PCSX2) e giochi-3ds (Azahar em renderizador de SOFTWARE).
 //
 // Eles existem para que Flycast, ScummVM e PS2 tenham, no aparelho, o mesmo
 // contrato que o `giochi-ds` dá ao Nintendo DS: `--status`, `--instalar`,
@@ -36,8 +36,9 @@ const LIB = path.join(ROOT, "device/common/rootfs-overlay/usr/lib/giochi/core-li
 const DC = path.join(BIN, "giochi-dc");
 const SCUMMVM = path.join(BIN, "giochi-scummvm");
 const PS2 = path.join(BIN, "giochi-ps2");
+const TDS = path.join(BIN, "giochi-3ds");
 
-const WRAPPERS = [DC, SCUMMVM, PS2];
+const WRAPPERS = [DC, SCUMMVM, PS2, TDS];
 
 function elfAarch64() {
   const b = Buffer.alloc(64);
@@ -80,6 +81,7 @@ function bancada({
     writeFileSync(path.join(ra, "cores", soCoreDc), elfAarch64());
     writeFileSync(path.join(ra, "cores/scummvm_libretro.so"), elfAarch64());
     writeFileSync(path.join(ra, "cores/pcsx2_libretro.so"), elfAarch64());
+    writeFileSync(path.join(ra, "cores/azahar_libretro.so"), elfAarch64());
   }
 
   const biosDir = path.join(ra, ".config/retroarch/system/pcsx2/bios");
@@ -97,6 +99,7 @@ function bancada({
     mkdirSync(path.join(games, "bass"), { recursive: true });
     writeFileSync(path.join(games, "bass/sky.dsk"), "dsk");
     writeFileSync(path.join(games, "tekken.iso"), "iso");
+    writeFileSync(path.join(games, "3DShell.3dsx"), "3dsx");
   }
 
   // `giochi-retro` falso: registra argv e sai 0.
@@ -127,7 +130,7 @@ function bancada({
   };
 }
 
-test("os três wrappers existem, são executáveis, usam sentinelas e o --help é curto", () => {
+test("os wrappers existem, são executáveis, usam sentinelas e o --help é curto", () => {
   const lib = readFileSync(LIB, "utf8");
   assert.match(lib, /^#!\/bin\/sh$/m, "a biblioteca tem de rodar no busybox ash");
   for (const script of WRAPPERS) {
@@ -167,6 +170,13 @@ test("--status mostra core, runtime, controle e o que cada sistema exige", () =>
     assert.match(ps.stdout, /core: .*pcsx2_libretro\.so/);
     assert.match(ps.stdout, /BIOS de PS2: presente/);
     assert.match(ps.stdout, /RetroArch r5/);
+
+    const td = b.rodar(TDS, ["--status"]);
+    assert.equal(td.status, 0, td.stderr);
+    assert.match(td.stdout, /core: .*azahar_libretro\.so/);
+    assert.match(td.stdout, /renderizador de SOFTWARE/);
+    assert.match(td.stdout, /GLES 3\.2/);
+    assert.match(td.stdout, /NÃO foi medido|renderizador de SOFTWARE/);
   } finally {
     b.limpar();
   }
@@ -371,6 +381,66 @@ test("--instalar do giochi-dc extrai o pacote GLES3 local e confere o sha256", (
     } finally {
       b2.limpar();
     }
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--status do giochi-3ds avisa que o citra do buildbot não roda aqui", () => {
+  const b = bancada({ comCore: false });
+  try {
+    writeFileSync(path.join(b.ra, "cores/citra_libretro.so"), elfAarch64());
+    const r = b.rodar(TDS, ["--status"]);
+    assert.match(r.stderr, /core: ausente/);
+    assert.match(r.stderr, /citra_libretro\.so do buildbot/);
+    assert.match(r.stderr, /NÃO roda nesta imagem/);
+    assert.match(r.stderr, /OpenGL de desktop 4\.3/);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--jogos e --rodar do giochi-3ds acham o .3dsx e preservam o caminho inteiro", () => {
+  const b = bancada();
+  try {
+    const lista = b.rodar(TDS, ["--jogos"]);
+    assert.equal(lista.status, 0, lista.stderr);
+    assert.match(lista.stdout, /3DShell\.3dsx/);
+    const num = lista.stdout.match(/^\s+(\d+)\s+.*3DShell\.3dsx\s+\(/m)?.[1];
+    assert.ok(num, `o 3dsx não foi numerado:\n${lista.stdout}`);
+
+    const r = b.rodar(TDS, ["--rodar", num]);
+    assert.equal(r.status, 0, r.stderr);
+    const args = readFileSync(b.registro, "utf8").trim().split("\n");
+    assert.equal(args[0], "--rodar");
+    assert.match(args[1], /azahar_libretro\.so$/);
+    assert.equal(args[2], path.join(b.games, "3DShell.3dsx"));
+    assert.equal(args.length, 3, "o caminho virou mais de um argumento: " + args.join(" | "));
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--rodar do giochi-3ds sem core diz o que instalar em vez de chamar o RetroArch", () => {
+  const b = bancada({ comCore: false });
+  try {
+    const r = b.rodar(TDS, ["--rodar", path.join(b.games, "3DShell.3dsx")]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /sem o core azahar_libretro\.so — rode: giochi-3ds --instalar/);
+    assert.ok(!existsSync(b.registro), "chamou o giochi-retro sem core");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar do giochi-3ds sem argumento aponta o pacote do Azahar e não baixa do buildbot", () => {
+  const b = bancada({ comCore: false });
+  try {
+    const r = b.rodar(TDS, ["--instalar"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /não vem do buildbot/);
+    assert.match(r.stderr, /azahar-aarch64-r1\.tar\.gz/);
+    assert.ok(!existsSync(path.join(b.ra, "cores/azahar_libretro.so")));
   } finally {
     b.limpar();
   }

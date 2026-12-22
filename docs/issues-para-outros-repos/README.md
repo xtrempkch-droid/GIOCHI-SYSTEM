@@ -40,7 +40,7 @@ porque é o que se usa para responder lá.
 | `GIOCHI-GAMES` | Regras de engenharia do Giochi para os jogos: entrada, fps e licença | [`REGRAS-GAMES.md`](REGRAS-GAMES.md) | **`#6` aberta** — 26/11/2026, conferida |
 | `GIOCHI-APP` | A rotação passou a ser feita pelo SDL2: a guarda que impede o app de girar duas vezes | [`APP-rotacao-no-toolkit.md`](APP-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
 | `GIOCHI-GAMES` | A rotação passou a ser feita pelo SDL2: os jogos não devem girar, e o aviso da engine virou mentira | [`GAMES-rotacao-no-toolkit.md`](GAMES-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
-| `GIOCHI-APP` | Emuladores novos (Flycast, ScummVM, PS2): catálogo, release e RetroArch r5 | [`APP-emuladores-novos.md`](APP-emuladores-novos.md) | **`#14` aberta** — 22/12/2026, corpo versionado aqui |
+| `GIOCHI-APP` | Emuladores novos (Flycast, ScummVM, PS2, 3DS/Azahar): catálogo, release e RetroArch r5 | [`APP-emuladores-novos.md`](APP-emuladores-novos.md) | **`#14` aberta** — 22/12/2026 (corpo e título atualizados com o Azahar), corpo versionado aqui |
 
 
 ### As regras de engenharia (26/11/2026)
