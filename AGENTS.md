@@ -13145,3 +13145,106 @@ primeira janela, e o defeito morava na segunda. O `KMSDRM_RotEsqueceGL` fecha
 a classe para **qualquer** segundo lancamento, e o teste novo
 (`tests/sdl2-rotacao-kmsdrm.test.mjs`) exige o reset **depois** do
 `SDL_EGL_UnloadLibrary`.
+
+### 12.105 Flycast, PCSX2, ScummVM, Vita3K, Azahar e Cemu: o que roda, o que é bloqueio medido (22/12/2026)
+
+Pedido do dono do projeto: adicionar Flycast, PCSX2, Vita3K, ScummVM e Azahar
+(3DS) — e Cemu "se tiver versão disponível". A matriz completa está em
+[`docs/emuladores.md`](docs/emuladores.md). Todos são apps de terceiros (GPL/MPL,
+§15) e moram em `/user`; o `giochi-system` entrega o runtime, os wrappers e os
+pacotes que precisam de build próprio.
+
+#### A matriz, medida no host (qemu-aarch64-static) e no X55 em 22/12/2026
+
+| Emulador | Core | O que foi medido | Veredito |
+| --- | --- | --- | --- |
+| Flycast | buildbot `flycast_libretro.so` | `NEEDED libgomp.so.1` (ausente); com libgomp emprestado, `Requesting OpenGL context, but RetroArch is compiled against OpenGLES` | **não roda** |
+| Flycast | **GLES3 próprio** (`scripts/flycast-gles-build.sh`) | `[HW] Requesting OpenGLES3 context.`, `Geometry: 640x480 … FPS: 59.83` com Crazy Taxi 2 (reios, sem BIOS); NEEDED só `libGLESv2/libm/libc/ld` | **roda** |
+| ScummVM | buildbot `scummvm_libretro.so` (150 MB) | carrega e roda em software; o que quebrava era `video_context_driver = gl_sdl` vazando para o `glcore` → `GLSL 0.00 is not supported` | **roda** (com r5) |
+| PCSX2 (LRPS2) | buildbot `pcsx2_libretro.so` (11 MB) | carrega; para em `Could not find any valid PS2 BIOS File` (BIOS é conteúdo da Sony); pede `OPENGLES_VERSION` 3.1 — r4 recusa, **r5 aceita** (medido com core-sonda) | **roda com BIOS** (desempenho e extensões GLES não medidos) |
+| Vita3K | buildbot | pede Vulkan ou OpenGL 4.4; o RetroArch é GLES 3.1 sem Vulkan; panvk é experimental e está desligado (§12.103) | **bloqueado** |
+| Azahar (3DS) | não existe no buildbot (404) | sem release Linux aarch64 (só android-arm64, x86_64, macOS, Windows); o fonte com `USING_GLES` pede `OPENGLES3` **3.2** (`citra_libretro.cpp:579-581`) e o panfrost Mesa 24.0.9 entrega **3.1** | **bloqueado** |
+| Cemu | buildbot | `libudev.so.1` ausente; exige Vulkan ou OpenGL 4.5; não há release aarch64 oficial | **bloqueado** |
+| Citra (antigo) | buildbot | pede OpenGL de desktop 4.3; o RetroArch é GLES | **bloqueado** |
+
+#### O Flycast: o mesmo caso do N64 (§12.91), uma camada abaixo
+
+O buildbot compila com GL de desktop **e** com OpenMP (`libgomp`, que a imagem
+não tem). O fonte `libretro/parallel-dc` (ex-`libretro/flycast`, renomeado —
+GitHub responde 301) tem o caminho GLES, mas o bloco `platform=arm64` só passa
+`-DHAVE_OPENGLES -DHAVE_OPENGLES2` (`Makefile:1174-1175`): o `glsm` pede
+`RETRO_HW_CONTEXT_OPENGLES2`. `patches/flycast/0001-gles3-no-arm64.patch`
+acrescenta `-DHAVE_OPENGLES3`; `scripts/flycast-gles-build.sh` compila com
+`platform=arm64 ARCH=aarch64 CC/AS/AR/STRIP` do toolchain (`AS=$CC` porque
+`CC_AS := ${AS}` e o `as` do host é x86_64) e empacota
+`out/flycast/flycast-gles-aarch64-r1.tar.gz` (2,7 MB; core
+`flycast_gles_libretro.so`, 33,5 MB).
+
+O gate do artefato pergunta pela consequência: no build ES2 os três símbolos
+`glUniformBlockBinding`/`glGetActiveUniformBlockiv`/`glGetUniformBlockIndex`
+**não** são dinâmicos (o glsm os resolve por ponteiro); no ES3 ficam UND
+(medido: ES2 = 0, ES3 = 3). NEEDED é conferida sem `libGL`, sem `libgomp` e uma
+por diretório (§12.34).
+
+#### O RetroArch r5: ES 3.1 e o `gl_sdl` que vazava
+
+Duas mudanças em `scripts/retroarch-build.sh` (`RA_PKG_REV` = `r5`):
+
+1. **`--enable-opengles3_1`**: o LRPS2 pede `RETRO_HW_CONTEXT_OPENGLES_VERSION`
+   3.1 e o `runloop.c` o recusa sem `HAVE_OPENGLES3_1` (`Requesting OpenGLES3.1
+   context, but RetroArch is compiled against a lesser version. Cannot use HW
+   context.`), caindo no software. Medido com um core-sonda: r4 recusa, r5
+   responde `Requesting OpenGLES3.1 context.`. (O LRPS2 só pede o contexto
+   depois de achar a BIOS — por isso a sonda.)
+2. **`video_context_driver = ""` no cfg do sistema**: o RetroArch regrava o cfg
+   do usuário no exit, e um cartão do launcher (overlay `gl` + `gl_sdl` para
+   girar) deixa `video_context_driver = "gl_sdl"` lá. O `video_driver = glcore`
+   do nosso cfg vencia, o contexto não — e `glcore` + `gl_sdl` morre em
+   `GLSL 0.00 is not supported`. O overlay aplicado depois (`--appendconfig
+   "$CFG|$OVERLAY"`) continua vencendo.
+
+O `giochi-retro --status` passou a acusar cfg sem a chave (ou com valor não
+vazio), e `--cores` a escreve vazia — conserta um runtime r4 sem reinstalar.
+
+#### No aparelho: `giochi-retro --instalar-core` e três wrappers
+
+- `giochi-retro --instalar-core <nome|zip|tar.gz>`: baixa do buildbot aarch64,
+  confere ELF64/aarch64 e NEEDED com `ldd` (core que não carrega é pior que
+  ausente, §12.15), ou extrai um pacote local; **recusa nomeadamente** `flycast`
+  (buildbot), `vita3k`, `cemu`, `citra` e `azahar`, com o motivo medido.
+- `giochi-dc`, `giochi-scummvm`, `giochi-ps2`: `--status`, `--instalar`,
+  `--jogos`, `--rodar <jogo|numero>`, `--log`, com a lógica comum em
+  `usr/lib/giochi/core-libretro.sh` (uma cópia só, §12.49). O `--rodar` delega
+  ao `giochi-retro --rodar` (DRM, log, órfão, `SDL_GAMECONTROLLERCONFIG` num
+  lugar só) e o `--rodar <numero>` usa a mesma listagem do `--jogos` (§12.94).
+  O `giochi-ps2 --rodar` recusa abrir sem BIOS em
+  `/user/retroarch/.config/retroarch/system/pcsx2/bios`.
+
+A armadilha de teste que valeu: os wrappers carregam a biblioteca por caminho
+absoluto (`/usr/lib/giochi/core-libretro.sh`) no aparelho, mas o teste de
+`--help` do `tests/help-sentinels.test.mjs` roda no host sem esse caminho — o
+fallback relativo ao próprio script faz o `--help` funcionar nos dois. E o
+`tests/emuladores-libretro.test.mjs` prende o caminho com espaço
+(`Crazy Taxi 2 (USA).gdi`) chegando **inteiro** ao `giochi-retro` — a lição do
+`for in $(...)` do PPSSPP (§12.101).
+
+#### O que NÃO foi medido
+
+- Nada rodou no aparelho nesta data: o X55 estava desconectado (sem bateria,
+  desliga sob carga). As medições de core são do host com qemu (carregamento,
+  contexto, geometria); o ScummVM no aparelho é da medição anterior.
+- Desempenho (fps) no RK3566 de qualquer um dos três que rodam.
+- PCSX2 com BIOS e jogo, e as extensões GLES do panfrost exigidas pelo
+  renderizador GL do LRPS2 (`GL_EXT_shader_io_blocks`,
+  `glDrawElementsBaseVertex`).
+- Azahar compilado do fonte (o bloqueio medido é ES 3.2 contra GLES 3.1 e a
+  ausência de build Linux aarch64).
+
+Entrada de catálogo no `GIOCHI-APP` (release `emuladores-1` e `emuladores.json`)
+depende do repo deles (§2-A): o pedido abriu como
+[`GIOCHI-APP#14`](https://github.com/xtrempkch-droid/GIOCHI-APP/issues/14) em
+22/12/2026, corpo versionado em
+[`docs/issues-para-outros-repos/APP-emuladores-novos.md`](docs/issues-para-outros-repos/APP-emuladores-novos.md),
+com os nomes (`flycast-gles-aarch64-r1.tar.gz`, `scummvm_libretro.so.zip`,
+`pcsx2_libretro.so.zip`, `retroarch-1.22.2-aarch64-r5.tar.gz`) e os `sha256`
+medidos.

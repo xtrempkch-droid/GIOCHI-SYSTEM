@@ -1,0 +1,114 @@
+#!/bin/sh
+# ============================================================
+# giochi-ps2 — PlayStation 2 pelo core LRPS2/PCSX2 (terceiro em /user)
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-ps2 --status               # core, runtime e BIOS do PS2
+#   giochi-ps2 --instalar             # baixa o core pcsx2 do buildbot aarch64
+#   giochi-ps2 --jogos                # .iso/.chd/.m3u/.cue/.img/.elf
+#   giochi-ps2 --rodar <jogo|numero>  # abre o jogo (precisa de BIOS)
+#   giochi-ps2 --log [--seguir]       # a última execução
+# giochi-system:help:end
+#
+# ## O que foi medido no X55 (22/12/2026, docs/emuladores.md)
+#
+# - o core `pcsx2_libretro.so` do buildbot (LRPS2, 11 MB) não pede nenhuma
+#   biblioteca que a imagem não tenha (NEEDED: libm, libc, loader);
+# - ele exige uma **BIOS de PS2** em
+#     <HOME>/.config/retroarch/system/pcsx2/bios
+#   sem ela para em `Could not find any valid PS2 BIOS File in "..."` — a BIOS
+#   é conteúdo da Sony e NÃO vem na imagem: é dump de quem joga;
+# - o renderizador OpenGL do LRPS2 pede contexto OpenGL ES **3.1** versionado
+#   (`RETRO_HW_CONTEXT_OPENGLES_VERSION` 3.1). O RetroArch r4 recusa:
+#     [ERROR] [HW] Requesting OpenGLES3.1 context, but RetroArch is compiled
+#             against a lesser version. Cannot use HW context.
+#   e o core cai no renderizador de software. O r5 é compilado com
+#   `--enable-opengles3_1` e aceita:
+#     [INFO] [HW] Requesting OpenGLES3.1 context.
+#   (medido com um core-sonda, porque o LRPS2 só pede o contexto depois de
+#   achar a BIOS). Se o panfrost não tiver as extensões que o GLES do LRPS2
+#   exige (`GL_EXT_shader_io_blocks`, `glDrawElementsBaseVertex`), o core
+#   registra o motivo e usa o software — não é um default silencioso.
+#
+# Licença: GPL-3.0-or-later — mora em /user, fora da imagem (§15).
+
+EMU_CMD="giochi-ps2"
+EMU_TITULO="PlayStation 2 (core LRPS2/PCSX2 sobre o RetroArch)"
+EMU_CORE="pcsx2_libretro.so"
+EMU_ORIGEM="buildbot"
+EMU_BUILDBOT="pcsx2"
+EMU_PACOTE=""
+EMU_JOGOS_DIRS="/user/games /user/roms/ps2"
+
+# A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório
+# (testes no host) o mesmo caminho é relativo a este script; o fallback evita
+# que o `--help` do rootfs dependa de o /usr/lib do aparelho existir.
+if [ -r "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}" ]; then
+    . "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}"
+else
+    _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    . "$_dir/../lib/giochi/core-libretro.sh"
+fi
+
+bios_dir() { printf '%s\n' "$RA_DIR/.config/retroarch/system/pcsx2/bios"; }
+
+bios_presente() {
+    _bd=$(bios_dir)
+    [ -d "$_bd" ] || return 1
+    for _b in "$_bd"/*; do
+        [ -f "$_b" ] && return 0
+    done
+    return 1
+}
+
+listar_candidatos() {
+    _exts="iso chd m3u cue img elf"
+    for _d in $JOGOS_DIRS; do
+        [ -d "$_d" ] || continue
+        for _sub in "$_d"/*/; do
+            [ -d "$_sub" ] || continue
+            for _ext in $_exts; do
+                for _f in "$_sub"*."$_ext"; do
+                    [ -f "$_f" ] || continue
+                    printf '%s\n' "$_f"
+                done
+            done
+        done
+        for _ext in $_exts; do
+            for _f in "$_d"/*."$_ext"; do
+                [ -f "$_f" ] || continue
+                printf '%s\n' "$_f"
+            done
+        done
+    done
+}
+
+status_extra() {
+    _bd=$(bios_dir)
+    if bios_presente; then
+        ok "BIOS de PS2: presente em $_bd"
+    else
+        aviso "BIOS de PS2: AUSENTE em $_bd"
+        aviso "  sem ela o core para em 'Could not find any valid PS2 BIOS File'"
+        aviso "  copie um dump legal do seu PS2 (SCPH-*.bin etc.) para essa pasta"
+        aviso "  (a BIOS não vem na imagem: é conteúdo da Sony)"
+    fi
+    echo "  info: o renderizador GLES do LRPS2 exige o RetroArch r5 (ES 3.1)"
+}
+
+antes_rodar() {
+    bios_presente && return 0
+    aviso "sem BIOS de PS2 em $(bios_dir) — o core não abre nenhum jogo sem ela"
+    aviso "  veja: $EMU_CMD --status"
+    return 1
+}
+
+pos_instalar() {
+    echo "  BIOS: copie um dump legal (SCPH-*.bin) para $(bios_dir)"
+    echo "        — não vem na imagem: é conteúdo da Sony"
+    echo "  renderizador: use o RetroArch r5 (aceita o contexto OpenGL ES 3.1 do LRPS2)"
+    echo "  jogos: .iso/.chd/.cue/.m3u em /user/games — veja: $EMU_CMD --jogos"
+}
+
+emu_main "$@"

@@ -1,0 +1,14 @@
+--- a/Makefile
++++ b/Makefile
+@@ -419,6 +419,11 @@
+ 	LIBS += -lrt
+ 	ARM_FLOAT_ABI_HARD = 0
+ 	FORCE_GLES = 1
++	# Giochi System: o GLES3 e' o caminho que o nosso RetroArch (GLES, sem GL
++	# de desktop) aceita. Sem esta flag o Makefile compila o modo ES2
++	# (-DHAVE_OPENGLES -DHAVE_OPENGLES2), o glsm pede RETRO_HW_CONTEXT_OPENGLES2,
++	# e o renderizador perde o caminho ES3 (UBO de profundidade, etc.).
++	CORE_DEFINES += -DHAVE_OPENGLES3
+ 	SINGLE_PREC_FLAGS = 1
+ 	CPUFLAGS += -DTARGET_LINUX_ARMv8 -frename-registers
+ 	CFLAGS += $(CPUFLAGS)

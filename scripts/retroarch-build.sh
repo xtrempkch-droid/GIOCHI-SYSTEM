@@ -40,6 +40,10 @@
 #                                     lê /dev/input/event* (o controle virtual
 #                                     do §29 é um nó evdev comum)
 #   --enable-egl --enable-opengles3   o caminho de vídeo do Panfrost (§12.51)
+#   --enable-opengles3_1              o pedido do LRPS2 (`OPENGLES_VERSION`
+#                                    3.1) é ES_VERSION, e sem HAVE_OPENGLES3_1
+#                                    o runloop.c o RECUSA e o core cai no
+#                                    renderizador de SOFTWARE (medido)
 #   --enable-alsa                     o card rk817 (§12.68)
 #   --enable-sdl2                     o SDL2 do sistema serve; sem ele, o input
 #                                     e o áudio ficam só no linuxraw/OSS
@@ -204,7 +208,7 @@ cd RetroArch-$RA_VERSION
 ./configure --host=aarch64-buildroot-linux-gnu --prefix=/usr \\
   --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg --disable-qt \\
   --disable-vulkan --disable-jack --disable-udev \\
-  --enable-egl --enable-opengles --enable-opengles3 --enable-alsa --enable-sdl2 \\
+  --enable-egl --enable-opengles --enable-opengles3 --enable-opengles3_1 --enable-alsa --enable-sdl2 \\
   > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
 make -j\"\$(nproc)\" > build.log 2>&1 || { tail -40 build.log; exit 1; }
 cp retroarch /repo/out/retroarch/retroarch
@@ -223,7 +227,7 @@ else
     ./configure --host=aarch64-buildroot-linux-gnu --prefix=/usr \
       --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg --disable-qt \
       --disable-vulkan --disable-jack --disable-udev \
-      --enable-egl --enable-opengles --enable-opengles3 --enable-alsa --enable-sdl2 \
+      --enable-egl --enable-opengles --enable-opengles3 --enable-opengles3_1 --enable-alsa --enable-sdl2 \
       > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
     make -j"$(nproc)" > build.log 2>&1 || { tail -40 build.log; exit 1; }
     cp retroarch "$OUT/retroarch"
@@ -298,8 +302,11 @@ fi
 # existe neste build), e corrigir o arquivo por dentro mantendo o nome daria
 # dois pacotes diferentes com o mesmo hash publicado — a mesma classe do
 # `buildroot.sha256`. `r3` = o cfg com `glcore`; `r4` = os caminhos em /user e
-# a URL do buildbot (sem ela o Core Downloader não tem para onde ir).
-RA_PKG_REV="${GIOCHI_RETROARCH_PKG_REV:-r4}"
+# a URL do buildbot (sem ela o Core Downloader não tem para onde ir);
+# `r5` = `video_context_driver = ""` no cfg E `--enable-opengles3_1` no build
+# (o LRPS2 pede OpenGL ES 3.1 versionado, e sem o HAVE_OPENGLES3_1 o
+# runloop.c recusa o contexto e o core cai no renderizador de SOFTWARE).
+RA_PKG_REV="${GIOCHI_RETROARCH_PKG_REV:-r5}"
 PKG="$OUT/retroarch-$RA_VERSION-aarch64"
 rm -rf "$PKG"
 mkdir -p "$PKG/retroarch/bin"
@@ -347,6 +354,24 @@ input_joypad_driver = "sdl2"
 # que usa EGL+KMS aqui é o **`glcore`** — é ele que a inicialização escolhe, e
 # é ele que a medição de rotação abaixo usou.
 video_driver = "glcore"
+
+# ## video_context_driver = "" — o override do driver de vídeo não pode herdar
+#
+# Medido no X55 em 22/12/2026, com um core (ScummVM) rodando pelo
+# `giochi-retro --rodar`: o RetroArch abre e falha no shader com
+# `GLSL 0.00 is not supported` → `Cannot open video driver. Exiting...`.
+#
+# A causa é a combinação que o cfg do USUÁRIO guarda quando um app roda com
+# `--appendconfig` (o overlay do launcher usa `gl` + `gl_sdl`, para girar):
+#
+#   cfg do usuário: video_driver = "gl"   video_context_driver = "gl_sdl"
+#   este arquivo:   video_driver = "glcore"  (e o contexto ficava gl_sdl)
+#
+# Ou seja: o `video_driver = glcore` venceria, mas o `video_context_driver`
+# não — e `glcore` + `gl_sdl` falha (docs/retroarch.md §5-A). Pôr a chave
+# VAZIA aqui faz o `glcore` usar o contexto EGL/`kms` padrão; um overlay que
+# queira `gl` + `gl_sdl` continua vencendo, porque é aplicado DEPOIS.
+video_context_driver = ""
 
 # ## video_rotation NÃO gira nesta pilha (medido)
 #
@@ -440,8 +465,8 @@ RetroArch $RA_VERSION (aarch64, Buildroot, GCC $GCC_VER )
 Compilado contra o sysroot do Giochi System ($DEVICE).
 configure: --disable-x11 --disable-wayland --disable-pulse --disable-ffmpeg
            --disable-qt --disable-vulkan --disable-jack --disable-udev
-           --enable-egl --enable-opengles --enable-opengles3 --enable-alsa
-           --enable-sdl2
+           --enable-egl --enable-opengles --enable-opengles3 --enable-opengles3_1
+           --enable-alsa --enable-sdl2
 Fonte: $RA_URL
 sha256 da fonte: $RA_SOURCE_SHA256
 Licença: GPL-3.0 (COPYING ao lado). Binário sem modificação; fonte na URL acima.

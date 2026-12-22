@@ -96,3 +96,5 @@ import "./portmaster-runtime.test.mjs";
 import "./retroarch-runtime.test.mjs";
 import "./panvk.test.mjs";
 import "./giochi-net.test.mjs";
+import "./flycast-gles.test.mjs";
+import "./emuladores-libretro.test.mjs";

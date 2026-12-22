@@ -59,6 +59,11 @@
   caminho por absoluto. O build oficial aarch64 é de desktop (16 libs ausentes);
   `scripts/retroarch-build.sh` compila contra o sysroot do Buildroot, com
   `KMS: yes` e sem X11/Wayland/Pulse.
+- [Emuladores por core libretro](emuladores.md) — Flycast, ScummVM e PCSX2
+  (o que roda, o que falta: BIOS do PS2) e os bloqueios medidos de Vita3K,
+  Azahar (3DS) e Cemu. Inclui o RetroArch r5 (`--enable-opengles3_1` e
+  `video_context_driver = ""`), o core Flycast GLES3 próprio e os wrappers
+  `giochi-dc`, `giochi-scummvm`, `giochi-ps2`.
 - [Driver de GPU: a decisão](gpu-drivers.md) — o que acontece se o panfrost
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e

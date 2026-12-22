@@ -464,7 +464,8 @@ https://buildbot.libretro.com/nightly/linux/arm64/latest/                       
 | sem rota default | nada baixa, de servidor nenhum | `giochi-net --wifi` ou `--usb` |
 | cores em `~/.config` (rootfs) | baixa e **some ao regravar a imagem** | `giochi-retro --cores` |
 
-O pacote `-r4` já nasce com a URL e com os diretórios em `/user`:
+O pacote `-r4` já nasce com a URL e com os diretórios em `/user` (o `-r5` acrescenta
+`video_context_driver = ""`, §11):
 
 ```text
 core_updater_buildbot_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"
@@ -620,3 +621,17 @@ da imagem (GPL, §15).
 - **O orfão segurando o DRM** apareceu de novo: um RetroArch que sobreviveu a um
   `kill -9` do wrapper fez a execução seguinte falhar com `Cannot open video
   driver`. É a razão de o `--rodar` nomear os PIDs antes de lançar (§12.78).
+
+## 11. Pacote r5: `--enable-opengles3_1` e `video_context_driver = ""` (22/12/2026)
+
+Dois defeitos medidos ao adicionar ScummVM e PCSX2 (a matriz completa está em
+[`docs/emuladores.md`](emuladores.md)):
+
+| Defeito | Medição | Correção no `retroarch-build.sh` |
+| --- | --- | --- |
+| LRPS2 pede `RETRO_HW_CONTEXT_OPENGLES_VERSION` 3.1; o r4 recusa | `[ERROR] [HW] Requesting OpenGLES3.1 context, but RetroArch is compiled against a lesser version. Cannot use HW context.` → o core cai no software | `--enable-opengles3_1` (medido com um core-sonda: r5 responde `Requesting OpenGLES3.1 context.`) |
+| `video_context_driver = "gl_sdl"` do cfg do **usuário** vaza para o `glcore` | ScummVM morre em `GLSL 0.00 is not supported` → `Cannot open video driver. Exiting...` | `video_context_driver = ""` no cfg do sistema; o overlay `gl` + `gl_sdl` dos cartões continua vencendo (é aplicado depois, `--appendconfig "$CFG\|$OVERLAY"`) |
+
+O `giochi-retro --status` passou a acusar cfg sem a chave (`--cores` a escreve
+vazia e conserta sem reinstalar) e o `--rodar` exporta
+`LD_LIBRARY_PATH=$RA_DIR/lib` quando a pasta existe.

@@ -1,0 +1,96 @@
+#!/bin/sh
+# ============================================================
+# giochi-dc — Dreamcast pelo core Flycast GLES3 (app de terceiros em /user)
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-dc --status               # o core e o runtime estão lá?
+#   giochi-dc --instalar [pacote]    # instala o flycast_gles (tar.gz GLES3)
+#   giochi-dc --jogos                # .gdi/.cue/.chd/.cdi/.m3u em /user/games
+#   giochi-dc --rodar <jogo|numero>  # abre o jogo
+#   giochi-dc --log [--seguir]       # a última execução
+# giochi-system:help:end
+#
+# ## Por que o core é próprio (GLES3) e não o do buildbot
+#
+# Medido no X55 em 22/12/2026 (`docs/emuladores.md`):
+#
+#   flycast_libretro.so (buildbot)  ->  precisa de libgomp.so.1 (ausente) e,
+#                                       carregado, pede OpenGL de DESKTOP:
+#                                       "Requesting OpenGL context, but
+#                                        RetroArch is compiled against
+#                                        OpenGLES."
+#
+# O mesmo fonte (libretro/parallel-dc, ex-libretro/flycast) compilado com
+# `-DHAVE_OPENGLES3` (patches/flycast/) pede contexto OpenGLES3, que o
+# RetroArch r5 aceita, e não liga libGL nem libgomp. O pacote sai de
+# `scripts/flycast-gles-build.sh` (GPL-2.0, por isso mora em /user — §15).
+#
+# O `--rodar` delega ao `giochi-retro --rodar`, que trata DRM exclusivo, log
+# com flush, órfão e o mapa do controle.
+#
+# O que este script NÃO faz:
+# - não vai na imagem: o Flycast é GPL-2.0 (§15);
+# - não baixa o buildbot: aquele core não abre nesta imagem (o `--instalar`
+#   sem argumento diz onde está o pacote GLES3).
+
+EMU_CMD="giochi-dc"
+EMU_TITULO="Dreamcast (core Flycast GLES3 sobre o RetroArch)"
+EMU_CORE="flycast_gles_libretro.so"
+EMU_ORIGEM="pacote"
+EMU_PACOTE="flycast-gles-aarch64-r1.tar.gz"
+EMU_JOGOS_DIRS="/user/games /user/roms/dreamcast /user/roms/dc"
+
+# A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório
+# (testes no host) o mesmo caminho é relativo a este script; o fallback evita
+# que o `--help` do rootfs dependa de o /usr/lib do aparelho existir.
+if [ -r "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}" ]; then
+    . "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}"
+else
+    _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    . "$_dir/../lib/giochi/core-libretro.sh"
+fi
+
+listar_candidatos() {
+    _exts="gdi cdi chd m3u cue"
+    for _d in $JOGOS_DIRS; do
+        [ -d "$_d" ] || continue
+        # Um nível abaixo: o layout do pack é /user/games/<Jogo>/<Jogo>.gdi,
+        # com os tracks .bin ao lado.
+        for _sub in "$_d"/*/; do
+            [ -d "$_sub" ] || continue
+            for _ext in $_exts; do
+                for _f in "$_sub"*."$_ext"; do
+                    [ -f "$_f" ] || continue
+                    printf '%s\n' "$_f"
+                done
+            done
+        done
+        for _ext in $_exts; do
+            for _f in "$_d"/*."$_ext"; do
+                [ -f "$_f" ] || continue
+                printf '%s\n' "$_f"
+            done
+        done
+    done
+}
+
+status_extra() {
+    if [ ! -f "$CORE" ] && [ -f "$CORES/flycast_libretro.so" ]; then
+        aviso "há o flycast_libretro.so do buildbot em $CORES — ele NÃO roda nesta imagem"
+        aviso "  (GL de desktop + libgomp.so.1 ausente); use o flycast_gles_libretro.so"
+    fi
+    if [ -f "$RA_DIR/.config/retroarch/system/dc/dc_boot.bin" ]; then
+        ok "BIOS: presente (dc_boot.bin)"
+    else
+        echo "  info BIOS: ausente — o core usa o HLE (reios), medido com Crazy Taxi 2"
+        echo "             opcional: $RA_DIR/.config/retroarch/system/dc/dc_boot.bin"
+    fi
+}
+
+pos_instalar() {
+    echo "  jogos: .gdi (com os .bin ao lado), .cue, .chd, .cdi ou .m3u em /user/games"
+    echo "         veja: $EMU_CMD --jogos"
+}
+
+emu_main "$@"

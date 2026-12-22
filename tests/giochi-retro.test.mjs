@@ -32,6 +32,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -89,6 +90,10 @@ function bancada({ padsSemVirtual = false, cfgExtra = "", comRuntime = true, aBt
     'input_driver = "sdl2"',
     'input_joypad_driver = "sdl2"',
     'video_driver = "glcore"',
+    // O r5 fixa o contexto vazio: o cfg do usuário guarda `gl_sdl` quando um
+    // cartão do launcher abriu (overlay gl+gl_sdl), e o glcore o herdava —
+    // `GLSL 0.00 is not supported` → o core não abre (§12.104).
+    'video_context_driver = ""',
     `libretro_directory = "${path.join(ra, "cores")}"`,
     'core_updater_buildbot_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"',
     'menu_driver = "rgui"',
@@ -130,6 +135,11 @@ function bancada({ padsSemVirtual = false, cfgExtra = "", comRuntime = true, aBt
     rodarComPorts: (args, ports) =>
       spawnSync("sh", [RETRO, ...args], {
         env: { ...env, GIOCHI_PORTS_DIR: ports },
+        encoding: "utf8",
+      }),
+    rodarComUser: (args, userDir) =>
+      spawnSync("sh", [RETRO, ...args], {
+        env: { ...env, GIOCHI_USER_DIR: userDir },
         encoding: "utf8",
       }),
     cfgTexto: () => readFileSync(cfg, "utf8"),
@@ -549,6 +559,174 @@ test("--cores e --menu escrevem as chaves sem duplicar", () => {
     assert.equal(b.rodar(["--menu", "ozone"]).status, 1);
     assert.equal(b.rodar(["--menu", "rgui"]).status, 0);
     assert.match(b.cfgTexto(), /^menu_driver = "rgui"$/m);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--status recusa cfg sem video_context_driver — o gl_sdl do usuário vaza para o glcore", () => {
+  // Medido no X55 em 22/12/2026 com o core ScummVM: o RetroArch abria e morria
+  // em `GLSL 0.00 is not supported` → `Cannot open video driver. Exiting...`.
+  // O cfg do usuário (que o RetroArch regrava no exit) tinha `video_driver =
+  // gl` + `video_context_driver = gl_sdl`, gravados quando um cartão do
+  // launcher abriu com o overlay gl+gl_sdl. O `video_driver = glcore` do
+  // nosso cfg vencia, mas o contexto não — e glcore + gl_sdl não abre.
+  const b = bancada({ aBtn: "0", cfgExtra: 'input_player1_joypad_index = "1"' });
+  try {
+    const sem = b.cfgTexto()
+      .split("\n")
+      .filter((l) => !l.startsWith("video_context_driver"))
+      .join("\n");
+    writeFileSync(b.cfg, sem);
+    const r = b.rodar(["--status"]);
+    assert.equal(r.status, 1, "cfg sem a chave não pode passar por pronto");
+    assert.match(r.stderr, /cfg sem video_context_driver/);
+    assert.match(r.stderr, /GLSL 0\.00/, "a consequência medida tem de estar na mensagem");
+    assert.match(r.stderr, /giochi-retro --cores/, "e o comando que conserta");
+
+    // O conserto é o --cores: ele escreve a chave vazia (idempotente) e o
+    // status volta a passar — sem reinstalar o runtime.
+    assert.equal(b.rodar(["--cores"]).status, 0);
+    assert.match(b.cfgTexto(), /^video_context_driver = ""$/m);
+    const r2 = b.rodar(["--status"]);
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    assert.match(r2.stdout, /video_context_driver vazio/);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--status recusa video_context_driver não vazio no cfg do sistema", () => {
+  const b = bancada({ cfgExtra: 'video_context_driver = "gl_sdl"' });
+  try {
+    const r = b.rodar(["--status"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /video_context_driver = 'gl_sdl'/);
+    assert.match(r.stderr, /corrija com: giochi-retro --cores/);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar-core recusa os cores que esta imagem NÃO consegue rodar, e diz por quê", () => {
+  // Cada recusa é uma medição (docs/emuladores.md): baixar o core e deixá-lo
+  // no lugar "verde" faria o aparelho mostrar o arquivo e o jogo não abrir
+  // (§12.15). Nenhum deles pode deixar `.so` em cores/.
+  const b = bancada();
+  try {
+    const casos = [
+      ["flycast", /GL de desktop/],
+      ["vita3k", /Vulkan ou OpenGL 4\.4/],
+      ["cemu", /Vulkan ou OpenGL 4\.5/],
+      ["citra", /OpenGL de desktop 4\.3|3DS/],
+      ["azahar", /GLES 3\.2|3DS/],
+    ];
+    for (const [nome, motivo] of casos) {
+      const r = b.rodar(["--instalar-core", nome]);
+      assert.equal(r.status, 1, `${nome} devia recusar (stdout: ${r.stdout})`);
+      assert.match(r.stderr, motivo, `${nome}: ${r.stderr}`);
+      assert.ok(
+        !existsSync(path.join(b.ra, "cores", `${nome}_libretro.so`)),
+        `${nome}: deixou arquivo em cores/ depois de recusar`,
+      );
+    }
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar-core extrai um .tar.gz local, confere sha256 e recusa hash trocado", () => {
+  const b = bancada();
+  try {
+    // ELF64 aarch64 mínimo: byte 4 = EI_CLASS (02), e_machine no 18 (b7 00).
+    const elf = Buffer.alloc(64);
+    elf.write("\x7fELF", 0, "latin1");
+    elf[4] = 2;
+    elf[18] = 0xb7;
+    elf[19] = 0x00;
+
+    const pkg = path.join(b.raiz, "pkg");
+    mkdirSync(path.join(pkg, "retroarch/cores"), { recursive: true });
+    writeFileSync(path.join(pkg, "retroarch/cores/flycast_gles_libretro.so"), elf);
+
+    const tgz = path.join(b.raiz, "flycast-gles-aarch64-r1.tar.gz");
+    const tar = spawnSync("tar", ["czf", tgz, "-C", pkg, "retroarch"], { encoding: "utf8" });
+    assert.equal(tar.status, 0, tar.stderr);
+
+    const sha = createHash("sha256").update(readFileSync(tgz)).digest("hex");
+    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r1.tar.gz\n`);
+
+    // hash trocado: recusa antes de extrair
+    writeFileSync(`${tgz}.sha256`, `${"0".repeat(64)}  flycast-gles-aarch64-r1.tar.gz\n`);
+    const rErr = b.rodarComUser(["--instalar-core", tgz], b.raiz);
+    assert.equal(rErr.status, 1);
+    assert.match(rErr.stderr, /sha256 NÃO confere/);
+    assert.ok(!existsSync(path.join(b.raiz, "retroarch/cores/flycast_gles_libretro.so")));
+
+    // hash certo: extrai em GIOCHI_USER_DIR (o /user do teste)
+    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r1.tar.gz\n`);
+    const rOk = b.rodarComUser(["--instalar-core", tgz], b.raiz);
+    assert.equal(rOk.status, 0, rOk.stderr + rOk.stdout);
+    assert.match(rOk.stdout, /sha256 confere/);
+    assert.ok(existsSync(path.join(b.raiz, "retroarch/cores/flycast_gles_libretro.so")));
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar-core extrai um .zip local em cores/", () => {
+  const b = bancada();
+  try {
+    const elf = Buffer.alloc(64);
+    elf.write("\x7fELF", 0, "latin1");
+    elf[4] = 2;
+    elf[18] = 0xb7;
+    elf[19] = 0x00;
+    const dir = path.join(b.raiz, "zipdir");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "scummvm_libretro.so"), elf);
+    const zip = path.join(b.raiz, "scummvm_libretro.so.zip");
+    const z = spawnSync("zip", ["-q", zip, "scummvm_libretro.so"], { cwd: dir, encoding: "utf8" });
+    assert.equal(z.status, 0, z.stderr);
+
+    const r = b.rodar(["--instalar-core", zip]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.ok(existsSync(path.join(b.ra, "cores/scummvm_libretro.so")));
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar-core recusa core com biblioteca AUSENTE (ELF presente não é core que carrega)", () => {
+  const b = bancada();
+  try {
+    const elf = Buffer.alloc(64);
+    elf.write("\x7fELF", 0, "latin1");
+    elf[4] = 2;
+    elf[18] = 0xb7;
+    elf[19] = 0x00;
+    const dir = path.join(b.raiz, "zipdir");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "flycast_libretro.so"), elf);
+    const zip = path.join(b.raiz, "flycast_libretro.so.zip");
+    const z = spawnSync("zip", ["-q", zip, "flycast_libretro.so"], { cwd: dir, encoding: "utf8" });
+    assert.equal(z.status, 0, z.stderr);
+
+    // `ldd` falso respondendo o mesmo que o do aparelho respondia para o core
+    // do buildbot: libgomp.so.1 => not found.
+    const fakebin = path.join(b.raiz, "fakebin");
+    mkdirSync(fakebin, { recursive: true });
+    writeFileSync(path.join(fakebin, "ldd"),
+      "#!/bin/sh\necho '\tlibgomp.so.1 => not found'\nexit 0\n");
+    chmodSync(path.join(fakebin, "ldd"), 0o755);
+
+    const r = spawnSync("sh", [RETRO, "--instalar-core", zip], {
+      encoding: "utf8",
+      env: { ...b.env(), PATH: fakebin + ":" + b.env().PATH },
+    });
+    assert.equal(r.status, 1, "faltou biblioteca e o instalador passou");
+    assert.match(r.stderr, /AUSENTE\(S\): libgomp\.so\.1/);
+    assert.match(r.stderr, /é pior que ausente/);
   } finally {
     b.limpar();
   }

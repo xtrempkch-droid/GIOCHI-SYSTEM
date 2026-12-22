@@ -1,0 +1,87 @@
+#!/bin/sh
+# ============================================================
+# giochi-scummvm — ScummVM pelo core libretro (app de terceiros em /user)
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-scummvm --status               # o core e o runtime estão lá?
+#   giochi-scummvm --instalar             # baixa o core do buildbot aarch64
+#   giochi-scummvm --jogos                # pastas com jogos e arquivos .scummvm
+#   giochi-scummvm --rodar <jogo|numero>  # abre o jogo (pasta ou .scummvm)
+#   giochi-scummvm --log [--seguir]       # a última execução
+# giochi-system:help:end
+#
+# ## Por que o core do buildbot serve (e precisa do RetroArch r5)
+#
+# Medido no X55 em 22/12/2026 (`docs/emuladores.md`):
+#
+# - o core `scummvm_libretro.so` (150 MB) pede contexto OpenGL de desktop; o
+#   RetroArch (GLES) recusa e o próprio core cai no renderizador de software
+#   — abre, desenha e toca;
+# - o que NÃO funcionava era o cfg: o RetroArch herdava `video_context_driver =
+#   "gl_sdl"` do cfg do usuário (gravado quando um cartão do launcher abriu com
+#   `gl` + `gl_sdl`) e falhava com `GLSL 0.00 is not supported` → `Cannot open
+#   video driver. Exiting...`. O r5 fixa `video_context_driver = ""` no cfg do
+#   sistema, e o `giochi-retro --status` agora acusa cfg antigo.
+#
+# Jogos: o core aceita a PASTA com os dados (ex.: /user/games/bass) ou um
+# arquivo `.scummvm`. O `--jogos` encontra os dois.
+#
+# Licença: GPL-3.0-or-later — por isso mora em /user, fora da imagem (§15).
+
+EMU_CMD="giochi-scummvm"
+EMU_TITULO="ScummVM (core ScummVM sobre o RetroArch)"
+EMU_CORE="scummvm_libretro.so"
+EMU_ORIGEM="buildbot"
+EMU_BUILDBOT="scummvm"
+EMU_PACOTE=""
+EMU_JOGOS_DIRS="/user/games /user/roms/scummvm"
+
+# A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório
+# (testes no host) o mesmo caminho é relativo a este script; o fallback evita
+# que o `--help` do rootfs dependa de o /usr/lib do aparelho existir.
+if [ -r "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}" ]; then
+    . "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}"
+else
+    _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    . "$_dir/../lib/giochi/core-libretro.sh"
+fi
+
+# Uma pasta é um jogo de ScummVM se tem o marcador (.scummvm/.scumm) ou um dos
+# arquivos de dados que os engines usam. É heurística de LISTAGEM: o `--rodar
+# <caminho>` aceita qualquer pasta, inclusive uma que não case aqui.
+tem_dados_scummvm() {
+    _p="$1"
+    for _m in "$_p"/*.scummvm "$_p"/*.scumm \
+              "$_p"/*.dsk "$_p"/*.000 "$_p"/*.pak "$_p"/*.itk "$_p"/*.lfl \
+              "$_p"/*.clu "$_p"/*.res "$_p"/*.trs; do
+        [ -f "$_m" ] && return 0
+    done
+    return 1
+}
+
+listar_candidatos() {
+    for _d in $JOGOS_DIRS; do
+        [ -d "$_d" ] || continue
+        for _f in "$_d"/*.scummvm "$_d"/*.scumm; do
+            [ -f "$_f" ] || continue
+            printf '%s\n' "$_f"
+        done
+        for _sub in "$_d"/*/; do
+            [ -d "$_sub" ] || continue
+            _sub="${_sub%/}"
+            tem_dados_scummvm "$_sub" && printf '%s\n' "$_sub"
+        done
+    done
+}
+
+status_extra() {
+    echo "  info: core de ~150 MB; os jogos são pastas com os dados ou um .scummvm"
+}
+
+pos_instalar() {
+    echo "  jogos: uma pasta com os dados (ex.: /user/games/bass) ou um arquivo .scummvm"
+    echo "         veja: $EMU_CMD --jogos"
+}
+
+emu_main "$@"

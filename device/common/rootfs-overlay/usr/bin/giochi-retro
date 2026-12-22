@@ -9,6 +9,7 @@
 #   giochi-retro --log             # o log da última execução
 #   giochi-retro --log --seguir    # acompanha (tail -f)
 #   giochi-retro --instalar <arquivo.tar.gz>
+#   giochi-retro --instalar-core <nome|arquivo.zip|tar.gz>  # um core avulso
 #   giochi-retro --cores           # cores em /user e a URL do Core Downloader
 #   giochi-retro --menu [rgui|ozone]  # rgui funciona sem assets (o padrão)
 #   giochi-retro --rodar <core.so|nome>  # roda pelo dispatcher, com log
@@ -79,6 +80,17 @@ SDL_DB="${GIOCHI_GAMECONTROLLER_DB:-/etc/giochi/gamecontrollerdb.txt}"
 
 aviso() { echo "giochi-retro: $*" >&2; }
 ok() { echo "  ok   $*"; }
+
+# O ELF é lido nos offsets certos: byte 4 é `EI_CLASS` (02 = 64 bits) e
+# `e_machine` fica no 18 (`b7 00` = AARCH64). Exigir `7f454c46b7` recusa o
+# binário correto — foi o defeito da primeira versão do `giochi-psp` (§12.90).
+e_elf_aarch64() {
+    [ -f "$1" ] || return 1
+    _m=$(dd if="$1" bs=1 count=5 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    case "$_m" in 7f454c4602*) ;; *) return 1 ;; esac
+    _e=$(dd if="$1" bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$_e" = "b700" ]
+}
 
 # ── o índice do nosso pad, descoberto por sysfs ─────────────────────────────
 #
@@ -286,6 +298,15 @@ aplicar_cores() {
     definir_chave "$RA_CFG" core_assets_directory "$RA_DIR/downloads"
     definir_chave "$RA_CFG" assets_directory     "$RA_DIR/assets"
     definir_chave "$RA_CFG" core_updater_buildbot_url "$_url"
+    # O contexto de vídeo do glcore tem de ser EGL/`kms` (vazio). Medido no
+    # X55 em 22/12/2026: o cfg do USUÁRIO guarda `video_driver = "gl"` +
+    # `video_context_driver = "gl_sdl"` quando um cartão do launcher abriu (o
+    # overlay usa gl+gl_sdl para girar), e o `glcore` herda o gl_sdl — o
+    # resultado é `GLSL 0.00 is not supported` → `Cannot open video driver.
+    # Exiting...`. Este também conserta um cfg antigo (r4) sem reinstalar o
+    # runtime; um overlay que queira gl+gl_sdl continua vencendo, porque é
+    # aplicado DEPOIS (`--appendconfig "$CFG|$OVERLAY"`).
+    definir_chave "$RA_CFG" video_context_driver ""
     ok "cores em $RA_DIR/cores, atualizações de $BUILDBOT_AARCH64"
     echo "       (o download ainda precisa de rede: 'giochi-net --wifi' ou '--usb')"
     return 0
@@ -340,6 +361,29 @@ mostrar_status() {
                 aviso "driver de vídeo '$_vd' NÃO existe neste build (use glcore)"
                 _falhas=$((_falhas + 1)) ;;
         esac
+        # ## video_context_driver = "" — a chave que o cfg antigo (r4) não tem
+        #
+        # Medido no X55 em 22/12/2026 com o core ScummVM rodando pelo
+        # `giochi-retro --rodar`: `GLSL 0.00 is not supported` → `Cannot open
+        # video driver. Exiting...`. O cfg do usuário (que o RetroArch regrava
+        # no exit) guarda `gl` + `gl_sdl` quando um cartão do launcher abre; o
+        # `video_driver = glcore` daqui vence, mas o `video_context_driver` não
+        # — e `glcore` + `gl_sdl` não abre. Um cfg sem a chave é runtime r4 ou
+        # cfg que perdeu a linha; o conserto é `--cores`, que a escreve vazia.
+        _vcd_linha=$(grep '^video_context_driver *=' "$RA_CFG" 2>/dev/null | head -n 1)
+        _vcd=$(printf '%s\n' "$_vcd_linha" | sed -n 's/^video_context_driver *= *"\{0,1\}\([^"]*\)"\{0,1\}/\1/p')
+        if [ -z "$_vcd_linha" ]; then
+            aviso "cfg sem video_context_driver: o gl_sdl do cfg do usuário vaza para o glcore"
+            aviso "  (medido: 'GLSL 0.00 is not supported' → o core não abre)"
+            aviso "  corrija com: giochi-retro --cores"
+            _falhas=$((_falhas + 1))
+        elif [ -n "$_vcd" ]; then
+            aviso "video_context_driver = '$_vcd' no cfg — com glcore o contexto é EGL/kms (vazio)"
+            aviso "  overlay que queira gl+gl_sdl passa depois; corrija com: giochi-retro --cores"
+            _falhas=$((_falhas + 1))
+        else
+            ok "video_context_driver vazio (glcore usa EGL/kms; overlay gl+gl_sdl vence depois)"
+        fi
     else
         aviso "cfg ausente: $RA_CFG"
         _falhas=$((_falhas + 1))
@@ -525,6 +569,146 @@ instalar() {
     mostrar_status
 }
 
+# ── instalar um core avulso ─────────────────────────────────────────────────
+#
+# O `--instalar` acima é o runtime inteiro (o pacote traz `retroarch/` e o
+# binário). Este instala **um core** em `$RA_DIR/cores`:
+#
+#   giochi-retro --instalar-core scummvm        # baixa do buildbot aarch64
+#   giochi-retro --instalar-core pcsx2          # idem (LRPS2)
+#   giochi-retro --instalar-core /caminho/x.zip # um zip local
+#   giochi-retro --instalar-core /caminho/flycast-gles-aarch64-r1.tar.gz
+#
+# A tabela de recusas abaixo é MEDIÇÃO, não política: cada nome listado tem
+# um motivo que o build não resolve (GL de desktop, libgomp ausente, Vulkan,
+# ES 3.2). Baixar o core e deixá-lo no lugar "verde" é o pior resultado — o
+# aparelho mostra o arquivo e o jogo não abre (§12.15).
+# Um `.so` instalado só conta se for ELF64 aarch64 E se todas as bibliotecas
+# dele existirem. "(arquivo está lá)" não é "(o core carrega)" — §12.15.
+conferir_core_so() {
+    _so="$1"
+    e_elf_aarch64 "$_so" || {
+        aviso "não é ELF64 aarch64: $_so"; return 1; }
+    if command -v ldd >/dev/null 2>&1; then
+        _falta=$(LD_LIBRARY_PATH="$RA_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            ldd "$_so" 2>/dev/null | grep "not found" | awk '{print $1}' | tr '\n' ' ')
+        if [ -n "$_falta" ]; then
+            aviso "o core está em $_so mas depende de biblioteca(s) AUSENTE(S): $_falta"
+            aviso "  sem isso não carrega — é pior que ausente (§12.15)"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+instalar_core() {
+    _alvo="${1:-}"
+    [ -n "$_alvo" ] || { aviso "uso: giochi-retro --instalar-core <nome|arquivo.zip|tar.gz>"; return 2; }
+    mkdir -p "$RA_DIR/cores" 2>/dev/null || {
+        aviso "não consegui criar $RA_DIR/cores (o /user está montado?)"; return 1; }
+
+    # 1. arquivo local: .tar.gz (pacote nosso) ou .zip (buildbot)
+    if [ -f "$_alvo" ]; then
+        if [ -f "$_alvo.sha256" ]; then
+            _esp=$(awk '{print $1}' "$_alvo.sha256" | head -n 1)
+            _obt=$(sha256sum "$_alvo" | awk '{print $1}')
+            if [ "$_esp" != "$_obt" ]; then
+                aviso "sha256 NÃO confere para $_alvo"
+                aviso "  esperado: $_esp"
+                aviso "  obtido:   $_obt"
+                return 1
+            fi
+            ok "sha256 confere"
+        fi
+        case "$_alvo" in
+            *.tar.gz|*.tgz)
+                tar -C "${GIOCHI_USER_DIR:-/user}" -xzf "$_alvo" || {
+                    aviso "a extração falhou"; return 1; }
+                ok "extraído em ${GIOCHI_USER_DIR:-/user}"
+                _lista=$(tar tzf "$_alvo" 2>/dev/null | grep -E 'retroarch/cores/.*\.so$' | head -n 5)
+                if [ -n "$_lista" ]; then
+                    while IFS= read -r _rel; do
+                        [ -n "$_rel" ] || continue
+                        conferir_core_so "${GIOCHI_USER_DIR:-/user}/$_rel" || return 1
+                    done <<FIM
+$_lista
+FIM
+                    echo "       core(s): $(echo "$_lista" | tr '\n' ' ')"
+                fi
+                return 0 ;;
+            *.zip)
+                unzip -o -q "$_alvo" -d "$RA_DIR/cores" 2>/dev/null || {
+                    aviso "o zip não abriu"; return 1; }
+                _lista=$(unzip -Z1 "$_alvo" 2>/dev/null | grep -E '\.so$' | head -n 5)
+                if [ -z "$_lista" ]; then
+                    _lista=$(unzip -l "$_alvo" 2>/dev/null | awk '/\.so$/ {print $4}' | head -n 5)
+                fi
+                if [ -n "$_lista" ]; then
+                    while IFS= read -r _rel; do
+                        [ -n "$_rel" ] || continue
+                        conferir_core_so "$RA_DIR/cores/$(basename "$_rel")" || return 1
+                    done <<FIM
+$_lista
+FIM
+                fi
+                ok "extraído em $RA_DIR/cores"
+                return 0 ;;
+            *)
+                aviso "formato não suportado: $_alvo (use .zip ou .tar.gz)"; return 2 ;;
+        esac
+    fi
+
+    # 2. nome: normaliza (`scummvm`, `scummvm_libretro.so`, ...)
+    _nome="${_alvo##*/}"
+    case "$_nome" in
+        *_libretro.so) _nome="${_nome%_libretro.so}" ;;
+        *.so)          _nome="${_nome%.so}" ;;
+    esac
+    case "$_nome" in
+        flycast)
+            aviso "o flycast do buildbot NÃO roda nesta imagem: é GL de desktop e pede libgomp.so.1 (ausente)"
+            aviso "  use o pacote flycast-gles-aarch64-r1.tar.gz (core GLES3, ./scripts/flycast-gles-build.sh):"
+            aviso "  giochi-retro --instalar-core /caminho/flycast-gles-aarch64-r1.tar.gz"
+            return 1 ;;
+        vita3k)
+            aviso "vita3k exige Vulkan ou OpenGL 4.4; este RetroArch é GLES 3.1 sem Vulkan"
+            aviso "  (o panvk do Mesa 24.0.9 é experimental e está desligado — docs/avaliacao-panvk.md)"
+            return 1 ;;
+        cemu)
+            aviso "cemu exige Vulkan ou OpenGL 4.5 e libudev (ausente); não há build aarch64 do Cemu"
+            return 1 ;;
+        citra|azahar)
+            aviso "3DS: o citra do buildbot pede OpenGL de desktop 4.3; o Azahar pede GLES 3.2"
+            aviso "  (o panfrost entrega 3.1) e não tem build Linux aarch64 — veja docs/emuladores.md"
+            return 1 ;;
+    esac
+
+    _url="${BUILDBOT_AARCH64}${_nome}_libretro.so.zip"
+    echo "baixando $_url"
+    _tmp="$RA_DIR/cores/.${_nome}.zip"
+    if ! wget -q -T 180 -O "$_tmp" "$_url" 2>/dev/null; then
+        aviso "o download falhou"
+        aviso "  sem internet no aparelho? veja: giochi-net --status"
+        rm -f "$_tmp"; return 1
+    fi
+    if ! unzip -o -q "$_tmp" -d "$RA_DIR/cores" 2>/dev/null; then
+        aviso "o zip baixado não abriu"; rm -f "$_tmp"; return 1
+    fi
+    rm -f "$_tmp"
+    _so="$RA_DIR/cores/${_nome}_libretro.so"
+    conferir_core_so "$_so" || return 1
+    ok "core instalado: $_so ($(wc -c <"$_so" | tr -d ' ') bytes)"
+    case "$_nome" in
+        pcsx2)
+            echo "       PS2 precisa de BIOS: copie um dump legal (SCPH-*.bin) para"
+            echo "       $RA_DIR/.config/retroarch/system/pcsx2/bios — não vem na imagem"
+            echo "       use o RetroArch r5: ele aceita o contexto OpenGL ES 3.1 do LRPS2" ;;
+        scummvm)
+            echo "       core de ~150 MB; os jogos são pastas com os dados ou um .scummvm" ;;
+    esac
+    return 0
+}
+
 # ── rodar ───────────────────────────────────────────────────────────────────
 rodar() {
     _core="${1:-}"
@@ -585,6 +769,14 @@ rodar() {
     if [ -z "${SDL_GAMECONTROLLERCONFIG:-}" ] && [ -f "$SDL_DB" ]; then
         SDL_GAMECONTROLLERCONFIG="$(grep -v '^[[:space:]]*#' "$SDL_DB" | grep -v '^[[:space:]]*$')"
         export SDL_GAMECONTROLLERCONFIG
+    fi
+    # Bibliotecas que um core traga ao lado de si (ex.: um core que peça
+    # libgomp ou outra que a imagem não tem) moram em `$RA_DIR/lib`. O
+    # `--instalar-core` confere NEEDED; isto é o que faz um `lib/` próprio
+    # funcionar sem tocar no rootfs.
+    if [ -d "$RA_DIR/lib" ]; then
+        LD_LIBRARY_PATH="$RA_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH
     fi
     # O log tem três exigências, e cada uma custou uma medição no aparelho:
     #
@@ -696,6 +888,7 @@ case "${1:-}" in
         mostrar_log "${1:-}"
         exit $? ;;
     --instalar) shift; instalar "${1:-}"; exit $? ;;
+    --instalar-core) shift; instalar_core "${1:-}"; exit $? ;;
     --rodar) shift; rodar "$@"; exit $? ;;
     --help|-h)
         awk '/^# giochi-system:help:begin$/ { dentro = 1; next }

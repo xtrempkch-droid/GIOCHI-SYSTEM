@@ -184,10 +184,18 @@ test("o build fixa fonte, hash e as flags que tiram o desktop", () => {
         "--disable-ffmpeg", "--disable-qt", "--disable-vulkan",
         "--disable-jack", "--disable-udev",
         "--enable-egl", "--enable-opengles", "--enable-opengles3",
+        "--enable-opengles3_1",
         "--enable-alsa", "--enable-sdl2",
     ]) {
         assert.ok(t.includes(flag), `falta ${flag} no configure — o desktop volta pela porta dos fundos`);
     }
+    // `--enable-opengles3_1`: o LRPS2 (PCSX2) pede `OPENGLES_VERSION` 3.1 e o
+    // runloop.c RECUSA quando `HAVE_OPENGLES3_1` não está definido — medido com
+    // um core-sonda: r4 "compiled against a lesser version", r5 aceita.
+    assert.match(t, /--enable-opengles3_1[^\n]*|--enable-opengles3_1[\s\\]/,
+        "sem --enable-opengles3_1 o LRPS2 cai no renderizador de software");
+    assert.match(t, /HAVE_OPENGLES3_1|OPENGLES_VERSION/,
+        "o motivo do --enable-opengles3_1 tem de estar escrito");
 
     // O trap que fez o primeiro configure imprimir "pkg-config ... none": o
     // RetroArch procura `${CROSS_COMPILE}pkg-config`, que o Buildroot não cria.
@@ -302,6 +310,13 @@ test("o pacote traz o cfg com os dois nomes certos", () => {
     "o joypad driver também vem do sdl2, não do linuxraw");
   assert.match(t, /^video_driver = "glcore"$/m,
     "o driver é `glcore` — é o que a build registra e o que usa EGL/KMS");
+  // r5: `video_context_driver = ""` no cfg do SISTEMA. Sem ele o
+  // `video_context_driver = "gl_sdl"` do cfg do usuário (gravado quando um
+  // cartão do launcher abre com gl+gl_sdl) vaza para o glcore e o core morre
+  // em `GLSL 0.00 is not supported` (medido no X55 em 22/12/2026).
+  assert.match(t, /^video_context_driver = ""$/m,
+    "o cfg tem de fixar video_context_driver vazio para o glcore");
+  assert.match(t, /GLSL 0\.00/, "o comentário tem de citar a falha medida");
   assert.doesNotMatch(t, /^video_driver = "kms"$/m,
     '`kms` NAO existe nesta build: o log diz "Could not find any video driver named kms"');
   assert.doesNotMatch(t, /^video_driver = "kmsdrm"$/m,

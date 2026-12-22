@@ -147,6 +147,9 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         // jogos, a rotação dupla do `ui-sdl` e o aviso da engine.
         "APP-rotacao-no-toolkit.md": /painel_graus|rotacao_configurada|GIOCHI_ROTATE/i,
         "GAMES-rotacao-no-toolkit.md": /ui-sdl|resolver\(\)|engine/i,
+        // Emuladores novos: o corpo tem de falar dos assets do catálogo e dos
+        // wrappers do Sistema (flycast_gles, giochi-dc, pcsx2), não de outra coisa.
+        "APP-emuladores-novos.md": /flycast_gles|emuladores\.json|giochi-dc|pcsx2/i,
     };
     for (const e of arquivosDaTabela()) {
         const re = esperado[e.arquivo];
