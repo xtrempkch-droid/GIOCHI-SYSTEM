@@ -13228,17 +13228,36 @@ fallback relativo ao próprio script faz o `--help` funcionar nos dois. E o
 (`Crazy Taxi 2 (USA).gdi`) chegando **inteiro** ao `giochi-retro` — a lição do
 `for in $(...)` do PPSSPP (§12.101).
 
+#### Medido no X55 em 22/12/2026 (o aparelho foi conectado na mesma noite)
+
+O cartão estava com a imagem de 20/12 (`d78628b`), anterior a estes commits:
+os wrappers novos foram copiados por SSH (`.novo` + `mv`, §12.99-A), o
+RetroArch **r5** entrou por `giochi-retro --instalar`, e os cores por
+`--instalar-core` / `giochi-3ds --instalar`.
+
+| Core | Como | Resultado no X55 |
+| --- | --- | --- |
+| **Flycast GLES3** | `giochi-dc --rodar 2` (Crazy Taxi 2 `.gdi`) + `drm-capture` em 22 s | `Requesting OpenGLES3 context`, `Did not load bios, using reios` (`REIOS: Booting up`), `OpenGL ES 3.1 Mesa 24.0.9`, `Geometry: 640x480`; captura: `crtc 50: fb 56 720x1280 pitch=2880`, `conteudo: 540 de 1280 linhas, 720 de 720 colunas`, `bandas VERTICAIS` (4:3 em paisagem 720x540 no buffer retrato, sem rotação — o mesmo do `glcore` do RetroArch, §12.102); RGB médio 82/64/10, 59,7% escuro; ficou no ar até o `timeout` (rc 143) |
+| **ScummVM** | `giochi-scummvm --rodar 1` (`/user/games/bass`) | escolheu `sky:sky — Beneath a Steel Sky (v0.0372 CD/DOS)`; o core pediu GL de desktop, o RetroArch GLES recusou e ele seguiu no renderizador de software; `Geometry: 1280x720`; ficou no ar até o `timeout` (rc 143) |
+| **PCSX2/LRPS2** | `--instalar-core /tmp/pcsx2_libretro.so.zip` | core de 11 039 816 B instalado, `giochi-ps2 --status` OK, **BIOS ausente** (o `--rodar` recusa) |
+| **Azahar (3DS)** | `giochi-3ds --rodar 1` (3DShell.3dsx) | ver §12.106: roda; **13,7–14,5 fps** no 3DShell (renderizador de software, 400×480) |
+
+Dois fatos de bastidor: o cartão tinha `scummvm_libretro.so`,
+`pcsx2_libretro.so` e `flycast_libretro.so` do buildbot com **0 byte** (o
+`--status` acusava "NÃO é ELF64 aarch64" — e estava certo), e o `[libretro
+ERROR] Unable to find bios ... Exiting...` que o Flycast imprime é o `msgboxf`
+do core, **não-fatal**: a linha seguinte é `Did not load bios, using reios`.
+
 #### O que NÃO foi medido
 
-- Nada rodou no aparelho nesta data: o X55 estava desconectado (sem bateria,
-  desliga sob carga). As medições de core são do host com qemu (carregamento,
-  contexto, geometria); o ScummVM no aparelho é da medição anterior.
-- Desempenho (fps) no RK3566 de qualquer um dos três que rodam.
+- **Desempenho no RK3566**: só o Azahar tem número (§12.106). Flycast e
+  ScummVM só carregaram e ficaram no ar até o `timeout` — sem fps, e sem jogo
+  desenhando até o menu (Flycast: captura no boot do REIOS; ScummVM: captura
+  anterior com r4).
 - PCSX2 com BIOS e jogo, e as extensões GLES do panfrost exigidas pelo
   renderizador GL do LRPS2 (`GL_EXT_shader_io_blocks`,
   `glDrawElementsBaseVertex`).
-- Azahar compilado do fonte: ver §12.106 — o bloqueio de GL permanece, mas o
-  renderizador de software funciona e foi empacotado.
+- Azahar com jogo comercial ou jogo 3D: o número é do 3DShell (homebrew 2D).
 
 Entrada de catálogo no `GIOCHI-APP` (release `emuladores-1` e `emuladores.json`)
 depende do repo deles (§2-A): o pedido abriu como
