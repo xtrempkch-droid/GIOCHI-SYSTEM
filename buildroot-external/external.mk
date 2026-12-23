@@ -108,6 +108,14 @@ SDL2_CONF_OPTS := $(filter-out --disable-video-dummy,$(SDL2_CONF_OPTS)) --enable
 # `SDL_VIDEO_KMSDRM_ROTATE=0|90|180|270` sobrepoe, para A/B e para aparelho
 # cujo DT ainda nao declare a rotacao.
 #
+# `SDL_VIDEO_KMSDRM_ROTATE_SCALE=0.25..1` (padrao 1) reduz o alvo LOGICO — o
+# FBO onde o app desenha — e o blit de apresentacao amplia de volta para o
+# painel. Num RK3566 o custo por pixel e' o que limita o jogo a 1280x720:
+# medido no X55 em 22/12/2026 com o `neon-drift`, 36,8 fps nativo e 57,9 fps a
+# 0.5625 (720x405, 9:16 exato como o painel). O valor por aparelho e'
+# `panel.renderScale` no device.json -> `escala=` em /etc/giochi/rotacao ->
+# exportado pelo `giochi-init`. So vale com rotacao (e' o caminho do FBO).
+#
 # A transformacao foi MEDIDA no X55 (05/12/2026): escrevendo texto no console e
 # capturando o scanout com `scripts/drm-capture` — o console e' a referencia do
-# que o usuario ve correto. Ver AGENTS §12.95.
+# que o usuario ve correto. Ver AGENTS §12.95 e §12.108.

@@ -120,6 +120,27 @@ MEDIDO NO X55 em 22/12/2026, com este patch:
     parada ate' o giochi-init reiniciar);
   * o launcher recriado desenha de novo (captura do scanout nao preta).
 
+7) 22/12/2026 — escala de render: o FBO pode ser MENOR que o painel.
+   No RK3566 o custo por pixel e' o que segura o jogo em 36,8 fps a 1280x720
+   (medido no X55 com o `neon-drift`, 300 quadros: 960x540 = 38,5; 900x506 =
+   47,7; 800x450 = 53,9; 720x405 = 57,9 fps). `SDL_VIDEO_KMSDRM_ROTATE_SCALE`
+   (0.25..1, padrao 1) multiplica o tamanho LOGICO — o FBO e a janela — e o
+   blit de apresentacao amplia de volta para o painel com GL_LINEAR. Quem
+   adapta o layout (a densidade da UI no launcher) segue o tamanho recebido.
+   O valor por aparelho vem de `panel.renderScale` no device.json ->
+   `escala=` em /etc/giochi/rotacao -> o `giochi-init` exporta a variavel.
+   Sem rotacao o caminho antigo roda inteiro: a escala nao e' aplicada.
+
+MEDIDO NO X55 em 22/12/2026, com `SDL_VIDEO_KMSDRM_ROTATE_SCALE=0.5625`:
+  * launcher: `KMSDRM: apresentando em 720x405 (o painel e' 720x1280)`,
+    `KMSDRM: FBO de 720x405 criado para o app`; o app recebe janela 720x405 e
+    escolhe densidade 0.56 (compacta). A captura do scanout (drm-capture) da'
+    `conteudo: 1280 de 1280 linhas, 720 de 720 colunas` — o blit ampliou para
+    o painel inteiro, sem tarja;
+  * `neon-drift`: 36,8 -> 57,9 fps (ms_swap 16,24 -> 8,36 ms);
+  * launcher: 24,4 -> 26,0 fps na cadencia de efeitos padrao (30 Hz); com
+    `GIOCHI_EFEITOS_FPS=60`, 40,6 -> 50,5 fps.
+
 Issue #24 do GIOCHI-SYSTEM.
 diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
 index e20c702..d9470bf 100644
@@ -891,10 +912,10 @@ index 3115862..4c67ab4 100644
  #endif /* SDL_VIDEO_DRIVER_KMSDRM */
  
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-index 8f080c2..3e5cce8 100644
+index 8f080c2..f9f0b84 100644
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-@@ -45,6 +45,106 @@
+@@ -45,6 +45,158 @@
  #include "SDL_kmsdrmmouse.h"
  #include "SDL_kmsdrmdyn.h"
  #include "SDL_kmsdrmvulkan.h"
@@ -981,11 +1002,63 @@ index 8f080c2..3e5cce8 100644
 +    return rotation;
 +}
 +
-+/* Tamanho LOGICO que o app enxerga. Em 90/270 os eixos trocam de lugar. */
++/* ── Giochi System: escala de render ─────────────────────────────────────────
++ *
++ * O painel do X55 e' 720x1280 RETRATO: girado, o usuario ve 1280x720. Num
++ * RK3566 1280x720 de preenchimento custa caro, e o custo por pixel e' o que
++ * limita o jogo. Medido no X55 em 22/12/2026, `neon-drift` (300 quadros):
++ *
++ *   1280x720  (nativo)  36,8 fps     ms_cpu 10,52   ms_swap 16,24
++ *    960x540  (0.75)    38,5 fps     ms_cpu 10,29   ms_swap 15,29
++ *    900x506  (0.70)    47,7 fps     ms_cpu  9,38   ms_swap 11,21
++ *    800x450  (0.625)   53,9 fps     ms_cpu  8,82   ms_swap  9,37
++ *    720x405  (0.5625)  57,9 fps     ms_cpu  8,57   ms_swap  8,36
++ *
++ * `SDL_VIDEO_KMSDRM_ROTATE_SCALE=<0.25..1>` reduz o alvo LOGICO — e o FBO onde
++ * o app desenha — e o blit de apresentacao amplia de volta para o painel com
++ * GL_LINEAR. O app enxerga uma janela menor: quem adapta o layout (a densidade
++ * da UI, o launcher) segue o tamanho que recebeu.
++ *
++ * So' vale com rotacao (e' o caminho do FBO); sem rotacao o caminho antigo roda
++ * inteiro e a escala nao e' aplicada. Fora de (0.25..1] o valor e' ignorado COM
++ * LOG: nome errado de variavel nao pode virar "escala 1" em silencio.
++ */
++static float KMSDRM_RotateScale(void)
++{
++    const char *env = SDL_getenv("SDL_VIDEO_KMSDRM_ROTATE_SCALE");
++    double v;
++
++    if (!env || !*env) {
++        return 1.0f;
++    }
++    v = SDL_atof(env);
++    if (v < 0.25 || v > 1.0) {
++        SDL_Log("KMSDRM: SDL_VIDEO_KMSDRM_ROTATE_SCALE=%s ignorado (use 0.25..1)", env);
++        return 1.0f;
++    }
++    return (float)v;
++}
++
++/* Arredonda o lado logico pela escala. 1280x720 com 0.5625 da' 720x405, que e'
++   9:16 exato — a mesma proporcao do painel 720x1280. */
++static int KMSDRM_LogicalScaled(int n)
++{
++    const float s = KMSDRM_RotateScale();
++    int v;
++
++    if (s >= 1.0f) {
++        return n;
++    }
++    v = (int)((float)n * s + 0.5f);
++    return v > 0 ? v : 1;
++}
++
++/* Tamanho LOGICO que o app enxerga. Em 90/270 os eixos trocam de lugar, e a
++   escala de render entra aqui: e' o tamanho do FBO e da janela. */
 +int KMSDRM_LogicalWidth(SDL_DisplayData *dispdata)
 +{
 +    if (dispdata->panel_rotation == 90 || dispdata->panel_rotation == 270) {
-+        return dispdata->mode.vdisplay;
++        return KMSDRM_LogicalScaled(dispdata->mode.vdisplay);
 +    }
 +    return dispdata->mode.hdisplay;
 +}
@@ -993,7 +1066,7 @@ index 8f080c2..3e5cce8 100644
 +int KMSDRM_LogicalHeight(SDL_DisplayData *dispdata)
 +{
 +    if (dispdata->panel_rotation == 90 || dispdata->panel_rotation == 270) {
-+        return dispdata->mode.hdisplay;
++        return KMSDRM_LogicalScaled(dispdata->mode.hdisplay);
 +    }
 +    return dispdata->mode.vdisplay;
 +}
@@ -1001,7 +1074,7 @@ index 8f080c2..3e5cce8 100644
  #include <sys/stat.h>
  #include <sys/param.h>
  #include <sys/utsname.h>
-@@ -874,6 +974,20 @@ static void KMSDRM_AddDisplay(_THIS, drmModeConnector *connector, drmModeRes *re
+@@ -874,6 +1026,25 @@ static void KMSDRM_AddDisplay(_THIS, drmModeConnector *connector, drmModeRes *re
      dispdata->connector = connector;
      dispdata->crtc = crtc;
  
@@ -1014,15 +1087,20 @@ index 8f080c2..3e5cce8 100644
 +        dispdata->panel_rotation = KMSDRM_DetectPanelRotation(viddata->drm_fd, connector);
 +    }
 +    if (dispdata->panel_rotation != 0) {
++        const float escala = KMSDRM_RotateScale();
 +        SDL_Log("KMSDRM: apresentando em %dx%d (o painel e' %dx%d)",
 +                KMSDRM_LogicalWidth(dispdata), KMSDRM_LogicalHeight(dispdata),
 +                dispdata->mode.hdisplay, dispdata->mode.vdisplay);
++        if (escala < 1.0f) {
++            SDL_Log("KMSDRM: escala de render %.4g (o FBO do app e' ampliado para o painel)",
++                    (double)escala);
++        }
 +    }
 +
      /* save previous vrr state */
      dispdata->saved_vrr = KMSDRM_CrtcGetVrr(viddata->drm_fd, crtc->crtc_id);
      /* try to enable vrr */
-@@ -898,8 +1012,8 @@ static void KMSDRM_AddDisplay(_THIS, drmModeConnector *connector, drmModeRes *re
+@@ -898,8 +1069,8 @@ static void KMSDRM_AddDisplay(_THIS, drmModeConnector *connector, drmModeRes *re
      modedata->mode_index = mode_index;
  
      display.driverdata = dispdata;
@@ -1033,7 +1111,7 @@ index 8f080c2..3e5cce8 100644
      display.desktop_mode.refresh_rate = dispdata->mode.vrefresh;
      display.desktop_mode.format = SDL_PIXELFORMAT_ARGB8888;
      display.desktop_mode.driverdata = modedata;
-@@ -1216,8 +1330,8 @@ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window)
+@@ -1216,8 +1387,8 @@ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window)
         mode that's set in sync with what SDL_video.c thinks is set */
      KMSDRM_GetModeToSet(window, &dispdata->mode);
  
@@ -1044,7 +1122,7 @@ index 8f080c2..3e5cce8 100644
      display->current_mode.refresh_rate = dispdata->mode.vrefresh;
      display->current_mode.format = SDL_PIXELFORMAT_ARGB8888;
  
-@@ -1246,7 +1360,7 @@ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window)
+@@ -1246,7 +1417,7 @@ int KMSDRM_CreateSurfaces(_THIS, SDL_Window *window)
      ret = SDL_EGL_MakeCurrent(_this, windata->egl_surface, egl_context);
  
      SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESIZED,
@@ -1053,7 +1131,7 @@ index 8f080c2..3e5cce8 100644
  
      windata->egl_surface_dirty = SDL_FALSE;
  
-@@ -1442,6 +1556,15 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
+@@ -1442,6 +1613,15 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
              if (_this->egl_data) {
                  SDL_EGL_UnloadLibrary(_this);
                  _this->gl_config.driver_loaded = 0;

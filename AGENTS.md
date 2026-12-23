@@ -13434,3 +13434,122 @@ rodando no X55 (a imagem de release não tem `cage`/Wayland, então ele nem abre
 janela; os **limites** do GLES 3.1 do panfrost foram medidos por probe e passam
 o `downlevel_defaults()`), fps de decodificação em software, stream real, build
 aarch64 e keyring.
+
+### 12.108 A resolução nativa de 720p é o teto do RK3566 — e o `600x900` pedido dá +1%
+
+Pergunta do dono do projeto em 22/12/2026: *"o painel do x55 é 720x1080 [sic] mas
+a resolução é muito grande para o RK3566 e isso traz perda de desempenho. a
+resolução melhor que fica na proporção exata é 600x900 (1,5 to 1,5); se for
+correto, melhor medir e se for melhor vamos usar essa resolução"*.
+
+**A primeira coisa que a medição corrigiu é o número do painel.** O conector
+anuncia **720x1280** (9:16), não 720x1080 (2:3):
+
+```console
+$ cat /sys/class/drm/card0-DSI-1/modes
+720x1280                       ← um modo só: MIPI-DSI não negoceia modo
+$ grep -n hdisplay drivers/gpu/drm/panel/panel-himax-hx8394.c
+  powkiddy_x55_mode = { .hdisplay = 720, .vdisplay = 1280, ... }
+```
+
+Girado pelo `rotation = <270>` do device tree (§12.88), o usuário vê
+**1280x720** (16:9). Logo "600x900" (2:3) **não é a mesma proporção** deste
+painel: o mesmo formato em 9:16 seria **600x1067** — escala **0.833** de
+1280x720, que é o lógico 1067x600.
+
+#### A curva medida (X55, 22/12/2026)
+
+`neon-drift --frames 300 --tela corrida --piloto --json --sem-som`, com o
+`libSDL2` do patch e `SDL_VIDEO_KMSDRM_ROTATE_SCALE` variando:
+
+| escala | lógico | `fps` | `ms_cpu` | `ms_swap` |
+| ---: | --- | ---: | ---: | ---: |
+| 1.0 (nativo) | 1280x720 | 36,8 | 10,52 | 16,24 |
+| **0.8333** | **1067x600** | **37,2** | 10,50 | 15,91 |
+| 0.8 | 1024x576 | 37,3 | 10,50 | 15,91 |
+| 0.75 | 960x540 | 38,5 | 10,29 | 15,29 |
+| 0.70 | 900x506 | 47,7 | 9,38 | 11,21 |
+| 0.667 | 853x480 | 49,4 | 9,50 | 10,37 |
+| 0.625 | 800x450 | 53,9 | 8,82 | 9,37 |
+| 0.60 | 768x432 | 56,2 | 8,70 | 8,75 |
+| **0.5625** | **720x405** | **57,9** | 8,57 | 8,36 |
+| 0.50 | 640x360 | 57,9 | 8,47 | 8,46 |
+
+- **O pedido (600x900 ≈ 0.833) dá +1%** — 37,2 contra 36,8 fps. Não é ganho.
+- A curva tem joelho em ~0,70 e **satura em 0,5625 → 720x405**, que é 9:16
+  exato como o painel (720/1280 = 405/720 = 0,5625). Ali o quadro cabe num
+  vblank: 8,6 de CPU + 8,4 de swap = 17 ms ≈ 1/60 s, e o fps chega ao teto do
+  vsync. **Abaixo disso não ganha nada** — 0.5 dá 57,9, o mesmo.
+- O **launcher não melhora** com a escala: cadência de efeitos padrão (30 Hz),
+  24,4 fps a 1280x720 contra 26,0 fps a 720x405; com `GIOCHI_EFEITOS_FPS=60`,
+  40,6 → 50,5. Quem limita ali é a CPU do próprio launcher (644 chamadas de
+  desenho por quadro a 1280x720; 329 na densidade compacta), não o pixel. O
+  ganho é do jogo, que é onde o pedido nasceu.
+
+#### O que foi adotado
+
+`SDL_VIDEO_KMSDRM_ROTATE_SCALE` (0.25..1, padrão 1) no **patch do `libSDL2`**
+(`buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch`, item 7):
+multiplica o **tamanho lógico** — FBO e janela — e o blit de apresentação amplia
+de volta para o painel com `GL_LINEAR`. Vale **só no caminho girado** (é onde o
+FBO existe); sem rotação o caminho antigo roda inteiro, e o R35S/X35H não mudam.
+Valor fora da faixa é ignorado **com log** (`KMSDRM: SDL_VIDEO_KMSDRM_ROTATE_SCALE=…
+ignorado`) — nome errado de variável não pode virar "escala 1" em silêncio.
+
+O valor é do aparelho e anda pelas mesmas três camadas da rotação:
+
+```text
+device/powkiddy x55/device.json   "panel": { "width":720, "height":1280,
+                                             "rotation":270, "renderScale":0.5625 }
+        ↓ scripts/post-build.sh (scripts/rotacao.mjs escala)
+/etc/giochi/rotacao               escala=0.5625
+        ↓ giochi-init
+SDL_VIDEO_KMSDRM_ROTATE_SCALE=0.5625   exportada — o launcher e os filhos herdam
+        ↓ patch do SDL2 (KMSDRM)
+FBO 720x405 ampliado para o painel 720x1280
+```
+
+`panel.renderScale` fora de 0.25..1, **ou declarado num painel sem rotação**,
+falha o schema e o `rotacao.mjs` (o build para): o patch ignoraria o valor em
+silêncio (§12.1), então quem tem de recusar é o build. Ausente = 1 (nativo), que
+é o que os outros três aparelhos ficam.
+
+#### Medido no X55, com o `libSDL2` do patch novo e a escala vinda do contrato
+
+```text
+launcher: KMSDRM: apresentando em 720x405 (o painel e' 720x1280)
+          KMSDRM: escala de render 0.5625 (o FBO do app e' ampliado para o painel)
+          KMSDRM: FBO de 720x405 criado para o app
+          output 720x405 desenha em projeto 720x405 (escala 1,0; densidade 0.56, compacta)
+git     : /proc/<launcher>/environ -> SDL_VIDEO_KMSDRM_ROTATE_SCALE=0.5625
+neon-drift: 57,8 fps (era 36,8) · ms_cpu 8,37 · ms_swap 8,57
+probe SDL2 (4 quadrantes + barra no topo + marca no canto) a 0.5625:
+          sup-esq VERMELHO · sup-dir VERDE · inf-esq AZUL · inf-dir MAGENTA
+          barra BRANCA no topo · marca PRETA no canto   ← 4/4: o giro sobreviveu à escala
+drm-capture: conteudo 1280 de 1280 linhas, 720 de 720 colunas (o blit ampliou, sem tarja)
+giochi-orientacao: escala de render 0.5625 (e --json: escala_render=0.5625)
+giochi-selftest: PASS 46 · WARN 3 · FAIL 0 · SKIP 1 (os mesmos WARN de antes)
+```
+
+O launcher adapta sozinho — recebe uma janela de 720x405 e desenha na densidade
+0.56 (compacta). O texto fica mais macio (a ampliação é de 1,78× com bilinear):
+o pico do gradiente das bordas no capture cai de 341 para 231. É o preço, dito
+na frente.
+
+#### Como mudar (ou desligar)
+
+- **No build:** `panel.renderScale` no `device.json` e rebuild.
+- **No aparelho, sem rebuild:** `SDL_VIDEO_KMSDRM_ROTATE_SCALE=0.70` no ambiente
+  (o `:-` do `giochi-init` preserva quem definiu a sua), ou `escala=0.70` em
+  `/etc/giochi/rotacao` e reiniciar o `giochi-init`. `1` desliga (nativo).
+
+#### O que NÃO foi medido
+
+- **R35S e X35H:** painel paisagem (rotação 0) **não tem FBO**, então a escala
+  não se aplica lá. Estender o caminho do FBO para rotação 0 é decisão que não
+  foi tomada nem medida.
+- **A `--escala` própria de cada jogo** (a engine e o `neon-drift` têm a sua): as
+  duas multiplicam, e a combinação não foi medida.
+- **Um jogo com o launcher no meio:** o `neon-drift` foi medido com o DRM livre;
+  o caminho de FBO é por processo, então a conclusão é a mesma, mas não foi
+  observado com o launcher no ar.

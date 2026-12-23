@@ -373,11 +373,18 @@ export async function validateDevice(device) {
   // o build usa para gerar o splash (o psplash precisa do tamanho lógico ANTES
   // de o kernel ser compilado), e o `post-build.sh` CONFERE contra o DTB
   // compilado — divergir falha o build (§12.88).
+  //
+  // `renderScale` (opcional, 0.25..1) é a fração do alvo lógico em que o toolkit
+  // (o patch do libSDL2 no KMSDRM) desenha o FBO antes de ampliar para o painel.
+  // Existe porque num RK3566 o custo por pixel é o que limita o jogo: medido no
+  // X55 em 22/12/2026, 1280x720 dá 36,8 fps e 720x405 dá 57,9 fps no mesmo
+  // jogo (§12.108). Só tem efeito com rotação (é o caminho do FBO) — declarar
+  // num painel sem rotação seria pedir algo que não acontece em silêncio.
   if (device.panel !== undefined) {
     if (typeof device.panel !== "object" || Array.isArray(device.panel)) {
-      errors.push("panel deve ser objeto { width, height, rotation? }.");
+      errors.push("panel deve ser objeto { width, height, rotation?, renderScale? }.");
     } else {
-      const { width, height, rotation } = device.panel;
+      const { width, height, rotation, renderScale } = device.panel;
       for (const [nome, valor] of [["width", width], ["height", height]]) {
         if (!Number.isInteger(valor) || valor < 64 || valor > 8192) {
           errors.push(
@@ -395,11 +402,24 @@ export async function validateDevice(device) {
           `panel.rotation deve ser 0, 90, 180 ou 270 (graus anti-horários, como no DT); recebido: ${JSON.stringify(rotation)}.`,
         );
       }
+      if (renderScale !== undefined) {
+        if (typeof renderScale !== "number" || !Number.isFinite(renderScale) ||
+            renderScale < 0.25 || renderScale > 1) {
+          errors.push(
+            `panel.renderScale deve ser um número entre 0.25 e 1 (recebido: ${JSON.stringify(renderScale)}).`,
+          );
+        } else if (renderScale !== 1 && !rotation) {
+          errors.push(
+            "panel.renderScale só tem efeito com rotação (o FBO do toolkit existe no caminho girado); " +
+              `painel sem rotation não pode declarar ${renderScale}.`,
+          );
+        }
+      }
       // Campo com nome quase certo é o erro que não aparece em lugar nenhum:
       // `rotate` no lugar de `rotation` seria lido como ausente e a tela sairia
       // deitada. A lista é curta de propósito.
       for (const chave of Object.keys(device.panel)) {
-        if (!["width", "height", "rotation"].includes(chave)) {
+        if (!["width", "height", "rotation", "renderScale"].includes(chave)) {
           errors.push(`panel: campo desconhecido "${chave}".`);
         }
       }

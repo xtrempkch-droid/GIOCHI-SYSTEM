@@ -126,6 +126,45 @@ test("rotacao.mjs confere a declaração e acha o nome do DTB", () => {
   }
 });
 
+test("rotacao.mjs escala: lê panel.renderScale, default 1, e recusa o que não vale", () => {
+  const dir = tmp("rotacao-escala-");
+  try {
+    const json = path.join(dir, "device.json");
+    writeFileSync(json, JSON.stringify({ panel: { width: 720, height: 1280, rotation: 270 } }));
+    assert.equal(rodaRotacao("escala", json).stdout.trim(), "1", "sem a chave, 1 (nativo)");
+
+    writeFileSync(
+      json,
+      JSON.stringify({ panel: { width: 720, height: 1280, rotation: 270, renderScale: 0.5625 } }),
+    );
+    assert.equal(rodaRotacao("escala", json).stdout.trim(), "0.5625");
+
+    // Fora da faixa que o patch do SDL2 aceita: falhar aqui é o que impede o
+    // build de gravar um `escala=` que o toolkit vai ignorar em silêncio.
+    for (const renderScale of [0.2, 1.2, "0.5"]) {
+      writeFileSync(
+        json,
+        JSON.stringify({ panel: { width: 720, height: 1280, rotation: 270, renderScale } }),
+      );
+      const r = rodaRotacao("escala", json);
+      assert.equal(r.status, 2, `aceitou renderScale=${JSON.stringify(renderScale)}`);
+      assert.match(r.stderr, /panel\.renderScale/);
+    }
+
+    // Sem rotação não há FBO, então a escala não teria efeito nenhum — pedir
+    // isso em silêncio é o verde-e-errado que o projeto persegue.
+    writeFileSync(
+      json,
+      JSON.stringify({ panel: { width: 640, height: 480, renderScale: 0.5 } }),
+    );
+    const semRot = rodaRotacao("escala", json);
+    assert.equal(semRot.status, 2);
+    assert.match(semRot.stderr, /sem panel\.rotation/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ── S01splash: DT (graus anti-horários) → psplash (complemento) ────────────
 
 function blocoRotacaoS01() {
@@ -374,7 +413,8 @@ function blocoPostBuild() {
   return texto.slice(ini, fim);
 }
 
-function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false, sdlGira = false } = {}) {
+function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false, sdlGira = false,
+                              renderScale = undefined } = {}) {
   const sh = shBin();
   if (!sh) return null;
 
@@ -388,7 +428,12 @@ function rodaBlocoPostBuild({ declarada = 270, dtb = 270, dtbFaltando = false, s
   writeFileSync(
     deviceJson,
     JSON.stringify({
-      panel: { width: 720, height: 1280, rotation: declarada },
+      panel: {
+        width: 720,
+        height: 1280,
+        rotation: declarada,
+        ...(renderScale === undefined ? {} : { renderScale }),
+      },
       artifacts: ["Image", "teste.dtb"],
     }),
   );
@@ -424,6 +469,37 @@ test("post-build: DTB e declaração iguais gravam /etc/giochi/rotacao", (t) => 
   assert.match(r.contrato ?? "", /^sdl=0$/m);
   assert.match(r.contrato ?? "", /^fbcon=3$/m);
   assert.match(r.contrato ?? "", /^origem=dtb$/m);
+});
+
+test("post-build: grava `escala=` do panel.renderScale (ausente = 1, nativo)", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  // §12.108: a escala de render é dado do APARELHO e sai do device.json, como a
+  // rotação. Ausente tem de significar 1 nas DUAS leituras — no arquivo e na
+  // falta dele —, senão uma imagem sem a chave herdaria o valor de outro build.
+  const sem = rodaBlocoPostBuild({ declarada: 270, dtb: 270 });
+  assert.equal(sem.status, 0, sem.stderr);
+  assert.match(sem.contrato ?? "", /^escala=1$/m, "sem renderScale, o contrato diz 1");
+
+  const com = rodaBlocoPostBuild({ declarada: 270, dtb: 270, renderScale: 0.5625 });
+  assert.equal(com.status, 0, com.stderr);
+  assert.match(com.contrato ?? "", /^escala=0\.5625$/m, "o valor do device.json tem de chegar ao contrato");
+  assert.match(com.stdout, /escala 0\.5625/, "e o log do build tem de dizer qual foi");
+});
+
+test("post-build: renderScale inválida FALHA o build, não grava contrato", (t) => {
+  if (!shBin()) {
+    t.skip("sh não encontrado nesta máquina");
+    return;
+  }
+  for (const renderScale of [0.1, 1.5, "0.5"]) {
+    const r = rodaBlocoPostBuild({ declarada: 270, dtb: 270, renderScale });
+    assert.notEqual(r.status, 0, `aceitou panel.renderScale=${JSON.stringify(renderScale)}`);
+    assert.match(r.stderr, /panel\.renderScale/, `mensagem errada para ${renderScale}: ${r.stderr}`);
+    assert.equal(r.contrato, null, "não pode gravar contrato com valor inválido");
+  }
 });
 
 test("post-build: com o patch do SDL2, `graus` vira 0 e o painel fica em painel_graus", (t) => {

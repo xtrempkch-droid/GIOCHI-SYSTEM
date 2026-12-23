@@ -142,6 +142,23 @@ if [ ! -r "$ROTATION_FILE" ] && [ -r "$ROTACAO_SISTEMA" ]; then
     esac
 fi
 
+# ── a escala de render, do contrato para o toolkit ───────────
+#
+# `escala=` em /etc/giochi/rotacao (vem de `panel.renderScale` no device.json,
+# §12.108) é quanto o patch do libSDL2 reduz o FBO antes de ampliar para o
+# painel — 1 = nativo. Quem aplica é o toolkit; aqui só se entrega a variável
+# que o patch lê (`SDL_VIDEO_KMSDRM_ROTATE_SCALE`), com `:-` para preservar
+# quem definiu a sua. O launcher e os filhos herdam: é o mesmo ambiente.
+if [ -r "$ROTACAO_SISTEMA" ]; then
+    _escala="$(sed -n 's/^escala=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1)"
+    case "$_escala" in
+        0.[0-9]*)
+            SDL_VIDEO_KMSDRM_ROTATE_SCALE="${SDL_VIDEO_KMSDRM_ROTATE_SCALE:-$_escala}"
+            export SDL_VIDEO_KMSDRM_ROTATE_SCALE
+            ;;
+    esac
+fi
+
 # Quantas vezes o launcher pode cair antes de desistirmos. Sem isso, um launcher
 # quebrado entra em laço de reinício e a tela pisca sem parar — pior que uma
 # mensagem de erro parada.

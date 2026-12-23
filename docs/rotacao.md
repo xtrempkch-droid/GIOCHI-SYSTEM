@@ -200,3 +200,53 @@ erraria num DTB com `rotation = <90>`. Para app, use `/etc/giochi/rotacao`.
 O `giochi-selftest` compara os três e avisa quando o `fbcon/rotate` não casa
 com o DTB (cmdline antiga, override) ou quando `/etc/giochi/rotacao` está
 velho. Ele **não** reprova `fb0/rotate=0`: esse é o estado correto.
+
+## 7. Escala de render — o FBO pode ser menor que o painel
+
+A resolução nativa do X55 (720x1280, girada = 1280x720) é o teto do RK3566:
+num jogo que enche a tela, o custo por pixel é o que limita o fps. O patch do
+`libSDL2` ganhou `SDL_VIDEO_KMSDRM_ROTATE_SCALE` (0.25..1, padrão 1): reduz o
+tamanho lógico — o FBO onde o app desenha — e o blit de apresentação amplia de
+volta para o painel com `GL_LINEAR`. Só vale no caminho girado (é onde o FBO
+existe); sem rotação nada muda.
+
+Medido no X55 em 22/12/2026 (`neon-drift`, 300 quadros):
+
+| escala | lógico | fps | ms_cpu | ms_swap |
+| ---: | --- | ---: | ---: | ---: |
+| 1.0 | 1280x720 | 36,8 | 10,52 | 16,24 |
+| 0.8333 | 1067x600 | 37,2 | 10,50 | 15,91 |
+| 0.75 | 960x540 | 38,5 | 10,29 | 15,29 |
+| 0.70 | 900x506 | 47,7 | 9,38 | 11,21 |
+| 0.625 | 800x450 | 53,9 | 8,82 | 9,37 |
+| **0.5625** | **720x405** | **57,9** | 8,57 | 8,36 |
+| 0.50 | 640x360 | 57,9 | 8,47 | 8,46 |
+
+O joelho é ~0,70 e a curva **satura em 0,5625 (720x405)** — que é 9:16 exato
+como o painel, e ali o quadro cabe num vblank (≈17 ms). O `panel.renderScale`
+do `device.json` (o X55 declara `0.5625`) vira `escala=` em `/etc/giochi/rotacao`
+e o `giochi-init` o exporta como `SDL_VIDEO_KMSDRM_ROTATE_SCALE`; o launcher e os
+filhos herdam.
+
+```console
+$ cat /etc/giochi/rotacao
+graus=0
+painel_graus=270
+sdl=270
+fbcon=3
+escala=0.5625
+origem=dtb
+
+$ giochi-orientacao
+  escala de render       0.5625 (o toolkit desenha o FBO nesta fracao e amplia para o painel; 1 = nativo)
+
+$ tr '\0' '\n' < /proc/$(pidof giochi-launcher)/environ | grep ROTATE_SCALE
+SDL_VIDEO_KMSDRM_ROTATE_SCALE=0.5625
+```
+
+Para mudar sem rebuild: `escala=0.70` em `/etc/giochi/rotacao` e reiniciar o
+`giochi-init`; `1` desliga. No build, é `panel.renderScale` no `device.json`.
+
+**O que a escala não resolve:** o launcher fica em ~25 fps nos dois tamanhos
+(a cadência de efeitos de 30 Hz e a CPU do próprio app é que limitam, não o
+pixel). O que ganha é o jogo. Detalhe e o que não foi medido: AGENTS §12.108.

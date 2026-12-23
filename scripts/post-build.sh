@@ -433,6 +433,18 @@ if [ -n "$ROT_DTB_FILE" ]; then
     # O fato do hardware não se perde: `painel_graus` é o DTB, e `sdl` diz
     # quanto o toolkit aplica sozinho. Quem desenha no buffer cru (um app de
     # KMS direto, o `drm-capture`, o `giochi-orientacao`) lê `painel_graus`.
+    #
+    # `escala` é quanto o toolkit REDUZ o FBO antes de ampliar para o painel
+    # (§12.108): 1 = nativo. O valor vem de `panel.renderScale` do device.json e
+    # o `giochi-init` o transforma em `SDL_VIDEO_KMSDRM_ROTATE_SCALE`.
+    ROT_ESCALA=1
+    if [ -n "${GIOCHI_DEVICE_JSON:-}" ] && [ -r "$GIOCHI_DEVICE_JSON" ]; then
+        if ! ROT_ESCALA=$(node "$ROT_HELPER" escala "$GIOCHI_DEVICE_JSON"); then
+            echo "post-build: ERRO — panel.renderScale inválida em:" >&2
+            echo "            $GIOCHI_DEVICE_JSON" >&2
+            exit 1
+        fi
+    fi
     if [ "${SDL2_GIRA:-0}" = "1" ]; then
         ROT_APPS=0
         ROT_SDL="$ROT_DTB"
@@ -445,9 +457,10 @@ if [ -n "$ROT_DTB_FILE" ]; then
         echo "painel_graus=$ROT_DTB"
         echo "sdl=$ROT_SDL"
         echo "fbcon=$((ROT_DTB / 90))"
+        echo "escala=$ROT_ESCALA"
         echo "origem=dtb"
     } >"$TARGET_DIR/etc/giochi/rotacao"
-    echo "post-build: /etc/giochi/rotacao — painel ${ROT_DTB}°, apps ${ROT_APPS}° (SDL gira ${ROT_SDL}°, fbcon $((ROT_DTB / 90)))"
+    echo "post-build: /etc/giochi/rotacao — painel ${ROT_DTB}°, apps ${ROT_APPS}° (SDL gira ${ROT_SDL}°, fbcon $((ROT_DTB / 90)), escala ${ROT_ESCALA})"
 fi
 
 # ── /etc/os-release: o nome da distro é o que terceiros leem ──

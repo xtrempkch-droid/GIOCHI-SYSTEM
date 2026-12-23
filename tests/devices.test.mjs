@@ -237,6 +237,47 @@ test("o caminho do repositório é utilizado como raiz", () => {
   }
 });
 
+test("panel.renderScale: 0.25..1, e só faz sentido com rotação (§12.108)", async () => {
+  // A escala de render mora no device.json porque é fato do APARELHO (medido),
+  // como a rotação. Fora da faixa o patch do libSDL2 ignora o valor EM
+  // SILÊNCIO — por isso o schema recusa aqui, onde o build ainda pode falhar.
+  const base = await loadDevice("qemu-aarch64");
+  const valido = await validateDevice({
+    ...base,
+    panel: { width: 720, height: 1280, rotation: 270, renderScale: 0.5625 },
+  });
+  assert.deepEqual(valido, [], `o caso do X55 foi recusado: ${valido.join("; ")}`);
+
+  for (const renderScale of [0.2, 0.24, 1.01, 1.5, 0, -1, "0.5625"]) {
+    const erros = await validateDevice({
+      ...base,
+      panel: { width: 720, height: 1280, rotation: 270, renderScale },
+    });
+    assert.ok(
+      erros.some((erro) => erro.includes("panel.renderScale")),
+      `aceitou panel.renderScale=${JSON.stringify(renderScale)}`,
+    );
+  }
+
+  // Sem rotação não existe o FBO do toolkit, então a escala não teria efeito
+  // nenhum: pedir isso em silêncio é o verde-e-errado que o projeto persegue.
+  const semRotacao = await validateDevice({
+    ...base,
+    panel: { width: 640, height: 480, renderScale: 0.5 },
+  });
+  assert.ok(
+    semRotacao.some((erro) => erro.includes("panel.renderScale") && erro.includes("rotação")),
+    `aceitou renderScale num painel sem rotation: ${semRotacao.join("; ")}`,
+  );
+
+  // 1 é "nativo" e é sempre aceito, com ou sem rotação (é a ausência da chave).
+  const nativo = await validateDevice({
+    ...base,
+    panel: { width: 640, height: 480, renderScale: 1 },
+  });
+  assert.deepEqual(nativo, [], `renderScale=1 num painel paisagem devia passar: ${nativo.join("; ")}`);
+});
+
 test("panel.rotation só aceita 0/90/180/270 — graus anti-horários, como no DT", async () => {
   // A propriedade do DT é em graus ANTI-HORÁRIOS; o fbcon usa 0..3. Guardar a
   // conversão no schema evitaria o erro de pôr `3` aqui esperando "270°".

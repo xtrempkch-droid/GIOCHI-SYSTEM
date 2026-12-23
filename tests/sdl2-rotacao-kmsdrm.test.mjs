@@ -214,10 +214,42 @@ test("a apresentacao leva o topo do app para o lado que o console usa", async ()
   assert.match(p, /case 180: u = 1\.f - bx; v = 1\.f - by;/, "180 gira os dois eixos");
 });
 
+test("a escala de render existe no patch: so' no caminho girado, com faixa e log", async () => {
+  // §12.108. O FBO pode ser MENOR que o painel: `SDL_VIDEO_KMSDRM_ROTATE_SCALE`
+  // (0.25..1, padrao 1) multiplica o tamanho LOGICO e o blit de apresentacao
+  // amplia de volta com GL_LINEAR. Medido no X55 em 22/12/2026: o mesmo jogo
+  // vai de 36,8 fps (1280x720) a 57,9 fps (720x405).
+  const p = await ler(PATCH);
+  assert.match(p, /SDL_VIDEO_KMSDRM_ROTATE_SCALE/, "o nome da variavel tem de ser este");
+  assert.match(p, /static float KMSDRM_RotateScale\(void\)/, "leitura da variavel");
+  assert.match(p, /v = SDL_atof\(env\);/, "o valor e' fracao (0.5625), nao inteiro");
+  // Fora da faixa e' IGNORADO COM LOG: um nome errado de variavel nao pode
+  // virar "escala 1" em silencio (e' o §12.16 de sempre).
+  assert.match(p, /if \(v < 0\.25 \|\| v > 1\.0\) \{/, "faixa aceita: 0.25..1");
+  assert.match(p, /SDL_VIDEO_KMSDRM_ROTATE_SCALE=%s ignorado/, "valor invalido tem de avisar");
+  // Arredonda e nunca zera: um lado 0 daria FBO impossivel.
+  assert.match(p, /v = \(int\)\(\(float\)n \* s \+ 0\.5f\);/, "arredonda para o inteiro mais proximo");
+  assert.match(p, /return v > 0 \? v : 1;/, "nunca devolve 0");
+  // A escala entra pelos dois lados logicos, e CEDO nos dois: a janela, o
+  // desktop_mode, o current_mode e o FBO leem daqui.
+  assert.match(p, /return KMSDRM_LogicalScaled\(dispdata->mode\.vdisplay\);/);
+  assert.match(p, /return KMSDRM_LogicalScaled\(dispdata->mode\.hdisplay\);/);
+  // Sem rotacao o caminho antigo roda inteiro: a escala NAO e' aplicada.
+  const ini = p.indexOf("+int KMSDRM_LogicalWidth");
+  const largura = p.slice(ini, p.indexOf("+int KMSDRM_LogicalHeight", ini));
+  assert.match(largura, /if \(dispdata->panel_rotation == 90 \|\| dispdata->panel_rotation == 270\) \{/);
+  assert.match(largura, /\n\+    return dispdata->mode\.hdisplay;/, "fora de 90/270 fica o tamanho do painel");
+  // O log diz o que aconteceu: o launcher imprime a janela que recebeu, e quem
+  // depura o aparelho precisa ver a escala aplicada no mesmo lugar.
+  assert.match(p, /KMSDRM: escala de render %.4g/, "o log tem de mostrar a escala aplicada");
+});
+
 test("o external.mk documenta o patch e a variavel de A/B", async () => {
   const e = await ler(EXTERNAL);
   assert.match(e, /rotacao do painel no KMSDRM/, "secao do patch no external.mk");
   assert.match(e, /SDL_VIDEO_KMSDRM_ROTATE/, "a sobreposicao tem de estar documentada");
+  assert.match(e, /SDL_VIDEO_KMSDRM_ROTATE_SCALE/, "e a escala de render (§12.108)");
+  assert.match(e, /panel\.renderScale/, "com o caminho device.json -> /etc/giochi/rotacao -> env");
   assert.match(e, /panel orientation/, "e a fonte da deteccao");
   // O `external.mk` e' o ULTIMO include (Makefile:545); um `+=` aqui soma.
   assert.doesNotMatch(e, /^\s*(SDL2_CONF_OPTS\s*\+=)/m, "o dummy usa := de proposito; nao misturar");

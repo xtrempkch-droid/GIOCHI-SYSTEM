@@ -129,6 +129,13 @@ graus_app_contrato() {
     sed -n 's/^graus=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
 }
 
+# Quanto o toolkit REDUZ o FBO antes de ampliar para o painel (1 = nativo). Nao
+# e' rotacao: e' a escala de render do patch do libSDL2 (AGENTS §12.108). Quem
+# aplica e' o `SDL_VIDEO_KMSDRM_ROTATE_SCALE`, que o `giochi-init` exporta daqui.
+escala_contrato() {
+    sed -n 's/^escala=//p' "$ROTACAO_SISTEMA" 2>/dev/null | head -n 1
+}
+
 fbcon_valor() { cat "$FBCON_ROTATE" 2>/dev/null; }
 
 # O console de texto só gira se o fbcon TIVER assumido. Com
@@ -151,6 +158,7 @@ DT=$(graus_dt)
 CONTRATO=$(graus_painel_contrato)
 SDL_GIRA=$(graus_sdl_contrato)
 APP=$(graus_app_contrato)
+ESCALA=$(escala_contrato)
 FBCON=$(fbcon_valor)
 MODO=$(orientacao_por_modo)
 if fbcon_assumiu; then ASSUMIU=sim; else ASSUMIU=nao; fi
@@ -167,6 +175,7 @@ if [ "$JSON" = 1 ]; then
     echo "contrato_graus=${CONTRATO:-ausente}"
     echo "sdl_graus=${SDL_GIRA:-0}"
     echo "app_graus=${APP:-0}"
+    echo "escala_render=${ESCALA:-1}"
     echo "fbcon_rotate=${FBCON:-indefinido}"
     echo "fbcon_assumiu=$ASSUMIU"
     echo "painel=$MODO"
@@ -187,6 +196,7 @@ echo
 printf '  %-22s %s\n' "device tree"      "${DT:-indefinido}°  ← a fonte"
 printf '  %-22s %s\n' "/etc/giochi/rotacao" \
     "painel=${CONTRATO:-ausente}° (do DTB)  app=${APP:-?}° (o que sobra para o app)  sdl=${SDL_GIRA:-0}°"
+printf '  %-22s %s\n' "escala de render" "${ESCALA:-1} (o toolkit desenha o FBO nesta fracao e amplia para o painel; 1 = nativo)"
 printf '  %-22s %s\n' "fbcon/rotate"     "${FBCON:-indefinido}"
 printf '  %-22s %s\n' "fbcon assumiu"    "$ASSUMIU"
 printf '  %-22s %s\n' "painel"           "$MODO"

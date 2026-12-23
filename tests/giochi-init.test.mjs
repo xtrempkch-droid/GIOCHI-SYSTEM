@@ -462,6 +462,62 @@ test("com o patch do SDL2, o init exporta GIOCHI_ROTATE=0 (§12.95)", async () =
   await rm(dir, { recursive: true, force: true });
 });
 
+test("o init exporta a escala de render do contrato para o toolkit (§12.108)", async () => {
+  // `escala=` em /etc/giochi/rotacao é a fração do alvo lógico em que o patch
+  // do libSDL2 desenha o FBO (medido no X55: 0.5625 = 720x405, 57,9 fps contra
+  // 36,8 fps a 1280x720). Quem lê a variável é o patch; o init só a entrega.
+  const dir = await montaRaiz({
+    comLauncher: true,
+    corpoLauncher:
+      '#!/bin/sh\nprintf "%s" "${SDL_VIDEO_KMSDRM_ROTATE_SCALE:-vazio}" >"$(dirname "$0")/esc.txt"\nexit 0\n',
+  });
+  const rotacao = path.join(dir, "rotacao");
+  await writeFile(
+    rotacao,
+    "graus=0\npainel_graus=270\nsdl=270\nfbcon=3\nescala=0.5625\norigem=dtb\n",
+  );
+
+  await roda(dir, 4000, {
+    GIOCHI_ROTACAO_FILE: rotacao,
+    SDL_VIDEO_KMSDRM_ROTATE_SCALE: "",
+  });
+
+  const lida = (
+    await readFile(path.join(dir, "opt/giochi/apps/launcher/bin/esc.txt"), "utf8")
+  ).trim();
+  assert.equal(lida, "0.5625", "o launcher (e os filhos) têm de receber a escala do contrato");
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("escala ausente (ou inválida) não exporta nada, e a do ambiente vence", async () => {
+  // Três casos que o `:-` e o `case` protegem: contrato de imagem antiga (sem
+  // a chave) não pode inventar escala; valor quebrado no arquivo não pode
+  // chegar ao toolkit; e quem definiu a sua (A/B, um jogo específico) continua
+  // mandando — a mesma regra do GIOCHI_ROTATE e do SDL_VIDEODRIVER.
+  for (const [contrato, ambiente, esperado] of [
+    ["graus=0\npainel_graus=270\nsdl=270\nfbcon=3\norigem=dtb\n", "", "vazio"],
+    ["graus=0\npainel_graus=270\nsdl=270\nfbcon=3\nescala=abc\norigem=dtb\n", "", "vazio"],
+    ["graus=0\npainel_graus=270\nsdl=270\nfbcon=3\nescala=0.5625\norigem=dtb\n", "0.75", "0.75"],
+  ]) {
+    const dir = await montaRaiz({
+      comLauncher: true,
+      corpoLauncher:
+        '#!/bin/sh\nprintf "%s" "${SDL_VIDEO_KMSDRM_ROTATE_SCALE:-vazio}" >"$(dirname "$0")/esc.txt"\nexit 0\n',
+    });
+    const rotacao = path.join(dir, "rotacao");
+    await writeFile(rotacao, contrato);
+    await roda(dir, 4000, {
+      GIOCHI_ROTACAO_FILE: rotacao,
+      SDL_VIDEO_KMSDRM_ROTATE_SCALE: ambiente,
+    });
+    const lida = (
+      await readFile(path.join(dir, "opt/giochi/apps/launcher/bin/esc.txt"), "utf8")
+    ).trim();
+    assert.equal(lida, esperado, `contrato=${JSON.stringify(contrato)} ambiente=${JSON.stringify(ambiente)}`);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("o arquivo de rotação do USUÁRIO vence o do sistema", async () => {
   // O launcher lê `GIOCHI_ROTATE` antes do arquivo do usuário; se o init
   // exportasse sempre, a escolha do usuário seria ignorada no arranque.
