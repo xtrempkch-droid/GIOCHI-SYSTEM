@@ -115,11 +115,12 @@ o que foi medido, e deixar a decisão com quem responde pelo código.
 - Estrutura de repositório, `.gitignore`, `.gitattributes`, licença MIT.
 - `device/devices.json` como fonte da verdade da lista **e** da matriz de CI.
 - `device.json` por aparelho, validado por schema em `scripts/lib/devices.mjs`.
-- 7 aparelhos registrados, **2 habilitados** (desde 02/12/2026): `qemu-aarch64`
-  e **`powkiddy-x55`** (release, 14/11/2026). `r35s` (15/11/2026) e
-  `powkiddy-x35h` (17/11/2026) **bootaram em hardware** e continuam `ready` no
-  `device.json` — o que mudou foi só `enabled: false`, que os tira da matriz.
-  Os outros 3 são drafts sem defconfig.
+- 7 aparelhos registrados, **3 habilitados**: `qemu-aarch64`, **`powkiddy-x55`**
+  (release, 14/11/2026) e **`powkiddy-x35h`** (habilitado em 22/12/2026 — o
+  aparelho bootou em hardware desde 04/11/2026 e o dono do projeto o declarou
+  maduro). `r35s` (15/11/2026) **bootou em hardware** e continua `ready` no
+  `device.json` — o que o tira da matriz é só `enabled: false`. Os outros 3
+  são drafts sem defconfig.
 
   **Por que `status` não virou `draft` junto:** `status` registra um **fato de
   hardware** (aquela imagem bootou naquele aparelho), `enabled` registra uma
@@ -418,11 +419,12 @@ Giochi system/
   É também o "comentar" do JSON: `devices.json` não aceita comentário, então
   desligar é `enabled: false` + uma `note` no item, e religar é uma palavra.
 
-**Estado do índice desde 02/12/2026:** só `powkiddy-x55` e `qemu-aarch64` estão
-habilitados. Os cinco demais (`powkiddy-x35s`, `powkiddy-x35h`, `r35s`,
+**Estado do índice desde 22/12/2026:** `powkiddy-x55`, `powkiddy-x35h` e
+`qemu-aarch64` estão habilitados. Os quatro demais (`powkiddy-x35s`, `r35s`,
 `steamdeck`, `generic-x64`) continuam **declarados e validados** — pasta,
 `device.json`, fragmento e testes intactos — e voltam com `enabled: true`. O
-build de cada aparelho custa ~1 h de runner; com dois, o ciclo cabe no dia. Ver
+build de cada aparelho custa ~1 h de runner; a matriz roda em paralelo, então o
+relógio é o do job mais lento e o que cresce é a cota. Ver
 `docs/github-actions.md`.
 
 ### `device/<pasta>/device.json`
@@ -8766,7 +8768,7 @@ faixa via `EVIOCGABS` com reserva no mapa, remoção do device).
 | `qemu-aarch64` | `qemu-aarch64/` | virtual | arm64 | **ready (habilitado)** | nada — é o smoke test do pipeline, e roda em todo push |
 | `powkiddy-x55` | `powkiddy x55/` | RK3566 | arm64 | **ready (habilitado)** — o único handheld da matriz | **boota com tela, áudio, Wi-Fi, BT e 16 botões + 4 eixos**; alvo da build de release desde 14/11/2026 — a interface de jogos é do `Giochi app` e entra por overlay |
 | `powkiddy-x35s` | `powkiddy x35s/` | **RK3566** | arm64 | draft | DTS (compartilha com o X35H) e build |
-| `powkiddy-x35h` | `powkiddy x35h/` | **RK3566** | arm64 | ready, **desabilitado desde 02/12/2026** | **boota com tela 640x480, `usb0` e SSH**. Liberado em 17/11/2026 para a equipe do OS. Defeito conhecido e não resolvido: a tela não acende em alguns boots frios (§31) — diagnóstico por `scripts/panel-diag.sh --log`. Falta o launcher, o teste A/B de cartão e a faixa dos eixos |
+| `powkiddy-x35h` | `powkiddy x35h/` | **RK3566** | arm64 | **ready (habilitado em 22/12/2026)** | **boota com tela 640x480, `usb0` e SSH**. Liberado em 17/11/2026 para a equipe do OS. Defeito conhecido e não resolvido: a tela não acende em alguns boots frios (§31) — diagnóstico por `scripts/panel-diag.sh --log`. Falta o launcher, o teste A/B de cartão e a faixa dos eixos |
 | `r35s` | `r35s/` | RK3326 | arm64 | ready, **desabilitado desde 02/12/2026** | **BOOTOU em 06/11/2026 e testado por SSH**: tela 640x480, `r36s_Gamepad` com 16 botões + 4 eixos, áudio (`rk817_int`, `Playback Mux = HP` — §12.68), bateria, térmica e GPU (§12.51). Habilitado em 15/11/2026 para a rodada de validação do som |
 | `steamdeck` | `steamdeck/` | x86_64 | x86_64 | draft | kernel, firmware, áudio, Wi-Fi, controle |
 | `generic-x64` | `generic-x64/` | x86_64 | x86_64 | draft | **nunca compilado**; `pc_x86_64_efi_defconfig` declarado para permitir dispatch com `allow_draft` |
@@ -9884,7 +9886,7 @@ O cartão em `/dev/sdd` tem a imagem do R35S de `0bd9383`, **sem** as fontes.
 ### Como retomar
 
 ```bash
-node scripts/validate-devices.mjs       # 7 devices, 2 habilitados
+node scripts/validate-devices.mjs       # 7 devices, 3 habilitados
 node tests/run-all.mjs                  # 552/552 + 1 skip
 GIOCHI_SYSTEM_KEEP_WORK=1 bash scripts/build-in-container.sh powkiddy-x55
 bash scripts/build-in-container.sh --sd-image powkiddy-x55
@@ -13553,3 +13555,23 @@ na frente.
 - **Um jogo com o launcher no meio:** o `neon-drift` foi medido com o DRM livre;
   o caminho de FBO é por processo, então a conclusão é a mesma, mas não foi
   observado com o launcher no ar.
+
+## 52. O `powkiddy-x35h` voltou à matriz (22/12/2026)
+
+Pedido do dono do projeto: o aparelho está maduro o suficiente para ser stable e
+a ativação é uma palavra — `enabled: true` no `devices.json`. O teste completo do
+sistema fica para uma próxima oportunidade.
+
+| Antes | Agora |
+| --- | --- |
+| 3 habilitados: `qemu-aarch64`, `powkiddy-x55` | 3 habilitados: **`qemu-aarch64`, `powkiddy-x55`, `powkiddy-x35h`** |
+
+`validate-devices` → `OK: 7 dispositivo(s), 3 habilitado(s) para build.`;
+`list-devices --github-matrix` passa a devolver a matriz com os três.
+
+`status` continua `ready` — o boot em hardware é fato medido desde 04/11/2026
+(tela 640x480, `usb0`, SSH) e não muda por decisão de operação. O defeito
+conhecido e não resolvido segue registrado no `device.json` e no §31: a tela não
+acende em alguns boots frios, diagnosticável por `scripts/panel-diag.sh --log`.
+Os quatro desabilitados (`powkiddy-x35s`, `r35s`, `steamdeck`, `generic-x64`)
+continuam declarados e validados.

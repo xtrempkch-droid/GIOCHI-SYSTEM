@@ -26,8 +26,8 @@
       "id": "powkiddy-x35h",
       "folder": "powkiddy x35h",
       "arch": "arm64",
-      "enabled": false,
-      "note": "Desligado em 02/12/2026 — build reduzido a x55 + qemu. Suporte completo mantido; volta com enabled:true."
+      "enabled": true,
+      "note": "Habilitado em 22/12/2026 — aparelho maduro (boota com tela, usb0 e SSH desde 04/11/2026; status ready). Entra na matriz com o x55 e o qemu."
     },
     {
       "id": "r35s",

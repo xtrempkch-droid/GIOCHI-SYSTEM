@@ -4,7 +4,7 @@ Imagens **Linux ARM64** mínimas, reproduzíveis e configuradas por dispositivo,
 
 O repositório foi desenhado para receber os dispositivos depois: cada alvo vive em `device/<nome>/` com sua configuração Buildroot, overlay de rootfs e arquivos únicos. O workflow lê esses arquivos, monta uma matriz e gera as imagens.
 
-> **Estado atual:** o device virtual `qemu-aarch64` está habilitado como referência de pipeline e o `powkiddy-x55` (ARM64) está **habilitado** — boota em hardware real com tela, áudio, Wi-Fi, Bluetooth, 16 botões e 4 eixos, e é o alvo da build de release. Os demais são rascunhos desabilitados até receberem kernel, bootloader, firmware e layout de partições.
+> **Estado atual:** o device virtual `qemu-aarch64` está habilitado como referência de pipeline; o `powkiddy-x55` (ARM64) está **habilitado** — boota em hardware real com tela, áudio, Wi-Fi, Bluetooth, 16 botões e 4 eixos, e é o alvo da build de release; e o `powkiddy-x35h` (ARM64) foi **habilitado em 22/12/2026**, depois de bootar em hardware com tela 640x480, `usb0` e SSH. Os demais são rascunhos desabilitados até receberem kernel, bootloader, firmware e layout de partições.
 
 ## O que está incluído
 
@@ -22,7 +22,8 @@ O repositório foi desenhado para receber os dispositivos depois: cada alvo vive
 | --- | --- | --- | --- |
 | `qemu-aarch64` | arm64 | ready | habilitado |
 | `powkiddy-x55` | arm64 | ready | habilitado |
-| `r35s` / `powkiddy-x35h` | arm64 | ready | **desabilitado** |
+| `powkiddy-x35h` | arm64 | ready | habilitado |
+| `r35s` | arm64 | ready | **desabilitado** |
 | `powkiddy-x35s` | arm64 | draft | desabilitado |
 | `steamdeck` / `generic-x64` | x86_64 | draft | desabilitado |
 | `_template` | — | template | não listado |
@@ -31,11 +32,12 @@ A lista oficial é [`device/devices.json`](./device/devices.json). A pasta `qemu
 
 **`Estado` e `Build` são coisas diferentes.** `ready` = a imagem bootou naquele
 aparelho (medição). `habilitado` = entra na matriz de CI agora (operação). O
-`r35s` e o `powkiddy-x35h` bootaram e continuam `ready`, mas saíram da matriz em
-02/12/2026: **157 → 68 minutos de runner por rodada**, medidos em runs
-consecutivos. A matriz do Actions roda os aparelhos **em paralelo**, então o
-ganho de relógio é de 16 min (63 → 47) — o grande é a cota, não a espera. Para
-construí-los: `enabled: true` naquele aparelho, ou `--device <id>` no dispatch.
+`r35s` bootou e continua `ready`, mas está fora da matriz desde 02/12/2026: a
+redução de quatro para dois aparelhos levou **157 → 68 minutos de runner por
+rodada**, medidos em runs consecutivos. A matriz do Actions roda os aparelhos
+**em paralelo**, então o ganho de relógio é de 16 min (63 → 47) — o grande é a
+cota, não a espera. Para construí-lo: `enabled: true` naquele aparelho, ou
+`--device <id>` no dispatch. O `powkiddy-x35h` voltou à matriz em 22/12/2026.
 
 ## Estrutura do repositório
 
