@@ -118,18 +118,38 @@ export function validateCmdlineSpec(spec) {
 }
 
 /**
- * Compõe a cmdline. `partuuid` é o da partição do rootfs (ex.: `47494f43-02`).
+ * Compõe a cmdline.
+ *
+ * `uuid` é o UUID do filesystem rootfs (o padrão agora: é único por build e não
+ * colide com imagens antigas em outra mídia do aparelho). `partuuid` continua
+ * aceito para os testes e consumidores antigos.
  */
-export function buildKernelCmdline(spec, { partuuid } = {}) {
+export function buildKernelCmdline(spec, { partuuid, uuid } = {}) {
   const errors = validateCmdlineSpec(spec);
-  if (partuuid === undefined) {
-    errors.push("partuuid não informado: o kernel precisa saber onde está o rootfs.");
+  if (partuuid !== undefined && uuid !== undefined) {
+    errors.push("partuuid e uuid são exclusivos: informe só um para o root.");
+  }
+  if (uuid !== undefined) {
+    if (
+      typeof uuid !== "string" ||
+      !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(
+        uuid,
+      )
+    ) {
+      errors.push("uuid inválido: esperado o UUID do filesystem (8-4-4-4-12).");
+    }
+  } else if (partuuid === undefined) {
+    errors.push(
+      "partuuid (ou uuid) não informado: o kernel precisa saber onde está o rootfs.",
+    );
   }
   if (errors.length > 0) {
     throw new Error(errors.join("\n"));
   }
 
-  const parts = [`root=PARTUUID=${partuuid}`];
+  const parts = [
+    uuid !== undefined ? `root=UUID=${uuid}` : `root=PARTUUID=${partuuid}`,
+  ];
 
   // Ordem preservada da cmdline que bootou na X55. Não é cosmético: a ordem dos
   // `console=` define qual vira o console primário, e o `/dev/console` do init

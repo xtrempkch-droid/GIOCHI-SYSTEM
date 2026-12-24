@@ -190,12 +190,20 @@ test("o mapa de botões do X35H tem 16 botões e não declara BTN_MODE", async (
   );
 });
 
-test("o log de boot é ligado só neste aparelho", async () => {
-  // Sem TTL/Wi-Fi/BT o cartão é o único canal. O marcador não pode existir no
-  // overlay comum (a X55 tem console e não precisa escrever no cartão a cada
-  // boot).
+test("o boot do X35H é padrão como o da X55: sem marcador de boot-log", async () => {
+  // O marcador `/etc/giochi/boot-log` liga o S10/S96bootlog. No fim do boot o
+  // S96 roda o `giochi-selftest`, que executa `kmscube` na tela (o cubo 3D) e
+  // escreve no /dev/tty0, deixando o console de texto visível. Isso tornava o
+  // boot do X35H diferente do X55. O diagnóstico continua disponível criando o
+  // marcador à mão quando for necessário; a imagem padrão sai SEM ele.
   const comum = path.join(ROOT, "device/common/rootfs-overlay/etc/giochi/boot-log");
   await assert.rejects(readFile(comum), "o marcador de log vazou para o overlay comum");
-  const marcador = await readFile(path.join(DIR, "rootfs-overlay/etc/giochi/boot-log"));
-  assert.equal(marcador.length, 0, "o marcador é um arquivo vazio; o conteúdo não importa");
+  await assert.rejects(
+    readFile(path.join(DIR, "rootfs-overlay/etc/giochi/boot-log")),
+    "o X35H voltou a ter o marcador de boot-log: o boot mostra console + cubo 3D",
+  );
+  // O overlay do aparelho continua existindo (device-id/motd), então o build
+  // não fica sem overlay próprio.
+  const id = await readFile(path.join(DIR, "rootfs-overlay/etc/giochi-system/device-id"), "utf8");
+  assert.equal(id.trim(), "powkiddy-x35h");
 });

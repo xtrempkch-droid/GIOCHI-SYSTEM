@@ -117,6 +117,37 @@ test("sem partuuid a composição falha em vez de gerar cmdline sem root", () =>
   assert.throws(() => buildKernelCmdline({ console: "ttyS2" }), /partuuid/);
 });
 
+test("root=UUID do filesystem evita colisão com imagem antiga em outra mídia", () => {
+  // O PARTUUID do MBR é fixo (0x47494f43) entre builds, então uma imagem
+  // antiga na eMMC interna do X35H tem o mesmo `47494f43-02` que o cartão SD.
+  // O UUID do ext4 é único por build e aponta para ESTE rootfs.
+  const UUID = "7fb0bb17-e5bb-4425-a1af-f2ce781a95a6";
+  const line = buildKernelCmdline({ console: "ttyS2", baud: 1500000 }, { uuid: UUID });
+  assert.equal(
+    line,
+    `root=UUID=${UUID} rootwait rw rootfstype=ext4 console=ttyS2,1500000n8`,
+  );
+  assert.throws(
+    () => buildKernelCmdline({ console: "ttyS2" }, { uuid: UUID, partuuid: PARTUUID }),
+    /exclusivos/,
+  );
+  assert.throws(
+    () => buildKernelCmdline({ console: "ttyS2" }, { uuid: "nao-e-uuid" }),
+    /uuid inválido/,
+  );
+});
+
+test("make-sd-image.sh usa o UUID do rootfs, não o PARTUUID fixo", async () => {
+  const script = await readFile(path.join(ROOT, "scripts", "make-sd-image.sh"), "utf8");
+  assert.match(script, /dumpe2fs -h "\$OUT_DIR\/rootfs\.ext4"/, "tem de ler o UUID do rootfs gerado");
+  assert.match(script, /device-info\.mjs" "\$DEVICE_ID" cmdline --uuid "\$ROOTFS_UUID"/);
+  assert.doesNotMatch(
+    script,
+    /cmdline --partuuid/,
+    "o root=PARTUUID fixo volta a colidir com imagem antiga em outra mídia",
+  );
+});
+
 test("validação rejeita os erros que já custaram tempo neste projeto", async () => {
   const casos = [
     [{ baud: 1500000 }, /console/],

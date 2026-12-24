@@ -8769,7 +8769,7 @@ faixa via `EVIOCGABS` com reserva no mapa, remoção do device).
 | `powkiddy-x55` | `powkiddy x55/` | RK3566 | arm64 | **ready (habilitado)** — o único handheld da matriz | **boota com tela, áudio, Wi-Fi, BT e 16 botões + 4 eixos**; alvo da build de release desde 14/11/2026 — a interface de jogos é do `Giochi app` e entra por overlay |
 | `powkiddy-x35s` | `powkiddy x35s/` | **RK3566** | arm64 | draft | DTS (compartilha com o X35H) e build |
 | `powkiddy-x35h` | `powkiddy x35h/` | **RK3566** | arm64 | **ready (habilitado em 22/12/2026)** | **boota com tela 640x480, `usb0` e SSH**. Liberado em 17/11/2026 para a equipe do OS. Defeito conhecido e não resolvido: a tela não acende em alguns boots frios (§31) — diagnóstico por `scripts/panel-diag.sh --log`. Falta o launcher, o teste A/B de cartão e a faixa dos eixos |
-| `r35s` | `r35s/` | RK3326 | arm64 | ready, **desabilitado desde 02/12/2026** | **BOOTOU em 06/11/2026 e testado por SSH**: tela 640x480, `r36s_Gamepad` com 16 botões + 4 eixos, áudio (`rk817_int`, `Playback Mux = HP` — §12.68), bateria, térmica e GPU (§12.51). Habilitado em 15/11/2026 para a rodada de validação do som |
+| `r35s` | `r35s/` | RK3326 | arm64 | ready, **habilitado em 24/12/2026** (ficou `enabled: false` de 02/12 a 24/12) | **BOOTOU em 06/11/2026 e testado por SSH**: tela 640x480, `r36s_Gamepad` com 16 botões + 4 eixos, áudio (`rk817_int`, `Playback Mux = HP` — §12.68), bateria, térmica e GPU (§12.51). Habilitado em 15/11/2026 para a rodada de validação do som |
 | `steamdeck` | `steamdeck/` | x86_64 | x86_64 | draft | kernel, firmware, áudio, Wi-Fi, controle |
 | `generic-x64` | `generic-x64/` | x86_64 | x86_64 | draft | **nunca compilado**; `pc_x86_64_efi_defconfig` declarado para permitir dispatch com `allow_draft` |
 

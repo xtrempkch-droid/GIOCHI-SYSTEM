@@ -63,7 +63,8 @@ EDID nem DDC, e o modo vem de uma `drm_display_mode` escrita em C, casada por
 não há SSH):
 
 ```bash
-# o S96bootlog grava /tmp/giochi-boot.log na FAT do cartão a cada boot
+# com o marcador /etc/giochi/boot-log criado à mão, o S96bootlog grava
+# giochi-boot.log na FAT do cartão a cada boot
 bash scripts/panel-diag.sh --log giochi-boot.log
 ```
 
@@ -135,9 +136,12 @@ rejeitos.
 Não há TTL, não há Wi-Fi, não há Bluetooth. O único canal é a tela — e se a tela
 for justamente o que está quebrado, não sobra nada.
 
-Por isso o `rootfs-overlay` deste aparelho traz o marcador
-`/etc/giochi/boot-log`, que liga o `S96bootlog` (comum). Ele monta a **partição
-FAT** do cartão, grava `giochi-boot.log` e desmonta. Procedimento:
+**A imagem padrão sai SEM o marcador** `/etc/giochi/boot-log`, para o boot ser
+igual ao da X55: splash e interface, sem console de texto e sem o `kmscube` do
+`giochi-selftest` no fim do boot. O marcador continua sendo opt-in: criar
+`/etc/giochi/boot-log` (arquivo vazio) no overlay do aparelho liga o `S96bootlog`
+(comum), que monta a **partição FAT** do cartão, grava `giochi-boot.log` e
+desmonta. Procedimento, quando o marcador for ativado:
 
 ```text
 1. liga o aparelho, espera ~40 s
@@ -150,8 +154,20 @@ O log traz cmdline, `dmesg` completo, `/proc/bus/input/devices`, estado do DRM
 `giochi-selftest`. É a diferença entre "não ligou" e "morreu no probe do painel
 com `-517`".
 
-Em aparelho com console (X55) o marcador não existe e o script sai na primeira
-linha.
+Sem o marcador, os scripts `S10bootlog`/`S96bootlog` saem na primeira linha.
+
+## Boot com eMMC antiga: o cartão SD manda
+
+Este aparelho tem uma **eMMC interna** que pode conter uma imagem antiga (com
+`/Image` e `extlinux/` de outra instalação). O `boot.scr` do cartão agora boota
+do mesmo dispositivo/partição que o carregou (`devnum`/`distro_bootpart` do
+U-Boot) e só cai no laço `mmc 0/1` se esses dados não existirem — antes ele
+começava por `mmc 0` (a eMMC) e carregava o kernel velho dela.
+
+O rootfs também passou a ser identificado por `root=UUID=<uuid do ext4>` em vez
+de `root=PARTUUID=47494f43-02`: o id do MBR é fixo entre imagens, então uma
+imagem antiga na eMMC tinha o mesmo PARTUUID e o kernel podia montar o rootfs
+errado.
 
 ## O que NÃO foi confirmado
 

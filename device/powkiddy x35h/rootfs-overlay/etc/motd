@@ -1,0 +1,25 @@
+Giochi System — Powkiddy X35H
+=============================
+
+Handheld RK3566 (4x Cortex-A55, Mali-G52, ~1 GB) com painel MIPI-DSI
+Sitronix ST7703 640x480.
+
+Device ID: powkiddy-x35h
+Console:   ttyS2 @ 1500000 8N1 (pads, sem TTL exposto)
+
+Funcionando nesta imagem:
+  - boot pelo cartão SD, sozinho
+  - tela 640x480 com backlight e render node do panfrost
+  - 16 botões de gamepad (gpio-keys-control) + 2 de volume
+  - 4 eixos analógicos (adc-joystick, ABS_X/Y/RX/RY)
+  - áudio pelo codec RK817 (placa rk817_ext)
+  - dongle Wi-Fi USB (wpa_supplicant, iw, wireless-regdb)
+  - USB gadget, ssh, entropia por hardware
+
+Sem rádio onboard: não há Wi-Fi nem Bluetooth integrados.
+
+Pendente:
+  - interface de jogos: o launcher é do Giochi app, não deste sistema
+  - dongle Bluetooth: kernel suporta, falta o userspace (bluez)
+
+Diagnóstico do aparelho:  giochi-selftest

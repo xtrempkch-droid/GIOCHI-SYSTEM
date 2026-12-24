@@ -242,6 +242,25 @@ test("o boot.scr NÃO crava o número do controlador SD", () => {
   assert.match(conteudo, /\$\{dev\}:1/, "e usar a variável do laço no load");
 });
 
+test("o boot.scr prefere o device que o carregou (mmc 0 pode ser eMMC antiga)", () => {
+  // Caso real do X35H: a eMMC interna (mmc 0) tem um /Image de outra
+  // instalação; o cartão SD é mmc 1. O laço `for dev in 0 1` começava pela
+  // eMMC e bootava o kernel velho — o sintoma era "atualizei o cartão e o
+  // sistema continua o mesmo". O U-Boot exporta `devnum` e `distro_bootpart`
+  // quando localiza o boot.scr; o script tem de usá-los antes do laço.
+  const script = readFileSync(`${ROOT}scripts/make-sd-image.sh`, "utf8");
+  const bloco = script.slice(script.indexOf('cat >"$WORK/boot.cmd"'));
+  const conteudo = bloco.slice(0, bloco.indexOf("\nEOF\n"));
+  assert.match(conteudo, /\\\$\{distro_bootpart\}/, "não usa distro_bootpart");
+  assert.match(conteudo, /\\\$\{devnum\}/, "não usa devnum");
+  const iDevnum = conteudo.indexOf("devnum");
+  const iLoop = conteudo.indexOf("for dev in 0 1");
+  assert.ok(
+    iDevnum > 0 && iDevnum < iLoop,
+    "o uso de devnum tem de vir ANTES do laço genérico",
+  );
+});
+
 test("o bootcmd fixa mmc0 — o scan genérico não acha o cartão", () => {
   // boot_targets padrão = "mmc1 mmc0 nvme scsi usb pxe dhcp spi". O cartão é o
   // mmc0, então `bootflow scan` começa por um device que não existe e desiste
