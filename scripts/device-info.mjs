@@ -6,11 +6,12 @@ import { buildKernelCmdline, validateCmdlineSpec } from "./lib/cmdline.mjs";
 
 const argv = process.argv.slice(2);
 
-// `--uuid` identifica o filesystem rootfs (é o que o make-sd-image.sh usa).
-// `--partuuid` continua aceito para documentação/teste e consumidores antigos.
-// Sem nenhum dos dois a cmdline sai com um marcador.
+// `--partuuid` é opcional: sem ele a cmdline sai com um marcador, o que serve
+// para documentação e teste. Com ele (é o que o make-sd-image.sh faz) sai a
+// linha que vai para o extlinux.conf e o boot.scr.
+// `root=UUID=` NÃO é aceito: o kernel sem initramfs só entende `PARTUUID=`
+// (ver o comentário em `scripts/lib/cmdline.mjs`).
 let partuuid = undefined;
-let uuid = undefined;
 const positional = [];
 for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i];
@@ -19,11 +20,6 @@ for (let i = 0; i < argv.length; i += 1) {
     i += 1;
   } else if (arg.startsWith("--partuuid=")) {
     partuuid = arg.slice("--partuuid=".length);
-  } else if (arg === "--uuid") {
-    uuid = argv[i + 1];
-    i += 1;
-  } else if (arg.startsWith("--uuid=")) {
-    uuid = arg.slice("--uuid=".length);
   } else {
     positional.push(arg);
   }
@@ -33,7 +29,7 @@ const [id, field = "json"] = positional;
 
 if (!id) {
   console.error(
-    "Uso: node scripts/device-info.mjs <device-id> [campo] [--partuuid <partuuid> | --uuid <uuid>]",
+    "Uso: node scripts/device-info.mjs <device-id> [campo] [--partuuid <partuuid>]",
   );
   process.exit(2);
 }
@@ -147,12 +143,9 @@ switch (field) {
       process.exit(2);
     }
     console.log(
-      buildKernelCmdline(
-        device.kernelCmdline,
-        uuid !== undefined
-          ? { uuid }
-          : { partuuid: partuuid ?? "<PARTUUID>" },
-      ),
+      buildKernelCmdline(device.kernelCmdline, {
+        partuuid: partuuid ?? "<PARTUUID>",
+      }),
     );
     break;
   }

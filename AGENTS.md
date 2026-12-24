@@ -13566,12 +13566,53 @@ sistema fica para uma próxima oportunidade.
 | --- | --- |
 | 3 habilitados: `qemu-aarch64`, `powkiddy-x55` | 3 habilitados: **`qemu-aarch64`, `powkiddy-x55`, `powkiddy-x35h`** |
 
-`validate-devices` → `OK: 7 dispositivo(s), 3 habilitado(s) para build.`;
-`list-devices --github-matrix` passa a devolver a matriz com os três.
+`validate-devices` → `OK: 7 dispositivo(s), 4 habilitado(s) para build.`;
+`list-devices --github-matrix` passa a devolver a matriz com os quatro
+(`qemu-aarch64`, `powkiddy-x55`, `powkiddy-x35h` e `r35s`, ativado em 24/12).
 
 `status` continua `ready` — o boot em hardware é fato medido desde 04/11/2026
 (tela 640x480, `usb0`, SSH) e não muda por decisão de operação. O defeito
 conhecido e não resolvido segue registrado no `device.json` e no §31: a tela não
 acende em alguns boots frios, diagnosticável por `scripts/panel-diag.sh --log`.
-Os quatro desabilitados (`powkiddy-x35s`, `r35s`, `steamdeck`, `generic-x64`)
-continuam declarados e validados.
+Os três desabilitados (`powkiddy-x35s`, `steamdeck`, `generic-x64`) continuam
+declarados e validados.
+
+## 53. A imagem do X35H que não mostrava nada: `root=UUID=` não existe sem initramfs (24/12/2026)
+
+A tentativa de trocar o `root=PARTUUID=47494f43-02` por `root=UUID=<uuid do
+ext4>` deixou o aparelho **sem nada na tela**. Causa medida no fonte do kernel
+6.12 (`block/early-lookup.c: early_lookup_bdev`): o kernel mainline, sem
+initramfs, só interpreta `PARTUUID=`, `PARTLABEL=`, `/dev/...` e `major:minor`.
+Quem resolve `UUID=` é o userspace do initramfs, e esta imagem não tem um
+(`CONFIG_INITRAMFS_SOURCE` vazio — o initramfs embutido tem só `/dev`,
+`/dev/console` e `/root`). O kernel não achou o rootfs e parou antes de qualquer
+userspace; o console está na UART (`ttyS2`), então no painel ficou preto.
+
+O que ficou:
+
+1. `scripts/lib/cmdline.mjs` e `scripts/device-info.mjs` voltaram a aceitar só
+   `--partuuid`; `scripts/make-sd-image.sh` voltou a chamar
+   `device-info.mjs "$DEVICE_ID" cmdline --partuuid "$PARTUUID_P2"` e não
+   depende mais de `dumpe2fs`.
+2. `tests/cmdline.test.mjs` prende a invariante: `make-sd-image.sh` não pode
+   voltar a emitir `root=UUID=` (o teste só olha o código, não os comentários).
+3. O marcador `device/powkiddy x35h/rootfs-overlay/etc/giochi/boot-log` foi
+   **recolocado** a pedido do dono: com ele o `S10/S96bootlog` gravam
+   `giochi-boot.log` na FAT do cartão; no fim do boot o `selftest` do S96 mostra
+   o console de texto e roda o `kmscube` no painel. Sem TTL esse log é o único
+   diagnóstico persistente.
+4. Para o cartão ser verificável com a interface, o overlay de apps do
+   `Giochi os` (launcher, launcher-star-dust, musica, cobrinha,
+   giochi-defender, giochi-tower, neon-drift) foi montado com
+   `node GIOCHI-OS/scripts/assemble.mjs apps --apps GIOCHI-APP/app --apps
+   GIOCHI-GAMES` e injetado no `out/powkiddy-x35h/rootfs.ext4` com
+   `injectOverlay` (`scripts/lib/inject.mjs`). O `SHA256SUMS` do `out/` foi
+   atualizado para o novo `rootfs.ext4` e a imagem foi regravada no cartão
+   (`/dev/sdd`, 116 GiB) e conferida por leitura: `extlinux.conf` com
+   `root=PARTUUID=47494f43-02`, `boot.scr` com `devnum`/`distro_bootpart`,
+   `/etc/giochi/boot-log` presente e `giochi-launcher` modo 0755.
+
+> O launcher e os jogos **não** ficam no `GIOCHI-SYSTEM`: são do catálogo do
+> `Giochi app`/`Giochi os` e entram por overlay na montagem da release. O build
+> do CI continua entregando sistema limpo; o `Giochi os` injeta os apps ao
+> empacotar.

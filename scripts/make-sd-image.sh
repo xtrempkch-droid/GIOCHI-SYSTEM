@@ -115,7 +115,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 2
 fi
 
-for command in losetup mkfs.vfat mkfs.ext4 sfdisk mount umount mkimage dd truncate dumpe2fs; do
+for command in losetup mkfs.vfat mkfs.ext4 sfdisk mount umount mkimage dd truncate; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "ERRO: comando ausente: $command" >&2
     case "$command" in
@@ -418,22 +418,14 @@ echo "  p3:      PARTUUID=$PARTUUID_P3 (monta em /user)"
 # ao userspace (propriedade "panel orientation" do conector). O `fbcon=rotate:`
 # era uma segunda fonte e mascarava o DT (§12.88, issue #22).
 #
-# O root é identificado pelo UUID do FILESYSTEM, não pelo PARTUUID do MBR.
-# O PARTUUID é fixo (0x47494f43) para ser reconhecível e determinístico, mas
-# isso significa que uma imagem antiga na eMMC do aparelho tem o MESMO
-# `47494f43-02` que o cartão SD — e o kernel pode montar a partição errada. O
-# UUID do ext4 é único por build, então o `root=UUID=` aponta para o rootfs
-# deste cartão sem ambiguidade (caso real do X35H, que tem uma eMMC com imagem
-# antiga).
-ROOTFS_UUID="$(dumpe2fs -h "$OUT_DIR/rootfs.ext4" 2>/dev/null \
-  | awk -F: '/^Filesystem UUID:/ { gsub(/[ \t]/,"",$2); print $2; exit }')"
-if [[ ! "$ROOTFS_UUID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-  echo "ERRO: não consegui ler o UUID do rootfs em $OUT_DIR/rootfs.ext4 (recebi '${ROOTFS_UUID:-vazio}')." >&2
-  echo "Sem UUID não há como garantir que o kernel monte ESTE rootfs." >&2
-  exit 2
-fi
-echo "  rootfs:  UUID=$ROOTFS_UUID"
-if ! KERNEL_CMDLINE="$(node "$ROOT/scripts/device-info.mjs" "$DEVICE_ID" cmdline --uuid "$ROOTFS_UUID")"; then
+# O root é identificado por PARTUUID, que é o que o kernel mainline entende SEM
+# initramfs (`block/early-lookup.c: early_lookup_bdev` aceita `PARTUUID=`,
+# `PARTLABEL=`, `/dev/...` e major:minor). `root=UUID=<uuid do ext4>` NÃO é
+# interpretado pelo kernel — quem resolve UUID é o userspace do initramfs, e
+# esta imagem não tem um (`CONFIG_INITRAMFS_SOURCE` vazio). Medido no X35H em
+# 24/12/2026: a imagem com `root=UUID=` não mostra nada na tela, o kernel não
+# acha o rootfs e para antes de qualquer userspace.
+if ! KERNEL_CMDLINE="$(node "$ROOT/scripts/device-info.mjs" "$DEVICE_ID" cmdline --partuuid "$PARTUUID_P2")"; then
   echo "ERRO: $DEVICE_ID não tem kernelCmdline válido em device.json." >&2
   echo "Sem ele não há console no cartão — e o cartão 'boota' sem ninguém ver." >&2
   exit 2
@@ -532,9 +524,10 @@ setenv bootargs $KERNEL_CMDLINE
 
 # Boota do MESMO dispositivo/partição que forneceu este boot.scr.
 # O U-Boot 2024.10 (bootmeth_script) exporta devnum e distro_bootpart quando
-# localiza o script. Sem isso, no X35H o laço abaixo começava por mmc 0 (a eMMC
-# interna com uma imagem antiga) e carregava o /Image dela antes do cartão SD
-# (mmc 1) — o aparelho bootava o sistema velho, sem o SSH da imagem nova.
+# localiza o script (boot/bootmeth_script.c). O X35H tem DUAS mídias (eMMC
+# interna em mmc 0 e cartão SD em mmc 1), então cravar a ordem "0 1" no laço
+# de reserva pode carregar o /Image de outra mídia. O laço "0 1" fica como
+# reserva para o U-Boot que não exporte essas variáveis.
 setenv bootpart 1
 if test -n "\${distro_bootpart}"; then
   setenv bootpart \${distro_bootpart}

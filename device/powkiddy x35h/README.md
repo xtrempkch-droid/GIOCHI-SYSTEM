@@ -63,7 +63,7 @@ EDID nem DDC, e o modo vem de uma `drm_display_mode` escrita em C, casada por
 não há SSH):
 
 ```bash
-# com o marcador /etc/giochi/boot-log criado à mão, o S96bootlog grava
+# o marcador /etc/giochi/boot-log vem na imagem: o S96bootlog grava
 # giochi-boot.log na FAT do cartão a cada boot
 bash scripts/panel-diag.sh --log giochi-boot.log
 ```
@@ -136,12 +136,13 @@ rejeitos.
 Não há TTL, não há Wi-Fi, não há Bluetooth. O único canal é a tela — e se a tela
 for justamente o que está quebrado, não sobra nada.
 
-**A imagem padrão sai SEM o marcador** `/etc/giochi/boot-log`, para o boot ser
-igual ao da X55: splash e interface, sem console de texto e sem o `kmscube` do
-`giochi-selftest` no fim do boot. O marcador continua sendo opt-in: criar
-`/etc/giochi/boot-log` (arquivo vazio) no overlay do aparelho liga o `S96bootlog`
-(comum), que monta a **partição FAT** do cartão, grava `giochi-boot.log` e
-desmonta. Procedimento, quando o marcador for ativado:
+**A imagem traz o marcador** `/etc/giochi/boot-log` (overlay deste aparelho),
+pedido do dono em 24/12/2026 para ter prova de que o aparelho está ligando. Com
+ele o `S10bootlog`/`S96bootlog` rodam, montam a **partição FAT** do cartão,
+gravam `giochi-boot.log` e desmontam; no fim do boot o `S96bootlog` chama o
+`giochi-selftest`, que mostra o console de texto no `/dev/tty0` e roda o
+`kmscube` (por isso o boot não é idêntico ao da X55). Para o boot "limpo" da
+X55, apague o marcador no overlay do aparelho e reconstrua.
 
 ```text
 1. liga o aparelho, espera ~40 s
@@ -158,16 +159,20 @@ Sem o marcador, os scripts `S10bootlog`/`S96bootlog` saem na primeira linha.
 
 ## Boot com eMMC antiga: o cartão SD manda
 
-Este aparelho tem uma **eMMC interna** que pode conter uma imagem antiga (com
-`/Image` e `extlinux/` de outra instalação). O `boot.scr` do cartão agora boota
-do mesmo dispositivo/partição que o carregou (`devnum`/`distro_bootpart` do
-U-Boot) e só cai no laço `mmc 0/1` se esses dados não existirem — antes ele
-começava por `mmc 0` (a eMMC) e carregava o kernel velho dela.
+Este aparelho tem uma **eMMC interna** (mmc 0 no U-Boot) e o cartão SD em mmc 1;
+o `boot_targets` do U-Boot 2024.10 é `"mmc1 mmc0 ..."` e o bootstd tenta o
+`extlinux.conf` antes do `boot.scr`. Quando o boot vem pelo `boot.scr`, ele
+prefere o dispositivo/partição que o carregou (`devnum`/`distro_bootpart`
+exportados pelo `bootmeth_script`) e só cai no laço `mmc 0/1` como reserva.
 
-O rootfs também passou a ser identificado por `root=UUID=<uuid do ext4>` em vez
-de `root=PARTUUID=47494f43-02`: o id do MBR é fixo entre imagens, então uma
-imagem antiga na eMMC tinha o mesmo PARTUUID e o kernel podia montar o rootfs
-errado.
+O `root=` continua sendo `root=PARTUUID=47494f43-02` (o id do MBR fixado em
+`make-sd-image.sh`). **Não troque por `root=UUID=`**: o kernel mainline sem
+initramfs só entende `PARTUUID=`, `PARTLABEL=`, `/dev/...` e major:minor
+(`block/early-lookup.c: early_lookup_bdev`). Quem resolve UUID é o userspace do
+initramfs, e esta imagem não tem um. Medido em 24/12/2026: uma imagem com
+`root=UUID=` não mostra **nada** na tela — o kernel não encontra o rootfs e
+para antes de subir qualquer userspace (e o console está na UART, não no
+painel).
 
 ## O que NÃO foi confirmado
 

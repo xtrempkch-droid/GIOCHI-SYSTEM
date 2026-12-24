@@ -70,10 +70,9 @@ test("existe uma fase EARLY, antes de qualquer serviço que possa travar", async
 });
 
 test("o bootlog só roda em aparelho com o marcador", async () => {
-  // O marcador é opt-in: criar `/etc/giochi/boot-log` no overlay de um aparelho
-  // liga a gravação no cartão. A imagem padrão da X55 e da X35H sai SEM ele —
-  // o X35H usava o marcador e isso fazia o boot rodar o selftest/kmscube na
-  // tela, diferente da X55.
+  // O marcador é opt-in por aparelho: criar `/etc/giochi/boot-log` no overlay
+  // liga a gravação no cartão. Só o X35H tem o marcador — a X55 tem console e
+  // não precisa escrever no cartão a cada boot. O overlay comum não pode tê-lo.
   for (const nome of ["S10bootlog", "S96bootlog"]) {
     const texto = await read(path.join(OVERLAY, `etc/init.d/${nome}`));
     assert.match(texto, /\[ -f \/etc\/giochi\/boot-log \] \|\| exit 0/);

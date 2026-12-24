@@ -117,35 +117,29 @@ test("sem partuuid a composição falha em vez de gerar cmdline sem root", () =>
   assert.throws(() => buildKernelCmdline({ console: "ttyS2" }), /partuuid/);
 });
 
-test("root=UUID do filesystem evita colisão com imagem antiga em outra mídia", () => {
-  // O PARTUUID do MBR é fixo (0x47494f43) entre builds, então uma imagem
-  // antiga na eMMC interna do X35H tem o mesmo `47494f43-02` que o cartão SD.
-  // O UUID do ext4 é único por build e aponta para ESTE rootfs.
-  const UUID = "7fb0bb17-e5bb-4425-a1af-f2ce781a95a6";
-  const line = buildKernelCmdline({ console: "ttyS2", baud: 1500000 }, { uuid: UUID });
-  assert.equal(
-    line,
-    `root=UUID=${UUID} rootwait rw rootfstype=ext4 console=ttyS2,1500000n8`,
-  );
-  assert.throws(
-    () => buildKernelCmdline({ console: "ttyS2" }, { uuid: UUID, partuuid: PARTUUID }),
-    /exclusivos/,
-  );
-  assert.throws(
-    () => buildKernelCmdline({ console: "ttyS2" }, { uuid: "nao-e-uuid" }),
-    /uuid inválido/,
-  );
-});
-
-test("make-sd-image.sh usa o UUID do rootfs, não o PARTUUID fixo", async () => {
+test("make-sd-image.sh usa root=PARTUUID, que é o que o kernel lê sem initramfs", async () => {
+  // `root=UUID=` NÃO é interpretado pelo kernel mainline: early_lookup_bdev
+  // (`block/early-lookup.c`) aceita PARTUUID=, PARTLABEL=, /dev/... e
+  // major:minor. Quem resolve UUID é o userspace do initramfs, e esta imagem
+  // não tem um. Medido no X35H em 24/12/2026: a imagem com root=UUID= não
+  // mostra nada na tela. O teste impede a volta dessa "correção".
   const script = await readFile(path.join(ROOT, "scripts", "make-sd-image.sh"), "utf8");
-  assert.match(script, /dumpe2fs -h "\$OUT_DIR\/rootfs\.ext4"/, "tem de ler o UUID do rootfs gerado");
-  assert.match(script, /device-info\.mjs" "\$DEVICE_ID" cmdline --uuid "\$ROOTFS_UUID"/);
-  assert.doesNotMatch(
-    script,
-    /cmdline --partuuid/,
-    "o root=PARTUUID fixo volta a colidir com imagem antiga em outra mídia",
+  // Só o CÓDIGO interessa: o comentário explica por que root=UUID= foi
+  // removido, e ele cita o texto proibido de propósito.
+  const codigo = script.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.match(
+    codigo,
+    /device-info\.mjs" "\$DEVICE_ID" cmdline --partuuid "\$PARTUUID_P2"/,
+    "tem de compor a cmdline com o PARTUUID da p2",
   );
+  assert.doesNotMatch(codigo, /root=UUID=/, "root=UUID= não é lido pelo kernel sem initramfs");
+  assert.doesNotMatch(codigo, /dumpe2fs/, "não precisa mais ler o UUID do ext4");
+  const line = buildKernelCmdline(
+    { console: "ttyS2", baud: 1500000 },
+    { partuuid: PARTUUID },
+  );
+  assert.match(line, /^root=PARTUUID=/);
+  assert.doesNotMatch(line, /root=UUID=/);
 });
 
 test("validação rejeita os erros que já custaram tempo neste projeto", async () => {

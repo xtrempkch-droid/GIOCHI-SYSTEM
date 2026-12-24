@@ -118,38 +118,28 @@ export function validateCmdlineSpec(spec) {
 }
 
 /**
- * Compõe a cmdline.
+ * Compõe a cmdline. `partuuid` é o da partição do rootfs (ex.: `47494f43-02`).
  *
- * `uuid` é o UUID do filesystem rootfs (o padrão agora: é único por build e não
- * colide com imagens antigas em outra mídia do aparelho). `partuuid` continua
- * aceito para os testes e consumidores antigos.
+ * O `root=` que o kernel mainline entende SEM initramfs é `PARTUUID=`,
+ * `PARTLABEL=`, `/dev/...` ou `major:minor` (`block/early-lookup.c`,
+ * `early_lookup_bdev`). `root=UUID=<uuid>` NÃO é interpretado pelo kernel:
+ * resolver UUID de filesystem é trabalho do userspace do initramfs, e esta
+ * imagem não tem um (`CONFIG_INITRAMFS_SOURCE` vazio). Medido no X35H em
+ * 24/12/2026: uma imagem com `root=UUID=` não mostra nada na tela — o kernel
+ * não encontra o rootfs e para antes de subir qualquer userspace.
  */
-export function buildKernelCmdline(spec, { partuuid, uuid } = {}) {
+export function buildKernelCmdline(spec, { partuuid } = {}) {
   const errors = validateCmdlineSpec(spec);
-  if (partuuid !== undefined && uuid !== undefined) {
-    errors.push("partuuid e uuid são exclusivos: informe só um para o root.");
-  }
-  if (uuid !== undefined) {
-    if (
-      typeof uuid !== "string" ||
-      !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(
-        uuid,
-      )
-    ) {
-      errors.push("uuid inválido: esperado o UUID do filesystem (8-4-4-4-12).");
-    }
-  } else if (partuuid === undefined) {
+  if (partuuid === undefined) {
     errors.push(
-      "partuuid (ou uuid) não informado: o kernel precisa saber onde está o rootfs.",
+      "partuuid não informado: o kernel precisa saber onde está o rootfs.",
     );
   }
   if (errors.length > 0) {
     throw new Error(errors.join("\n"));
   }
 
-  const parts = [
-    uuid !== undefined ? `root=UUID=${uuid}` : `root=PARTUUID=${partuuid}`,
-  ];
+  const parts = [`root=PARTUUID=${partuuid}`];
 
   // Ordem preservada da cmdline que bootou na X55. Não é cosmético: a ordem dos
   // `console=` define qual vira o console primário, e o `/dev/console` do init
