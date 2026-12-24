@@ -33,7 +33,7 @@
       "id": "r35s",
       "folder": "r35s",
       "arch": "arm64",
-      "enabled": false,
+      "enabled": true,
       "note": "Desligado em 02/12/2026 — build reduzido a x55 + qemu. Suporte completo mantido; volta com enabled:true."
     },
     {
