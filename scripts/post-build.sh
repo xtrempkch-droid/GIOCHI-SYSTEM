@@ -170,6 +170,42 @@ if [ -f "$GAMEPAD_SRC" ]; then
     fi
 fi
 
+# ── giochi-opengl: suporte OpenGL ES medido por tecnologia ──
+#
+# Fonte em scripts/opengl-probe.c. Compila dinamicamente contra o EGL/GLES do
+# sysroot; no aparelho ele resolve o libEGL/libGLESv2 da IMAGEM (Mesa/panfrost
+# ou os links do libmali) e exercita cada tecnologia com shader + FBO + leitura
+# de volta. Não precisa de DRM master (EGL surfaceless/device).
+#
+# Só compila onde há EGL/GLES no sysroot — o qemu-aarch64 não tem Mesa (o
+# toolchain não liga C++), e ali o binário não serve para nada. Se o stack
+# existe e a compilação falhar, o build para: uma ferramenta de diagnóstico
+# que some em silêncio é pior que ausente.
+OPENGL_SRC="$(cd "$POST_BUILD_DIR/../.." && pwd)/scripts/opengl-probe.c"
+if [ -f "$OPENGL_SRC" ]; then
+    if [ ! -f "$STAGING_DIR/usr/include/EGL/egl.h" ] || \
+       [ ! -e "$STAGING_DIR/usr/lib/libGLESv2.so" ] || \
+       [ ! -e "$STAGING_DIR/usr/lib/libEGL.so" ]; then
+        echo "post-build: giochi-opengl não compilado — sem EGL/GLES neste aparelho"
+    elif [ ! -x "$GCC_BIN" ]; then
+        echo "post-build: toolchain ausente ($GCC_BIN) — giochi-opengl não compilado" >&2
+    else
+        mkdir -p "$TARGET_DIR/usr/bin"
+        if "$GCC_BIN" -O2 -Wall -Wextra \
+                -o "$TARGET_DIR/usr/bin/giochi-opengl" "$OPENGL_SRC" \
+                -lEGL -lGLESv2 2>"$TARGET_DIR/.opengl.log"; then
+            chmod 0755 "$TARGET_DIR/usr/bin/giochi-opengl"
+            echo "post-build: giochi-opengl compilado"
+        else
+            echo "post-build: FALHOU compilar o giochi-opengl:" >&2
+            sed 's/^/  /' "$TARGET_DIR/.opengl.log" >&2
+            rm -f "$TARGET_DIR/usr/bin/giochi-opengl" "$TARGET_DIR/.opengl.log"
+            exit 1
+        fi
+        rm -f "$TARGET_DIR/.opengl.log"
+    fi
+fi
+
 # ── gate: a biblioteca presente PROVA que alguém a usa? ─────
 #
 # DEFEITO REAL, medido no R35S em 06/11/2026: `BR2_PACKAGE_HARFBUZZ=y` estava no

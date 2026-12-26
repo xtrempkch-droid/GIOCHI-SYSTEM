@@ -500,3 +500,18 @@ ativa o modo com a flag e exporta `GIOCHI_WITH_LIBMALI`; o post-build só chama
 a instalação no modo ligado; `S16mali` é executável e usa `insmod`; o selftest
 reconhece `/etc/giochi/gpu-libmali` e `/dev/mali0`. O fragmento comum e os
 defconfigs continuam sem qualquer referência a `libmali` — o padrão é panfrost.
+
+
+## 10. `giochi-opengl` — medir o suporte real, não o declarado
+
+`GL_VERSION`/`GL_EXTENSIONS` dizem o que o driver **anuncia**; a história do
+projeto mostra que isso não é entrega (`softpipe` responde a mesma GLES 3.1 do
+panfrost, §12.51). `giochi-opengl` (fonte em `scripts/opengl-probe.c`, compilado
+pelo `post-build.sh` só onde há EGL/GLES) exercita **46 tecnologias** com
+shader + FBO + leitura de volta e classifica PASS/FAIL/SKIP; `--json` e
+`--resumo` servem ao selftest, à loja e a issues. Uso, tabela de tecnologias e
+como ler panfrost × libmali em [`docs/opengl-probe.md`](opengl-probe.md).
+
+No host (Mesa 26.2.4, AMD RX 580, GLES 3.2) deu **46 PASS, 0 FAIL, 0 SKIP**;
+nos aparelhos RK3566/RK3326 ainda não foi executado — é o próximo passo de
+medição do modo libmali.

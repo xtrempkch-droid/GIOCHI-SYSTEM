@@ -484,6 +484,27 @@ case "$GPU_DRIVER" in
     *)  warn "driver de GPU '$GPU_DRIVER' — não é GPU conhecida; 3D pode ser software" ;;
 esac
 
+# Suporte OpenGL ES por tecnologia: o giochi-opengl (compilado no build e
+# instalado pelos aparelhos com EGL/GLES) exercita cada feature de verdade —
+# shader + FBO + leitura de volta. `--resumo` é uma linha só, útil para o
+# relatório colar num issue; exit 1 significa tecnologia DECLARADA (versão ou
+# extensão) que falhou no teste funcional — é WARN, não FAIL: o aparelho ainda
+# desenha, mas o suporte não é o que o driver anuncia.
+if command -v giochi-opengl >/dev/null 2>&1; then
+    OPGL_OUT=""
+    OPGL_RC=0
+    OPGL_OUT=$(giochi-opengl --resumo 2>/dev/null) || OPGL_RC=$?
+    if [ "$OPGL_RC" = "0" ]; then
+        pass "OpenGL ES: $OPGL_OUT"
+    elif [ "$OPGL_RC" = "2" ]; then
+        warn "giochi-opengl: sem contexto EGL/GLES — o driver de GPU não subiu?"
+    else
+        warn "giochi-opengl: tecnologia declarada falhou: $OPGL_OUT"
+    fi
+else
+    skip "giochi-opengl ausente — suporte OpenGL detalhado não medido"
+fi
+
 # EGL/GLES: sem binário de teste não há como provar. Não fingir.
 #
 # O DRM master é EXCLUSIVO. Com o launcher rodando, o kmscube não consegue virar

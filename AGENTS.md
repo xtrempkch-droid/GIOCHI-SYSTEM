@@ -13655,3 +13655,30 @@ desempenho/estabilidade do `mali_kbase` e `glGetString` com o blob. O que
 existe é: os patches aplicam em dry-run estrito, o `mali_kbase.ko` compila
 contra o kernel 6.12.0 do work local para RK3566 e RK3326, e os gates de
 segurança (sha256, NEEDED, vermagic, selftest) estão no lugar.
+
+
+## 55. A sonda `giochi-opengl`: medir o suporte OpenGL ES por tecnologia (27/12/2026)
+
+Pedido do dono do projeto: uma ferramenta que diga o **suporte real** de cada
+tecnologia OpenGL do driver instalado — para comparar Mesa/panfrost × `libmali`
+e diagnosticar aparelhos novos. Documento: [`docs/opengl-probe.md`](docs/opengl-probe.md).
+
+| Peça | O que faz |
+| --- | --- |
+| `scripts/opengl-probe.c` | 46 testes **funcionais** (compila shader, desenha em FBO, lê pixel/buffer de volta): básico ES2, ES3.0 (instancing, MRT, texturas 3D/array/float/half, sRGB, derivadas, MSAA, transform feedback, queries, UBO, fence, map buffer, program binary, CopyImageSubData…), ES3.1 (compute+SSBO, atomics, indirect, image load/store, texture buffer), ES3.2/OES (geometry, tessellation), compressão (ETC2/ASTC/S3TC/ETC1), anisotropia, timer query, depth clamp, float color buffer. Saída legível, `--json`, `--resumo`, `--extensoes`, `--verbose`; exit 0/1/2 = ok/há FAIL/sem contexto |
+| `scripts/opengl-probe.sh` | compila pelo toolchain do `work/<device>` e opcionalmente envia/roda por SSH (`--run [ip]`) |
+| `scripts/post-build.sh` | compila para `/usr/bin/giochi-opengl` **só quando o sysroot tem EGL/GLES** (qemu-aarch64 não tem Mesa); falha o build se o stack existe e a compilação falha |
+| `giochi-selftest` | chama `--resumo`: PASS mostra renderer/versão/contagem; tecnologia declarada que falha é **WARN** (não FAIL); sem contexto é WARN; binário ausente é SKIP |
+| `tests/opengl-probe.test.mjs` | 7 casos: toda `teste_*` é chamada e registra; primitivas GL de verdade e sem shell; post-build/selftest; wrapper; compila limpo no host e o `--json` é coerente com exit code e versão |
+
+O contexto é criado por **EGL surfaceless** (depois device/renderD128 e default),
+com todo desenho em FBO — **não pede DRM master**, então roda com o launcher no
+ar. `PASS` = funcionou agora; `FAIL` = driver declara e o teste falhou; `SKIP` =
+contexto não oferece (não é defeito).
+
+**Medido no host** (Mesa 26.2.4, AMD RX 580, GLES 3.2): **46 PASS, 0 FAIL,
+0 SKIP**, e cross-compila limpo pelo toolchain do X55 (NEEDED só `libEGL.so.1`,
+`libGLESv2.so.2`, libc, ld). **Não medido em hardware**: nem panfrost
+(X55/R35S/X35H) nem `libmali` — o `libmali` também ainda não bootou. Rodar
+`giochi-opengl --json` no aparelho é a prova final. Vulkan fica de fora por
+decisão (§12.103) e desempenho é do `gpu-bench`/`kmsdrm-flip-probe`.
