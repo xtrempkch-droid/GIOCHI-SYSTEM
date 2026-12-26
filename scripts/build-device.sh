@@ -15,6 +15,8 @@
 #   ALLOW_DRAFT=1          permite tentar um device draft
 #   GIOCHI_SYSTEM_KEEP_WORK=1     retoma um build existente em vez de apagar
 #   GIOCHI_WITH_GODOT=1           compositor Wayland + eudev (não incremental)
+#   GIOCHI_WITH_LIBMALI=1         driver de GPU EXPERIMENTAL libmali (GLES 3.2;
+#                                 desliga panfrost neste build — só RK3566/RK3326)
 #   GIOCHI_SYSTEM_SDK=1           gera o tarball do SDK e o põe em out/<device>/
 #   GIOCHI_SYSTEM_EXTRA_OVERLAY   pasta acrescentada como último overlay (apps
 #                                 do Giochi os); relativa ao repo ou absoluta
@@ -185,7 +187,49 @@ echo
 # Nada é escrito em `out/` antes da coleta, então adiar a limpeza não muda mais
 # nada do build. O que muda é o estado depois de uma falha: o artefato anterior
 # continua lá, inteiro, com o `SHA256SUMS` dele.
+# ── driver de GPU EXPERIMENTAL libmali ───────────────────────
+# Opt-in: o padrão do projeto continua sendo Mesa/panfrost. Com
+# GIOCHI_WITH_LIBMALI=1 o kernel vai SEM panfrost (o fragmento opt-in desliga
+# CONFIG_DRM_PANFROST), o post-build troca o userspace EGL/GLES/GBM pelo blob
+# da ARM (GLES 3.2 com geometry shader) e compila o módulo mali_kbase fora da
+# árvore. Só os aparelhos declarados em config/libmali.json têm blob/patches.
+WITH_LIBMALI="${GIOCHI_WITH_LIBMALI:-0}"
+case "${WITH_LIBMALI,,}" in
+  1|true|yes|on) WITH_LIBMALI=1 ;;
+  *) WITH_LIBMALI=0 ;;
+esac
+LIBMALI_SOC=""
+LIBMALI_PATCH_DIR=""
+LIBMALI_KERNEL_FRAGMENT=""
+LIBMALI_KERNEL_FRAGMENT_STAGED=""
+if ((WITH_LIBMALI)); then
+  if ! LIBMALI_SOC="$(node "$ROOT/scripts/libmali-info.mjs" "$DEVICE_ID" soc 2>/dev/null)"; then
+    echo "ERRO: GIOCHI_WITH_LIBMALI=1 não suporta o aparelho '$DEVICE_ID'." >&2
+    echo "  Aparelhos com driver libmali: $(node "$ROOT/scripts/libmali-info.mjs" --supported | tr '\n' ' ')" >&2
+    echo "  O padrão sem a flag é Mesa/panfrost. Tabela em config/libmali.json." >&2
+    exit 2
+  fi
+  LIBMALI_PATCH_DIR="$ROOT/config/libmali/kernel-patches/$LIBMALI_SOC"
+  LIBMALI_KERNEL_FRAGMENT="$ROOT/config/libmali-kernel.fragment"
+  if [[ ! -d "$LIBMALI_PATCH_DIR" ]]; then
+    echo "ERRO: sem patches de kernel libmali para $LIBMALI_SOC ($LIBMALI_PATCH_DIR)." >&2
+    exit 2
+  fi
+  if [[ ! -f "$LIBMALI_KERNEL_FRAGMENT" ]]; then
+    echo "ERRO: fragmento de kernel do libmali ausente: $LIBMALI_KERNEL_FRAGMENT" >&2
+    exit 2
+  fi
+  echo "  libmali:   driver EXPERIMENTAL ativo ($LIBMALI_SOC, GLES 3.2) — panfrost sai do kernel"
+fi
+
 mkdir -p "$DOWNLOAD_DIR" "$BUILDROOT_DL_DIR" "$WORK_DIR" "$BUILD_DIR" "$OUT_DIR"
+
+if ((WITH_LIBMALI)); then
+  # Baixa e confere os ativos ANTES do build de 1-2 h: um sha256 errado ou
+  # rede fora não podem aparecer só no post-build, depois de compilar tudo.
+  echo "  libmali:   conferindo/baixando ativos em $BUILDROOT_DL_DIR/libmali"
+  bash "$ROOT/scripts/libmali-fetch.sh" "$DEVICE_ID" "$BUILDROOT_DL_DIR/libmali"
+fi
 
 # Patch novo em um build retomado (KEEP_WORK=1) NÃO é aplicado: o Buildroot vê
 # `.stamp_patched` e pula a fase inteira. O sintoma é o pior tipo — build verde,
@@ -249,6 +293,13 @@ while IFS= read -r dts_rel; do
   KERNEL_PATCH_LIST="$KERNEL_PATCH_LIST
 $DEVICE_DIR/$dts_rel"
 done <<<"$(node "$ROOT/scripts/device-info.mjs" "$DEVICE_ID" dtsPaths)"
+# O modo experimental libmali muda o CONJUNTO de patches do kernel (pmdomain
+# e DTS). Sem incluir isto aqui, trocar GIOCHI_WITH_LIBMALI num build retomado
+# não limparia o linux e o .config/DTB antigos continuariam valendo.
+if [[ -n "${LIBMALI_PATCH_DIR:-}" ]]; then
+  KERNEL_PATCH_LIST="$KERNEL_PATCH_LIST
+$LIBMALI_PATCH_DIR"
+fi
 CURRENT_PATCHES="$(printf '%s\n' "$KERNEL_PATCH_LIST" | hash_entradas)" || {
   echo "ERRO: não consegui calcular o estado dos patches do kernel." >&2
   exit 2
@@ -317,6 +368,10 @@ CURRENT_FRAGMENT=""
 # imprimir o cabeçalho e nada mais. §12.53.
 if [[ -f "$DEVICE_DIR/linux.fragment" ]]; then
   CURRENT_FRAGMENT="$(sha256sum "$DEVICE_DIR/linux.fragment" | awk '{print $1}')"
+fi
+if [[ -n "${LIBMALI_KERNEL_FRAGMENT:-}" && -f "$LIBMALI_KERNEL_FRAGMENT" ]]; then
+  _libmali_frag="$(sha256sum "$LIBMALI_KERNEL_FRAGMENT" | awk '{print $1}')"
+  CURRENT_FRAGMENT="${CURRENT_FRAGMENT:+$CURRENT_FRAGMENT }$_libmali_frag"
 fi
 PREVIOUS_FRAGMENT="$(cat "$KERNEL_FRAGMENT_STATE_FILE" 2>/dev/null || true)"
 if [[ -n "$CURRENT_FRAGMENT" && "$CURRENT_FRAGMENT" != "$PREVIOUS_FRAGMENT" ]]; then
@@ -697,6 +752,14 @@ if [[ -f "$KERNEL_FRAGMENT" ]]; then
   cp -a "$KERNEL_FRAGMENT" "$WORK_DIR/linux.fragment"
   KERNEL_FRAGMENT_ARGS=(--kernel-fragment "$WORK_DIR/linux.fragment")
 fi
+# O fragmento do libmali vem DEPOIS do aparelho: o `is not set` dele desliga o
+# CONFIG_DRM_PANFROST=y do linux.fragment (o merge_config resolve em ordem).
+if ((WITH_LIBMALI)); then
+  cp -a "$LIBMALI_KERNEL_FRAGMENT" "$WORK_DIR/linux-libmali.fragment"
+  LIBMALI_KERNEL_FRAGMENT_STAGED="$WORK_DIR/linux-libmali.fragment"
+  KERNEL_FRAGMENT_ARGS+=(--kernel-fragment "$WORK_DIR/linux-libmali.fragment")
+  echo "  kernel:    fragmento libmali (desliga CONFIG_DRM_PANFROST) depois do aparelho"
+fi
 
 # DTS/DTSI fora da árvore (device.json → dtsPaths). Também passam por staging:
 # `BR2_LINUX_KERNEL_CUSTOM_DTS_PATH` é lista separada por espaço, e um aparelho
@@ -767,6 +830,23 @@ if [[ ${#KERNEL_PATCHES[@]} -gt 0 ]]; then
       KERNEL_PATCH_ARGS+=(--kernel-patch "$WORK_DIR/patches/$(basename "$kernel_patch")")
       echo "  patch:     $(basename "$kernel_patch")"
     fi
+  done
+fi
+
+# Patches de kernel do modo libmali (pmdomain e DTS do SoC), aplicados DEPOIS
+# dos patches do aparelho. Sem eles, o mali_kbase divide os clocks da GPU com o
+# genpd e o resume termina em "Enabling unprepared clk_gpu".
+if ((WITH_LIBMALI)); then
+  mkdir -p "$WORK_DIR/libmali-kernel-patches"
+  mapfile -t LIBMALI_KERNEL_PATCHES < <(find "$LIBMALI_PATCH_DIR" -maxdepth 1 -type f -name '*.patch' | sort)
+  if [[ ${#LIBMALI_KERNEL_PATCHES[@]} -eq 0 ]]; then
+    echo "ERRO: nenhum patch de kernel libmali em $LIBMALI_PATCH_DIR." >&2
+    exit 2
+  fi
+  for libmali_patch in "${LIBMALI_KERNEL_PATCHES[@]}"; do
+    cp -a "$libmali_patch" "$WORK_DIR/libmali-kernel-patches/"
+    KERNEL_PATCH_ARGS+=(--kernel-patch "$WORK_DIR/libmali-kernel-patches/$(basename "$libmali_patch")")
+    echo "  patch:     $(basename "$libmali_patch") (libmali)"
   done
 fi
 
@@ -1072,6 +1152,9 @@ GIOCHI_DEVICE_ID="$DEVICE_ID"
 export GIOCHI_DEVICE_ID
 GIOCHI_DEVICE_JSON="$DEVICE_DIR/device.json"
 export GIOCHI_DEVICE_JSON
+# O post-build só instala libmali quando isto vale 1; o padrão é 0 (panfrost).
+GIOCHI_WITH_LIBMALI="$WITH_LIBMALI"
+export GIOCHI_WITH_LIBMALI
 
 # O post-build grava /etc/os-release a partir do nosso release + estes dois.
 # Export, e não argumento: o Buildroot chama o post-build com só TARGET_DIR e
@@ -1374,6 +1457,11 @@ if [[ -f "$KERNEL_FRAGMENT" || -f "$KERNEL_REQUIRED" ]]; then
   if [[ -f "$KERNEL_CONFIG" ]]; then
     KERNEL_FRAGMENT_ARGS_CHECK=()
     [[ -f "$KERNEL_FRAGMENT" ]] && KERNEL_FRAGMENT_ARGS_CHECK=(--fragment "$KERNEL_FRAGMENT")
+    # No modo libmali o fragmento opt-in também é um pedido (o `is not set` dele
+    # vence o =y do aparelho e o assert-kernel-config confere o resultado).
+    if [[ -n "${LIBMALI_KERNEL_FRAGMENT_STAGED:-}" && -f "$LIBMALI_KERNEL_FRAGMENT_STAGED" ]]; then
+      KERNEL_FRAGMENT_ARGS_CHECK+=(--fragment "$LIBMALI_KERNEL_FRAGMENT_STAGED")
+    fi
     if ! node "$ROOT/scripts/assert-kernel-config.mjs" \
       --config "$KERNEL_CONFIG" \
       "${KERNEL_FRAGMENT_ARGS_CHECK[@]+"${KERNEL_FRAGMENT_ARGS_CHECK[@]}"}" \

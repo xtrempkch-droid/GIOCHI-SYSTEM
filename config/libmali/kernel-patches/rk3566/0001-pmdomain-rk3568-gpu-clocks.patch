@@ -1,0 +1,21 @@
+--- a/drivers/pmdomain/rockchip/pm-domains.c
++++ b/drivers/pmdomain/rockchip/pm-domains.c
+@@ -776,7 +776,17 @@
+ 	pd->genpd.power_on = rockchip_pd_power_on;
+ 	pd->genpd.attach_dev = rockchip_pd_attach_dev;
+ 	pd->genpd.detach_dev = rockchip_pd_detach_dev;
+-	pd->genpd.flags = GENPD_FLAG_PM_CLK;
++	/*
++	 * libmali: mali_kbase gerencia os clocks do GPU por conta propria.
++	 * Manter GENPD_FLAG_PM_CLK aqui da dois donos ao mesmo clk_core, e
++	 * suspend/resume acaba em "Enabling unprepared clk_gpu" (-ESHUTDOWN).
++	 */
++	if (id == RK3568_PD_GPU &&
++	    of_device_is_compatible(pmu->dev->of_node,
++				    "rockchip,rk3568-power-controller"))
++		pd->genpd.flags = 0;
++	else
++		pd->genpd.flags = GENPD_FLAG_PM_CLK;
+ 	if (pd_info->active_wakeup)
+ 		pd->genpd.flags |= GENPD_FLAG_ACTIVE_WAKEUP;
+ 	pm_genpd_init(&pd->genpd, NULL,

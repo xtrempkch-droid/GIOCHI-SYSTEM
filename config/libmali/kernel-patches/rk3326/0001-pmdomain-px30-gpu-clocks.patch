@@ -1,0 +1,63 @@
+--- a/drivers/pmdomain/rockchip/pm-domains.c
++++ b/drivers/pmdomain/rockchip/pm-domains.c
+@@ -572,16 +572,26 @@
+ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
+ {
+ 	struct rockchip_pmu *pmu = pd->pmu;
++	/* libmali: no PX30/RK3326 o mali_kbase e o unico dono de SCLK_GPU */
++	bool gpu_owns_clk = of_device_is_compatible(pmu->dev->of_node,
++						    "rockchip,px30-power-controller") &&
++			    pd->genpd.name && !strcmp(pd->genpd.name, "gpu");
+ 	int ret;
+ 
++	/* Nao desligar o dominio da GPU: o mali_kbase gerencia o clock */
++	if (!power_on && gpu_owns_clk)
++		return 0;
++
+ 	mutex_lock(&pmu->mutex);
+ 
+ 	if (rockchip_pmu_domain_is_on(pd) != power_on) {
+-		ret = clk_bulk_enable(pd->num_clks, pd->clks);
+-		if (ret < 0) {
+-			dev_err(pmu->dev, "failed to enable clocks\n");
+-			mutex_unlock(&pmu->mutex);
+-			return ret;
++		if (!gpu_owns_clk) {
++			ret = clk_bulk_enable(pd->num_clks, pd->clks);
++			if (ret < 0) {
++				dev_err(pmu->dev, "failed to enable clocks\n");
++				mutex_unlock(&pmu->mutex);
++				return ret;
++			}
+ 		}
+ 
+ 		rockchip_pmu_ungate_clk(pd, true);
+@@ -603,7 +613,8 @@
+ 		}
+ 
+ 		rockchip_pmu_ungate_clk(pd, false);
+-		clk_bulk_disable(pd->num_clks, pd->clks);
++		if (!gpu_owns_clk)
++			clk_bulk_disable(pd->num_clks, pd->clks);
+ 	}
+ 
+ 	mutex_unlock(&pmu->mutex);
+@@ -776,7 +787,17 @@
+ 	pd->genpd.power_on = rockchip_pd_power_on;
+ 	pd->genpd.attach_dev = rockchip_pd_attach_dev;
+ 	pd->genpd.detach_dev = rockchip_pd_detach_dev;
+-	pd->genpd.flags = GENPD_FLAG_PM_CLK;
++	/*
++	 * libmali: mali_kbase gerencia SCLK_GPU por conta propria. Manter
++	 * GENPD_FLAG_PM_CLK da dois donos ao mesmo clk_core e o resume
++	 * termina em "Enabling unprepared clk_gpu" (-ESHUTDOWN).
++	 */
++	if (of_device_is_compatible(pmu->dev->of_node,
++				    "rockchip,px30-power-controller") &&
++	    pd->genpd.name && !strcmp(pd->genpd.name, "gpu"))
++		pd->genpd.flags = 0;
++	else
++		pd->genpd.flags = GENPD_FLAG_PM_CLK;
+ 	if (pd_info->active_wakeup)
+ 		pd->genpd.flags |= GENPD_FLAG_ACTIVE_WAKEUP;
+ 	pm_genpd_init(&pd->genpd, NULL,

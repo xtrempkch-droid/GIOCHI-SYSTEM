@@ -875,3 +875,31 @@ alerta_sdl2_image() {
 }
 
 alerta_sdl2_image || exit 1
+
+# ── GPU: driver EXPERIMENTAL libmali (GIOCHI_WITH_LIBMALI=1) ────────────────
+#
+# O padrão do projeto é Mesa/panfrost (embutido no kernel, sem nada a fazer
+# aqui). Com GIOCHI_WITH_LIBMALI=1 o libmali-install.sh baixa/confere o blob da
+# ARM, troca EGL/GLES/GBM por links para libmali.so.1, copia a licença e
+# compila o mali_kbase.ko contra o kernel deste build. Sem a flag mas com o
+# marcador presente (build retomado que desligou o modo), ele restaura o Mesa.
+#
+# As variáveis vão EXPLÍCITAS: o post-build roda em `sh`, e variável de shell
+# não é herdada por um bash filho sem export — TARGET_DIR/HOST_DIR/BUILD_DIR
+# ficariam vazios dentro do script e ele falharia sem saber por quê.
+if [ "${GIOCHI_WITH_LIBMALI:-0}" = "1" ]; then
+    TARGET_DIR="$TARGET_DIR" \
+    HOST_DIR="$HOST_DIR" \
+    O="${O:-}" \
+    BUILD_DIR="${BUILD_DIR:-}" \
+    BR2_DL_DIR="${BR2_DL_DIR:-}" \
+    GIOCHI_DEVICE_ID="${GIOCHI_DEVICE_ID:-}" \
+    GIOCHI_WITH_LIBMALI="1" \
+    JOBS="${JOBS:-}" \
+      bash "$REPO_DIR/scripts/libmali-install.sh" || exit 1
+elif [ -f "$TARGET_DIR/etc/giochi/gpu-libmali" ]; then
+    TARGET_DIR="$TARGET_DIR" \
+    HOST_DIR="$HOST_DIR" \
+    GIOCHI_WITH_LIBMALI="0" \
+      bash "$REPO_DIR/scripts/libmali-install.sh" --desligar || exit 1
+fi

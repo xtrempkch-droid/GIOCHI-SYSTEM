@@ -1,0 +1,68 @@
+#!/bin/sh
+# S16mali — carrega o `mali_kbase` no modo experimental libmali.
+#
+# Só faz alguma coisa quando o build foi feito com GIOCHI_WITH_LIBMALI=1: o
+# post-build grava /etc/giochi/gpu-libmali e o kernel vai SEM panfrost
+# (config/libmali-kernel.fragment). No build padrão (Mesa/panfrost) este
+# script sai em zero sem tocar em nada — o aparelho continua com o panfrost
+# embutido no kernel.
+#
+# Por que `insmod` e não `modprobe`: o mali_kbase tem
+# `MODULE_SOFTDEP("pre: memory_group_manager")` e esse módulo NÃO é empacotado
+# (o driver usa o MGM nativo embutido). Com o `modprobe` do kmod a dependência
+# macia faz o carregamento reclamar de um módulo que nunca existiu; o `insmod`
+# carrega o .ko direto, que é o que o ROCKNIX faz de fato no boot.
+#
+# O módulo é compilado no post-build contra o kernel deste build: um
+# vermagic diferente falha em `insmod` com "invalid module format", e o
+# giochi-selftest reprova por /dev/mali0 ausente.
+
+set -u
+
+MARCADOR="${GIOCHI_LIBMALI_MARKER:-/etc/giochi/gpu-libmali}"
+DIR_MODULOS="${GIOCHI_MODULOS_DIR:-/lib/modules}"
+DEV_MALI="${GIOCHI_LIBMALI_DEV:-/dev/mali0}"
+
+[ -f "$MARCADOR" ] || exit 0
+
+case "${1:-start}" in
+  start)
+    if [ -e "$DEV_MALI" ]; then
+      echo "mali_kbase: já carregado ($DEV_MALI)"
+      exit 0
+    fi
+    MOD=""
+    for m in "$DIR_MODULOS"/*/extra/mali_kbase.ko; do
+      [ -f "$m" ] || continue
+      MOD="$m"
+      break
+    done
+    if [ -z "$MOD" ]; then
+      echo "mali_kbase: ERRO — nenhum mali_kbase.ko em $DIR_MODULOS/*/extra/ (build sem GIOCHI_WITH_LIBMALI?)" >&2
+      exit 1
+    fi
+    if insmod "$MOD"; then
+      echo "mali_kbase: carregado ($MOD)"
+      # devtmpfs cria o nó no instante em que o driver registra o misc. Se
+      # /dev/mali0 não existir, o probe falhou e o giochi-selftest reprova.
+      exit 0
+    fi
+    echo "mali_kbase: ERRO — insmod falhou ($MOD); veja dmesg" >&2
+    exit 1
+    ;;
+  stop)
+    if [ -e "$DEV_MALI" ]; then
+      rmmod mali_kbase 2>/dev/null || true
+    fi
+    ;;
+  restart|reload)
+    "$0" stop
+    "$0" start
+    ;;
+  *)
+    echo "Uso: $0 {start|stop|restart}" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

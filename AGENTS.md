@@ -9051,16 +9051,23 @@ conferir no aparelho — se a transferência cair, o aparelho continua bootando.
 
 ## 15. Decisões que não devem ser reabertas sem motivo
 
-- **GPU: Mesa/panfrost na imagem, blob da ARM fora dela.** O panfrost entrega
-  GLES 3.1 com compute e sem geometry shader; o `libmali` da ARM entrega 3.2 com
-  geometry shader e é proprietário (~59 MB, termos próprios).
-  Decidido em 06/11/2026, com o `features.txt` do Mesa 24.0.0 da própria árvore
-  lido e o hardware medido: [`docs/gpu-drivers.md`](docs/gpu-drivers.md).
+- **GPU: Mesa/panfrost é o padrão; o blob da ARM é modo experimental opt-in.**
+  O panfrost entrega GLES 3.1 com compute e sem geometry shader; o `libmali` da
+  ARM entrega GLES 3.2 com geometry shader e é proprietário (~59 MB, EULA
+  `LES-PRE-20769`). Decidido em 06/11/2026, com o `features.txt` do Mesa 24.0.0
+  da própria árvore lido e o hardware medido:
+  [`docs/gpu-drivers.md`](docs/gpu-drivers.md).
   O custo do panfrost é **um** item (arcade sem patch, e o patch existe);
-  launcher, SDL2 e Godot 4 Compatibility passam. O blob, se um dia for
-  necessário, vai **pela loja**, nunca na imagem base — o artefato de CI é
-  público e a pergunta de redistribuição não tem resposta nossa.
-  `tests/gpu-drivers.test.mjs` falha se alguém puser `libmali` num fragmento.
+  launcher, SDL2 e Godot 4 Compatibility passam. O blob **não** entra na imagem
+  padrão nem em fragmento/defconfig — o artefato de CI padrão é público.
+  Em 27/12/2026 foi aberto o modo **experimental** `GIOCHI_WITH_LIBMALI=1`
+  (`config/libmali.json` + patches pinados, `S16mali`, `mali_kbase` compilado
+  no build): ele desliga o panfrost no kernel daquele build e instala o blob
+  SOB a EULA (copiada para `/usr/share/licenses/libmali/`). Só os aparelhos
+  declarados no JSON têm suporte, e **nada foi medido em hardware nesse modo
+  ainda** — ver `docs/gpu-drivers.md` §9.
+  `tests/gpu-drivers.test.mjs` falha se alguém puser `libmali` num fragmento;
+  `tests/libmali.test.mjs` prende as invariantes do modo experimental.
 - **Handheld renderiza em SDL2 + KMSDRM, sem servidor gráfico.** Avaliado o
   [Quiver Launcher](docs/evaluacao-quiver-launcher.md) em 04/11/2026 e
   **recusado** por quatro bloqueios independentes: licença BSL 1.1 (proíbe
@@ -13616,3 +13623,35 @@ O que ficou:
 > `Giochi app`/`Giochi os` e entram por overlay na montagem da release. O build
 > do CI continua entregando sistema limpo; o `Giochi os` injeta os apps ao
 > empacotar.
+
+
+## 54. Driver experimental libmali (27/12/2026)
+
+Pedido do dono do projeto: usar o `libmali` (a versão com mais recursos,
+GLES 3.2 + geometry shader) como **driver experimental**, mantendo o
+Mesa/panfrost como padrão. O desenho completo está em
+[`docs/gpu-drivers.md`](docs/gpu-drivers.md) §9; aqui fica o que muda no build.
+
+| Peça | Onde | O que faz |
+| --- | --- | --- |
+| manifesto | `config/libmali.json` | aparelho → SoC/GPU/blob/sha256, EULA, tarball do `mali_kbase` e patches por commit |
+| consulta | `scripts/libmali-info.mjs` + `scripts/lib/libmali.mjs` | valida o JSON e resolve URLs/hashes para build e post-build |
+| ativos | `scripts/libmali-fetch.sh` | baixa blob + EULA + tarball do `mali_kbase` para `$BR2_DL_DIR/libmali`, conferindo sha256 |
+| kernel | `config/libmali-kernel.fragment` + `config/libmali/kernel-patches/<soc>/` | desliga `CONFIG_DRM_PANFROST` e patcheia pmdomain/DTS do SoC (o DTS do aparelho não é tocado) |
+| módulo | `scripts/libmali-kbase-build.sh` + `config/libmali/mali-kbase-patches/<soc>/` | aplica patches estritos em `rocknix/mali_kbase`, compila contra o KDIR/cross do build e confere o vermagic |
+| rootfs | `scripts/libmali-install.sh` (chamado pelo `post-build.sh`) | troca EGL/GLES/GBM por links para `libmali.so.1`, guarda o Mesa em `/usr/lib/mesa-compat`, copia a EULA, compila/instala `mali_kbase.ko`, roda `depmod` |
+| autoload | `device/common/rootfs-overlay/etc/init.d/S16mali` | com `/etc/giochi/gpu-libmali`, faz `insmod` do `mali_kbase.ko` (não `modprobe`, por causa do softdep `memory_group_manager`); sem o marcador sai 0 |
+| selftest | `giochi-selftest` | no modo libmali exige `/usr/lib/libmali.so.1` + `/dev/mali0`; no padrão continua cobrando `renderD128`/panfrost |
+| assert | `scripts/lib/assert-kernel-config.mjs` | passou a interpretar `# CONFIG_X is not set` (o fragmento opt-in sobrescreve `CONFIG_DRM_PANFROST=y` do aparelho em ordem) |
+
+Ligar: `GIOCHI_WITH_LIBMALI=1 bash scripts/build-device.sh <aparelho>` (só
+`powkiddy-x55`, `powkiddy-x35h` e `r35s`; outro aparelho recusa com a lista).
+`KEEP_WORK=1` é seguro só com o estado de patches/fragmento do kernel
+hasheado — e esse estado agora inclui os patches e o fragmento do libmali,
+então alternar a flag num build retomado dispara `linux-dirclean`.
+
+**O que ainda não foi medido:** build completo com a flag, boot no aparelho,
+desempenho/estabilidade do `mali_kbase` e `glGetString` com o blob. O que
+existe é: os patches aplicam em dry-run estrito, o `mali_kbase.ko` compila
+contra o kernel 6.12.0 do work local para RK3566 e RK3326, e os gates de
+segurança (sha256, NEEDED, vermagic, selftest) estão no lugar.

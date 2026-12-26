@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "description": "Driver de GPU EXPERIMENTAL libmali (blob da ARM, GLES 3.2) para os aparelhos com Mali Bifrost. Só entra na imagem com GIOCHI_WITH_LIBMALI=1; o padrão continua Mesa/panfrost.",
+  "driverVersion": "g29p1-12eac0",
+  "glVersion": "OpenGL ES 3.2",
+  "license": "LES-PRE-20769",
+  "source": {
+    "repository": "https://github.com/JeffyCN/mirrors",
+    "commit": "4233031d818e97a19e8a9cdbbd5c15795ededd93",
+    "blobsBaseUrl": "https://raw.githubusercontent.com/JeffyCN/mirrors/4233031d818e97a19e8a9cdbbd5c15795ededd93",
+    "eula": {
+      "file": "END_USER_LICENCE_AGREEMENT.txt",
+      "sha256": "a78acc73de9909efb879800d4daa4640c4aaa55cd751238a133954aba15e4285"
+    }
+  },
+  "maliKbase": {
+    "repository": "https://github.com/rocknix/mali_kbase",
+    "commit": "39da994bb6fc8819e5e8c1873907dd21d17e53c1",
+    "url": "https://github.com/rocknix/mali_kbase/archive/39da994bb6fc8819e5e8c1873907dd21d17e53c1.tar.gz",
+    "sha256": "f947b99a1bcb5b86ea270c1ce4cd189f4df26b3c0c8ba92c1ef256bb757afa66",
+    "version": "r54p2-02eac0"
+  },
+  "devices": {
+    "powkiddy-x55": {
+      "soc": "rk3566",
+      "family": "bifrost-g52",
+      "gpu": "g52",
+      "blob": "libmali-bifrost-g52-g29p1.so",
+      "sha256": "605e3a5caf1be62bb48d97b1168434257355d56db5e3be9b515cfa742c173118"
+    },
+    "powkiddy-x35h": {
+      "soc": "rk3566",
+      "family": "bifrost-g52",
+      "gpu": "g52",
+      "blob": "libmali-bifrost-g52-g29p1.so",
+      "sha256": "605e3a5caf1be62bb48d97b1168434257355d56db5e3be9b515cfa742c173118"
+    },
+    "r35s": {
+      "soc": "rk3326",
+      "family": "bifrost-g31",
+      "gpu": "g31",
+      "blob": "libmali-bifrost-g31-g29p1.so",
+      "sha256": "9a931238bf5dd65d58e30bc92d6ab4e8417f858b5778dc2fb7fb6430dc7d3b83"
+    }
+  }
+}

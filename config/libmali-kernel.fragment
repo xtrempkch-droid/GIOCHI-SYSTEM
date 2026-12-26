@@ -1,0 +1,10 @@
+# Fragmento de KERNEL do modo experimental libmali (GIOCHI_WITH_LIBMALI=1).
+#
+# Entra DEPOIS do linux.fragment do aparelho, então a linha `is not set` vence
+# o `CONFIG_DRM_PANFROST=y` que mora lá. Os dois drivers disputam o mesmo nó
+# `gpu@...` do device tree: com o panfrost habilitado ele apoia primeiro e o
+# mali_kbase não probeia. No modo normal (sem a flag) este arquivo não é lido.
+#
+# O mali_kbase NÃO é símbolo deste Kconfig: é um módulo fora da árvore
+# compilado no post-build e carregado pelo S16mali.
+# CONFIG_DRM_PANFROST is not set

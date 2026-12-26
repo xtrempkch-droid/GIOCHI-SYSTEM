@@ -413,3 +413,90 @@ não termina, que é o mesmo estado em que o SuperTuxKart chegou.
 - `scripts/gles-probe.py` — o probe que mede (sem compilar nada).
 - `scripts/arcade-probe/` — a prova em ambiente fechado de que o patch funciona.
 - `AGENTS.md` §12.4 — pilha gráfica é opt-in por aparelho.
+
+---
+
+## 9. Modo experimental: `libmali` da ARM (opt-in, 27/12/2026)
+
+O padrão continua sendo **Mesa/panfrost**. O que foi implementado é um modo
+**experimental**, desligado por padrão, para medir e usar o stack da ARM que
+entrega **OpenGL ES 3.2 com geometry shader** nos Mali Bifrost (G52 no RK3566,
+G31 no RK3326):
+
+```bash
+GIOCHI_WITH_LIBMALI=1 bash scripts/build-device.sh powkiddy-x55
+GIOCHI_WITH_LIBMALI=1 bash scripts/build-device.sh r35s
+```
+
+Aparelhos suportados e hashes pinados ficam em
+[`config/libmali.json`](../config/libmali.json); a CLI
+`node scripts/libmali-info.mjs --supported` lista a matriz. Hoje:
+
+| Aparelho | SoC | GPU | blob | sha256 (prefixo) |
+| --- | --- | --- | --- | --- |
+| `powkiddy-x55`, `powkiddy-x35h` | rk3566 | Bifrost G52 | `libmali-bifrost-g52-g29p1.so` | `605e3a5caf1b…` |
+| `r35s` | rk3326 | Bifrost G31 | `libmali-bifrost-g31-g29p1.so` | `9a931238bf5d…` |
+
+Versão do userspace: `g29p1-12eac0` (GLES 3.2, `arm_release_ver: g29p1-12eac0,
+rk_so_ver: 5`). Fonte do blob: `JeffyCN/mirrors` no commit pinado no JSON; a
+licença é a **EULA `LES-PRE-20769`** (`END_USER_LICENCE_AGREEMENT.txt`), que é
+copiada para `/usr/share/licenses/libmali/` na imagem experimental junto com o
+aviso. A EULA permite redistribuir o Software inteiro acompanhado dos termos,
+com as restrições de marcas da ARM e de engenharia reversa.
+
+### O que o build muda com a flag
+
+1. **Kernel sem panfrost.** `config/libmali-kernel.fragment` entra depois do
+   fragmento do aparelho e pede `# CONFIG_DRM_PANFROST is not set` — o
+   `mali_kbase` e o `panfrost` disputam o mesmo nó `gpu@…` e não podem conviver.
+   O `assert-kernel-config` passou a entender `is not set` e confere o
+   resultado no `.config` final. Os patches de kernel do SoC em
+   `config/libmali/kernel-patches/<soc>/` ajustam o pmdomain (o `mali_kbase`
+   assume os clocks da GPU) e o DTS (`resets`, `power_policy`, power model).
+2. **Userspace da ARM.** `scripts/libmali-install.sh` (chamado no post-build)
+   baixa e confere o blob + EULA + tarball do `mali_kbase`, guarda as
+   bibliotecas do Mesa em `/usr/lib/mesa-compat`, instala `libmali.so.1` em
+   `/usr/lib` e aponta `libEGL.so.1`, `libGLESv2.so.2`, `libGLESv1_CM.so.1` e
+   `libgbm.so.1` para ele. A conferência de `NEEDED` do blob é feita contra o
+   rootfs: biblioteca ausente falha o build em vez de deixar o aparelho cair em
+   `softpipe`.
+3. **`mali_kbase.ko` fora da árvore.** `scripts/libmali-kbase-build.sh` extrai o
+   tarball de `rocknix/mali_kbase` (commit pinado), aplica os patches estritos
+   do SoC e compila com o `KDIR` e o cross-compiler **do próprio build**. O
+   `vermagic` é conferido contra o `kernel.release` do build; o `.ko` vai para
+   `/lib/modules/<release>/extra/` e o `depmod` roda no target. `S16mali`
+   (`rootfs-overlay`) carrega o módulo com `insmod` quando
+   `/etc/giochi/gpu-libmali` existe — `modprobe` reclamaria do softdep
+   `memory_group_manager`, que não é empacotado.
+4. **Marcador e diagnóstico.** `post-build` grava `/etc/giochi/gpu-libmali` com
+   versão, blob e sha256. O `giochi-selftest` reconhece o modo experimental e
+   exige `/dev/mali0` + `/usr/lib/libmali.so.1`; sem o marcador (build padrão)
+   continua cobrando `/dev/dri/renderD128` e `panfrost`, como antes. Um build
+   retomado sem a flag restaura as bibliotecas do Mesa guardadas.
+
+### O que não foi medido
+
+- **Nenhum build completo com `GIOCHI_WITH_LIBMALI=1` rodou**. Os patches de
+  kernel e do `mali_kbase` aplicam em dry-run estrito contra os tarballs do
+  6.12 e o `mali_kbase.ko` compilou contra o kernel 6.12.0 do work local para
+  os dois SoCs; falta o build real do Buildroot e o boot no aparelho.
+- **Nada foi medido em hardware no modo libmali**: nem `kmscube`/`glGetString`
+  com o blob, nem estabilidade do `mali_kbase` (o ROCKNIX usa esse mesmo
+  driver, mas a comparação direta no X55/R35S ainda não foi feita).
+- O `libmali` também traz Vulkan/OpenCL no blob; **não** há loader Vulkan na
+  imagem e o `panvk` continua fora (§12.103). Não usar o blob para anunciar
+  Vulkan sem medir o stack inteiro.
+- Outros aparelhos/soc — só `rk3566` e `rk3326` têm patches e blobs aqui.
+  Quem quiser um aparelho novo adiciona entrada em `config/libmali.json` e os
+  patches do SoC; sem entrada a flag recusa o build com o motivo.
+
+### Invariantes dos testes
+
+`tests/libmali.test.mjs` prende: o JSON tem os hashes/URLs bem formados, todo
+aparelho suportado tem blob e patches para o SoC; os patches de kernel e de
+`mali_kbase` aplicam com `patch --dry-run -F0 -g0`; o fragmento
+`config/libmali-kernel.fragment` desliga `CONFIG_DRM_PANFROST`; o build só
+ativa o modo com a flag e exporta `GIOCHI_WITH_LIBMALI`; o post-build só chama
+a instalação no modo ligado; `S16mali` é executável e usa `insmod`; o selftest
+reconhece `/etc/giochi/gpu-libmali` e `/dev/mali0`. O fragmento comum e os
+defconfigs continuam sem qualquer referência a `libmali` — o padrão é panfrost.

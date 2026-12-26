@@ -32,15 +32,23 @@ export function collectRequested(fragments) {
         continue;
       }
 
+      const notSet = line.match(/^#\s*(CONFIG_[A-Za-z0-9_]+)\s+is not set$/);
+      if (notSet) {
+        // `# CONFIG_X is not set` é um pedido explícito de ausência: um
+        // fragmento opt-in (config/libmali-kernel.fragment) desliga o
+        // CONFIG_DRM_PANFROST que o fragmento do aparelho pediu como =y.
+        // O último fragmento vence, como no merge_config do kernel.
+        requested.set(notSet[1], { value: null, origin: fragment });
+        continue;
+      }
+
       if (line.startsWith("#")) continue;
 
       const assignment = line.match(/^(CONFIG_[A-Za-z0-9_]+)=(.*)$/);
       if (!assignment) continue;
 
       const [, symbol, value] = assignment;
-      if (!requested.has(symbol)) {
-        requested.set(symbol, { value, origin: fragment });
-      }
+      requested.set(symbol, { value, origin: fragment });
     }
   }
 

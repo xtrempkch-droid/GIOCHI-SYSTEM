@@ -231,7 +231,30 @@ else
     warn "painel: sem modo anunciado por nenhum conector — driver de painel não subiu?"
 fi
 
-if [ -e /dev/dri/renderD128 ]; then
+LIBMALI_ATIVO=0
+if [ -f /etc/giochi/gpu-libmali ]; then
+    LIBMALI_ATIVO=1
+fi
+
+if [ "$LIBMALI_ATIVO" = "1" ]; then
+    # Modo experimental: o userspace é o blob da ARM e o kernel usa mali_kbase
+    # (não panfrost), então não existe renderD128 de DRM. A pergunta é se o
+    # driver de GPU do blob subiu e se o userspace está no lugar.
+    if [ -e /usr/lib/libmali.so.1 ]; then
+        pass "driver experimental libmali instalado ($(sed -n 's/^versao=//p; s/^gl=//p' /etc/giochi/gpu-libmali 2>/dev/null | tr '\n' ' '))"
+    else
+        fail "libmali ativo mas /usr/lib/libmali.so.1 ausente — EGL/GLES cairá no Mesa do sistema"
+    fi
+    if [ -e /dev/mali0 ]; then
+        pass "mali_kbase presente (/dev/mali0) — GPU pelo driver experimental"
+    else
+        if ls /lib/modules/*/extra/mali_kbase.ko >/dev/null 2>&1; then
+            fail "libmali ativo mas /dev/mali0 ausente — mali_kbase não carregou (zcat /proc/config.gz; dmesg; S16mali)"
+        else
+            warn "libmali ativo mas /dev/mali0 e mali_kbase.ko ausentes — módulo não foi instalado"
+        fi
+    fi
+elif [ -e /dev/dri/renderD128 ]; then
     pass "render node presente (3D disponível para processos)"
 else
     # Diagnóstico com a CAUSA, não com o sintoma. Sem render node a Mesa cai no
@@ -438,7 +461,10 @@ head2 "render 3D"
 # panfrost mora no render node, outro minor). A pergunta certa é qual driver
 # atende o render node; `card0` fica como reserva para kernel sem render node.
 GPU_DRIVER=""
-if [ -e /sys/class/drm/renderD128/device/driver ]; then
+if [ "$LIBMALI_ATIVO" = "1" ] && [ -e /dev/mali0 ]; then
+    GPU_DRIVER="mali_kbase"
+fi
+if [ -z "$GPU_DRIVER" ] && [ -e /sys/class/drm/renderD128/device/driver ]; then
     GPU_DRIVER=$(basename "$(readlink -f /sys/class/drm/renderD128/device/driver 2>/dev/null)" 2>/dev/null)
 fi
 if [ -z "$GPU_DRIVER" ]; then
@@ -446,13 +472,13 @@ if [ -z "$GPU_DRIVER" ]; then
         [ -e "$c" ] || continue
         d=$(basename "$(readlink -f "$c" 2>/dev/null)" 2>/dev/null)
         case "$d" in
-            panfrost|msm|etnaviv|lima|v3d|virtio_gpu|vgem|mali|kbase) GPU_DRIVER="$d"; break ;;
+            panfrost|msm|etnaviv|lima|v3d|virtio_gpu|vgem|mali|kbase|mali_kbase) GPU_DRIVER="$d"; break ;;
         esac
     done
 fi
 
 case "$GPU_DRIVER" in
-    panfrost|msm|etnaviv|lima|v3d|virtio_gpu|vgem|mali|kbase)
+    panfrost|msm|etnaviv|lima|v3d|virtio_gpu|vgem|mali|kbase|mali_kbase)
         pass "driver de GPU reconhecido: $GPU_DRIVER" ;;
     "") warn "nenhum driver de GPU atendendo os dispositivos DRM — 3D seria software" ;;
     *)  warn "driver de GPU '$GPU_DRIVER' — não é GPU conhecida; 3D pode ser software" ;;
