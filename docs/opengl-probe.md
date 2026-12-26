@@ -79,21 +79,61 @@ tabela de extensões é informativa; o veredito vem dos testes funcionais.
 
 ## Como ler o resultado: panfrost × libmali
 
-| Tecnologia | Mesa/panfrost (padrão) | `libmali` (experimental, `GIOCHI_WITH_LIBMALI=1`) |
+| Tecnologia | Mesa/panfrost (padrão) — **medido no X55** | `libmali` (experimental, `GIOCHI_WITH_LIBMALI=1`) |
 | --- | --- | --- |
-| `GL_VERSION` | `OpenGL ES 3.1 Mesa 24.0.9` | `OpenGL ES 3.2` (blob ARM, g29p1) |
-| Compute/SSBO/image/atomics/indirect/texture buffer | `PASS` (ES 3.1) | `PASS` |
-| Geometry shader | `SKIP` (3.1 sem `OES_geometry_shader`) | `PASS` |
-| Tessellation shader | `SKIP` | `PASS` |
-| `EXT_shader_framebuffer_fetch` | ausente | pode estar presente (não testado funcionalmente aqui) |
+| `GL_VERSION` | **`OpenGL ES 3.1 Mesa 24.0.9`** (GLSL ES 3.10) | `OpenGL ES 3.2` (blob ARM, g29p1) — ainda não bootou |
+| Compute/SSBO/image/atomics/indirect/texture buffer | **`PASS`** (ES 3.1) | `PASS` |
+| Geometry shader | **`SKIP`** — `GL_OES_geometry_shader` ausente | `PASS` |
+| Tessellation shader | **`SKIP`** — `GL_OES_tessellation_shader` ausente | `PASS` |
+| Timer query (`EXT_disjoint_timer_query`) | **`SKIP`** — extensão ausente neste Mesa | a medir |
+| `GL_EXT_shader_framebuffer_fetch` | **presente** | presente |
+| `GL_EXT_texture_compression_s3tc` · ASTC · ETC1 · ETC2 | **`PASS`** (todos teste funcional) | `PASS` |
+| `GL_EXT_depth_clamp` · anisotropia (16×) | **`PASS`** | `PASS` |
+
+### MEDIDO no X55 em 26/12/2026 (Mesa 24.0.9, panfrost)
+
+```text
+$ /tmp/giochi-opengl --resumo
+OpenGL ES 3.1 Mesa 24.0.9 | Mali-G52 r1 (Panfrost) | 43 PASS, 0 FAIL, 3 SKIP |
+  ausentes: Geometry shader; Tessellation shader; Timer query (EXT_disjoint_timer_query);
+rc=0
+```
+
+| Medida | Valor |
+| --- | --- |
+| Driver | `Mali-G52 r1 (Panfrost)` · `OpenGL ES 3.1 Mesa 24.0.9` · GLSL ES 3.10 |
+| EGL | `surfaceless (EGL_MESA_platform_surfaceless)` — **com o launcher no ar**, sem roubar DRM (§12.45) |
+| Tecnologias | **43 PASS · 0 FAIL · 3 SKIP** (46) |
+| SKIP | Geometry shader, Tessellation shader, Timer query (`GL_EXT_disjoint_timer_query` ausente) |
+| Extensões | 128 no total; **37 de 50** relevantes presentes |
+| Limites medidos | textura 8192 · MSAA 4 · UBO 45 · SSBO/compute 8 · workgroup 256 · shared 32 KiB · anisotropia 16× |
+| Falhas no aparelho? | **nenhuma** — tudo que o driver declara foi exercitado e funcionou |
+
+Ou seja: o panfrost do X55 **entrega de verdade** tudo o que declara no ES 3.1
+(compute, SSBO, atomic, indirect, image load/store, texture buffer, float/half
+target, sRGB, MSAA resolve, transform feedback, ASTC/S3TC/ETC1/ETC2, depth
+clamp, anisotropia, program binary, CopyImageSubData…). O que falta face ao
+GLES 3.2 do `libmali` são **geometry shader** e **tessellation** (e o timer
+query, que é extensão e este Mesa não tem).
+
+### Um defeito da SONDA que o aparelho desmentiu
+
+Na primeira execução no X55 o `Compute shader` deu `FAIL` (`SSBO ficou
+0xdeadbeef e 0`) — e o `gpu-bench` já tinha medido compute a 12,3 GFLOP/s nesta
+placa (§12.63). A causa era o shader da sonda: sem `layout(std430)` explícito o
+bloco de shader storage fica no layout default (`shared`), e o panfrost/Mesa
+24.0.9 escreve só o `valor[0]` (o `valor[1]` fica 0); com `binding = 0` sem
+`std430` falha igual; só com `std430` (com ou sem `binding`) os dois elementos
+são escritos. O shader passou a `layout(std430, binding = 0) buffer Saida {…}` e
+o teste **prende** o qualificador. Lição de método, de novo: era **bug do
+teste**, não do driver — o FAIL apontava para o hardware e o aparelho desmentiu
+em 2 min.
 
 > **O que está medido**: no host (Mesa 26.2.4, AMD RX 580, GLES 3.2), **46 PASS,
-> 0 FAIL, 0 SKIP**. Nos aparelhos RK3566/RK3326, esta ferramenta ainda **não
-> foi executada em hardware** — o panfrost do X55/R35S foi medido antes por
-> `gles-probe` (GLES 3.1, sem geometry shader, §18 item 2 do AGENTS) e o
-> `libmali` ainda não bootou. Rodar `giochi-opengl --json` no aparelho é a
-> prova final e o primeiro dado que separa "declara" de "entrega" nos dois
-> drivers.
+> 0 FAIL, 0 SKIP**; **no X55 com panfrost (acima), 43 PASS, 0 FAIL, 3 SKIP**.
+> **Não medido ainda**: o `libmali` (`GIOCHI_WITH_LIBMALI=1` ainda não bootou),
+> o R35S (Mali-G31) e o X35H (Mali-G52, mesmo Mesa) — a sonda é a mesma, basta
+> rodar `giochi-opengl --json` neles.
 
 ## No build e no aparelho
 

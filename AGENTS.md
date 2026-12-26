@@ -13678,7 +13678,36 @@ contexto não oferece (não é defeito).
 
 **Medido no host** (Mesa 26.2.4, AMD RX 580, GLES 3.2): **46 PASS, 0 FAIL,
 0 SKIP**, e cross-compila limpo pelo toolchain do X55 (NEEDED só `libEGL.so.1`,
-`libGLESv2.so.2`, libc, ld). **Não medido em hardware**: nem panfrost
-(X55/R35S/X35H) nem `libmali` — o `libmali` também ainda não bootou. Rodar
-`giochi-opengl --json` no aparelho é a prova final. Vulkan fica de fora por
-decisão (§12.103) e desempenho é do `gpu-bench`/`kmsdrm-flip-probe`.
+`libGLESv2.so.2`, libc, ld).
+
+**Medido no X55 em 26/12/2026** (imagem `d78628b` de 20/12, panfrost, Mesa
+24.0.9, **com o launcher no ar** — a sonda usa EGL surfaceless + FBO e não pede
+DRM master): **43 PASS · 0 FAIL · 3 SKIP**, exit 0.
+
+```text
+OpenGL ES 3.1 Mesa 24.0.9 | Mali-G52 r1 (Panfrost) | 43 PASS, 0 FAIL, 3 SKIP
+  ausentes: Geometry shader; Tessellation shader; Timer query (EXT_disjoint_timer_query);
+```
+
+| Medida | Valor |
+| --- | --- |
+| Tecnologias | 43 PASS, 0 FAIL, 3 SKIP (46) |
+| SKIP | Geometry shader e Tessellation shader (`GL_OES_*` ausentes no 3.1), Timer query (`GL_EXT_disjoint_timer_query` ausente) |
+| Extensões | 128 no total; 37 de 50 relevantes presentes; `GL_EXT_shader_framebuffer_fetch`, `GL_EXT_depth_clamp`, S3TC, ASTC, ETC1, anisotropia 16× presentes |
+| Limites | textura 8192 · MSAA 4 · UBO 45 · SSBO/compute 8 · workgroup 256 · shared 32 KiB |
+| EGL | `EGL_MESA_platform_surfaceless` |
+
+**O aparelho desmentiu um `FAIL` da própria sonda**: o `Compute shader` deu
+FAIL (`SSBO ficou 0xdeadbeef e 0`) — e o `gpu-bench` já medira compute a
+12,3 GFLOP/s nesta placa (§12.63). A causa era o shader do teste: **sem
+`layout(std430)` explícito** o bloco de shader storage fica no layout default
+(`shared`) e o panfrost/Mesa 24.0.9 escreve só o `valor[0]` (com `binding = 0`
+sem `std430` falha igual; só com `std430` os dois elementos são escritos). O
+shader passou a `layout(std430, binding = 0)` e o teste prende o qualificador.
+Era bug do teste, não do driver — mas era o teste (documentado como
+"declarado E quebrado") que mentia.
+
+**Não medido**: o `libmali` (`GIOCHI_WITH_LIBMALI=1` ainda não bootou), o R35S
+(Mali-G31) e o X35H (Mali-G52, mesmo Mesa) — basta rodar `giochi-opengl --json`
+neles. Vulkan fica de fora por decisão (§12.103) e desempenho é do
+`gpu-bench`/`kmsdrm-flip-probe`.

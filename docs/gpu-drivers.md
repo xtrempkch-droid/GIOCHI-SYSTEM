@@ -512,6 +512,9 @@ shader + FBO + leitura de volta e classifica PASS/FAIL/SKIP; `--json` e
 `--resumo` servem ao selftest, à loja e a issues. Uso, tabela de tecnologias e
 como ler panfrost × libmali em [`docs/opengl-probe.md`](opengl-probe.md).
 
-No host (Mesa 26.2.4, AMD RX 580, GLES 3.2) deu **46 PASS, 0 FAIL, 0 SKIP**;
-nos aparelhos RK3566/RK3326 ainda não foi executado — é o próximo passo de
-medição do modo libmali.
+Medido no host (Mesa 26.2.4, AMD RX 580, GLES 3.2): **46 PASS, 0 FAIL, 0 SKIP**.
+**Medido no X55 em 26/12/2026 (panfrost, Mesa 24.0.9, Mali-G52 r1): 43 PASS,
+0 FAIL, 3 SKIP** — `GLES 3.1`, SKIP só em geometry shader, tessellation e
+`EXT_disjoint_timer_query`; tudo o resto do ES 3.1 é entrega funcional (compute,
+SSBO, atomics, indirect, image, texture buffer, MSAA, transform feedback,
+ASTC/S3TC/ETC, depth clamp). Falta medir no `libmali` (experimental) e no R35S.

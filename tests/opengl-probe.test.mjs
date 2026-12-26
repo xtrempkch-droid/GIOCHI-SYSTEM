@@ -116,6 +116,13 @@ test("o probe exercita GL de verdade (shader, draw, leitura) e não executa shel
   assert.doesNotMatch(s, /\b(system|popen|execl|execv)\s*\(/, "a sonda não pode executar processos");
   assert.doesNotMatch(s, /#include\s*<SDL|\bSDL_[A-Za-z0-9_]+\s*\(/,
     "a sonda fala EGL/GLES direto — não depende de SDL");
+  // Medido no X55 (Mesa 24.0.9, panfrost) em 26/12/2026: o SSBO do compute
+  // shader sem `std430` explícito deixa o layout no default (shared) e só o
+  // valor[0] é escrito — FAIL falso num compute que funciona.
+  assert.match(s, /layout\(std430, binding = 0\) buffer Saida/,
+    "o SSBO do compute precisa de `layout(std430, binding = 0)` explícito (panfrost)");
+  assert.match(s, /layout\(std430, binding = 0\) buffer Cor/,
+    "o SSBO do shader gráfico também precisa de std430 explícito");
 });
 
 test("o probe aceita --json, --resumo, --extensoes e --help", () => {

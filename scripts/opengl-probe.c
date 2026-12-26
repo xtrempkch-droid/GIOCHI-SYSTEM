@@ -2478,10 +2478,16 @@ fim:
 
 static void teste_compute(void)
 {
+    /* `layout(std430, binding = 0)` explicito NAO e enfeite: medido no X55
+     * (Mesa 24.0.9, panfrost) em 26/12/2026, sem `std430` o bloco fica no
+     * layout default (shared) e o shader escreve so o valor[0] — o valor[1]
+     * permanece 0 e o teste dava FAIL num compute que funciona. Com
+     * `binding = 0` sem `std430` falha igual; so com `std430` (com ou sem
+     * binding) os dois elementos sao escritos. */
     static const char *cs_src =
         "#version 310 es\n"
         "layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;\n"
-        "buffer Saida { uint valor[]; } saida;\n"
+        "layout(std430, binding = 0) buffer Saida { uint valor[]; } saida;\n"
         "void main(){ saida.valor[0] = 0xDEADBEEFu; saida.valor[1] = 42u; }\n";
     char log[256] = "";
     GLuint prog, buf;
