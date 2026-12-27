@@ -13969,8 +13969,42 @@ COPYING). Medido no replay: `host-wayland` 1.25.0 construiu pelo Buildroot
 (`wayland-scanner --version` = `1.25.0`) e o wayland-protocols 1.49 compilou
 inteiro com ele (meson `Build-time dependency wayland-scanner found: YES
 1.25.0`, `ninja` 64/64, rc 0; os 39 XMLs passam no `--strict enum-header`).
-**Falta o build de target** (o replay local foi interrompido antes do
-toolchain) — o CI é a prova.
+O build de target do wayland 1.25.0 foi validado no CI (abaixo).
+
+**Os dois modos ficaram verdes no CI, nos quatro aparelhos (27/12/2026,
+commit `449077c`):**
+
+| Modo | Run | Resultado |
+| --- | --- | --- |
+| **estável** (push, sem flag) | `52057882266` | 4/4 `success` — `qemu-aarch64`, `powkiddy-x55`, `powkiddy-x35h`, `r35s` (com `GIOCHI_WITH_COMPAT=1` + `PORTMASTER=1`) |
+| **alfa** (dispatch `mesa_alpha: true`) | `52069961535` | 4/4 `success` (o `qemu-aarch64` ignora a flag) |
+
+O build alfa do x55 logou `mesa: ALFA — Mesa 26.3.3 do fork (GL 3.3 Core; PanVK
+na Bifrost v7)`, `mesa: PanVK do aparelho: powkiddy x55/mesa-alpha.fragment`,
+`assert-config: OK — 145 símbolo(s) de 8 fragmento(s)`; o x35h 142 símbolos
+com PanVK; o r35s 137 símbolos com `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y` **sem**
+PanVK.
+
+**Conferido lendo o artefato (não o log)** — `giochi-system-powkiddy-x55` do run
+alfa, 226 292 390 B contra 213 728 448 B do estável = **+12,0 MiB**:
+
+```text
+/usr/lib/libgallium-26.3.3.so          21 148 728 B   (sem libgallium-24.0.9.so)
+/usr/lib/libvulkan_panfrost.so         16 284 160 B
+/usr/lib/libvulkan.so.1.3.262             579 376 B
+/usr/share/vulkan/icd.d/panfrost_icd.cortex-a55.json   presente
+/usr/lib/libwayland-client.so.0.25.0 + libwayland-server.so.0.25.0  (= wayland 1.25.0)
+/usr/bin/cage · /usr/bin/Xwayland · /usr/bin/giochi-opengl · /usr/bin/python3
+/etc/giochi/rotacao = graus=0 painel_graus=270 sdl=270 fbcon=3 escala=0.5625 origem=dtb
+buildroot.config: BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y, BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y,
+                  BR2_PACKAGE_MESA3D_VULKAN_DRIVER=y, BR2_PACKAGE_VULKAN_LOADER=y
+```
+
+O estável do mesmo commit: `libgallium-24.0.9.so` (`strings` = `Mesa 24.0.9`),
+**sem** `libvulkan*`/ICD e **sem** `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA`. Também
+confere o patch da rotação do SDL2 (`panel orientation` no `libSDL2`) e os
+scripts do compat (`giochi-compat`, `giochi-ports`, `giochi-gamepad`).
+Tamanhos: alfa − estável = `+12,0 MiB` no x55 e no x35h, `+2,5 MiB` no r35s.
 
 **Verificado:** `tests/mesa-alpha.test.mjs` (8 casos), incluindo a execução real
 do `build-device.sh` para as duas recusas; `tests/panvk.test.mjs` (11 casos);
@@ -13987,12 +14021,11 @@ símbolos; `MESA3D_VERSION=26.3.3`, `WAYLAND_PROTOCOLS_VERSION=1.49`,
 (142 símbolos, PanVK) e r35s (137 símbolos, `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y`
 sem PanVK).
 
-**NÃO medido:** build de imagem completo com `GIOCHI_WITH_MESA_ALPHA=1` (o que
-existe é o build do 26/12 com o 26.3.3 ainda padrão + os probes do aparelho);
-o R35S e o X35H com o alfa; o build de **target** do wayland 1.25.0 (só o
-`host-wayland` pelo Buildroot foi construído no replay local); e o CI verde do
-combo alfa + compat. O caminho padrão (24.0.9 + compat) também não tinha build
-completo até esta rodada — o CI do push seguinte é a validação.
+**NÃO medido:** **nada rodou no aparelho com essas imagens** — o X55 continua
+com a imagem de `d78628b` (20/12) e o Mesa 26.3.3 instalado à mão; o R35S e o
+X35H com o alfa; e um emulador ou jogo Vulkan de verdade. O caminho para o
+aparelho é gravar o `giochi-system-powkiddy-x55-sd.img` do run `52069961535`
+(ou disparar o dispatch com `publicar_release: true`).
 
 ### 12.112 O CI do build ESTÁVEL (`compat`) morreu no `cage`: o `#if WLR_HAS_DRM_BACKEND` vinha antes do `<wlr/config.h>` — 27/12/2026
 

@@ -209,6 +209,14 @@ log em `work/powkiddy-x55/build.log`) passou com `rc=0` e gerou
 - **O R35S** (`arch 6`, Mali-G31): o PanVK não está habilitado lá.
 - O PPSSPP continua sem WSI Vulkan no KMSDRM; para ele o caminho segue sendo
   OpenGL/GLES.
+- **Nada rodou no aparelho com a imagem alfa do CI.** O que o build de
+  27/12/2026 provou (runs `52057882266` estável e `52069961535` alfa, 4/4
+  verdes no commit `449077c`): o mesa3d 26.3.3 compila com o PanVK, e o
+  `rootfs.ext4` do x55 traz `libgallium-26.3.3.so` (21 148 728 B),
+  `libvulkan_panfrost.so` (16 284 160 B), `libvulkan.so.1.3.262`, o ICD
+  `panfrost_icd.cortex-a55.json`, `wayland` 1.25.0 (`libwayland-*.so.0.25.0`)
+  e `cage`/`Xwayland`/`giochi-opengl`. O X55 testado em 26/12 tinha o Mesa
+  26.3.3 instalado à mão sobre a imagem de `d78628b`.
 
 ---
 

@@ -615,10 +615,15 @@ GIOCHI_WITH_MESA_ALPHA=1 bash scripts/build-device.sh powkiddy-x55
   `vk_tri_test`/`vk_v7_test`/`vk_prov_test`/`vk_di_test` e `vulkan-probe`
   todos PASS; `dmesg` sem `JS_FAULT`/`DATA_INVALID_FAULT`/`Unhandled Page
   fault`;
-- **o build completo do CI com o alfa + compat ainda não terminou verde**, e
-  o histórico é instrutivo: o run `52042308040` morreu no configure do mesa3d
-  por `wayland-protocols` 1.39 < 1.49 (corrigido no commit `3c5a839`); o run
-  `52049240029` passou do configure e morreu no **build** do
+- **o build completo do CI, nos dois modos, ficou verde nos quatro aparelhos**
+  (27/12/2026, commit `449077c`):
+  - **estável** (push = `mesa_alpha: false`): run **`52057882266`**, 4/4
+    `success` — `qemu-aarch64`, `powkiddy-x55`, `powkiddy-x35h`, `r35s`;
+  - **alfa** (dispatch `mesa_alpha: true`): run **`52069961535`**, 4/4
+    `success` (`qemu-aarch64` ignora a flag, como projetado).
+  O histórico até aqui é instrutivo: o run `52042308040` morreu no configure do
+  mesa3d por `wayland-protocols` 1.39 < 1.49 (corrigido no commit `3c5a839`);
+  o run `52049240029` passou do configure e morreu no **build** do
   wayland-protocols 1.49:
   ```text
   FAILED: include/wayland-protocols/color-management-v1-enum.h
@@ -632,16 +637,52 @@ GIOCHI_WITH_MESA_ALPHA=1 bash scripts/build-device.sh powkiddy-x55
   (conferido nos tarballs das três versões), e entrou como
   `override WAYLAND_VERSION = 1.25.0` no mesmo `ifeq`, com hash em
   `buildroot-external/patches/wayland/wayland.hash`.
+  E o run estável do commit `113b419` (`52053546389`) morreu no `cage` porque o
+  `#if WLR_HAS_DRM_BACKEND` vinha antes de `<wlr/config.h>` — corrigido em
+  `07939df` (AGENTS §12.112), com o filtro `buildroot-external/**` nos
+  `paths:` dos workflows (sem ele, o commit da correção não disparava build).
+
+### O que o build alfa produziu (conferido lendo o artefato, não o log)
+
+O artefato `giochi-system-powkiddy-x55` do run **`52069961535`** (commit
+`449077c`, 226 292 390 B contra 213 728 448 B do estável = **+12,0 MiB**):
+
+```text
+/usr/lib/libgallium-26.3.3.so          21 148 728 B    (não existe o 24.0.9)
+/usr/lib/libvulkan_panfrost.so         16 284 160 B
+/usr/lib/libvulkan.so.1.3.262             579 376 B
+/usr/share/vulkan/icd.d/panfrost_icd.cortex-a55.json   presente
+/usr/lib/libwayland-client.so.0.25.0   + libwayland-server.so.0.25.0   (= wayland 1.25.0)
+/usr/lib/dri/panfrost_dri.so (symlink)  — Mesa 26.3.3
+/usr/bin/cage · /usr/bin/Xwayland · /usr/bin/giochi-opengl · /usr/bin/python3
+/etc/giochi/rotacao = graus=0 painel_graus=270 sdl=270 fbcon=3 escala=0.5625 origem=dtb
+buildroot.config: BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y, BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y,
+                  BR2_PACKAGE_MESA3D_VULKAN_DRIVER=y, BR2_PACKAGE_VULKAN_LOADER=y
+```
+
+O estável do mesmo commit (run `52057882266`): `libgallium-24.0.9.so`
+(`strings` = `Mesa 24.0.9`), **sem** `libvulkan*`/ICD e **sem**
+`BR2_PACKAGE_MESA3D_GIOCHI_ALPHA` no `buildroot.config`. Tamanhos dos
+artefatos: alfa − estável = `+12,0 MiB` no x55, `+12,0 MiB` no x35h e
+`+2,5 MiB` no r35s (que não leva o PanVK).
 
 ### O que NÃO foi medido
 
-- **Não houve build de imagem completo com `GIOCHI_WITH_MESA_ALPHA=1`** (o que
-  existe é o build do 26/12 com o 26.3.3 ainda como padrão, no X55, e os
-  testes acima no aparelho). O caminho de fragmento/gate foi validado por
-  replay (`make <defconfig>` → `prepare-config` → `olddefconfig` →
-  `assert-config`) em quatro configurações: **estável** do x55 (com
-  `godot`+`compat`+`portmaster`: `assert-config` OK 143 símbolos,
-  `MESA3D_VERSION=24.0.9`, `WAYLAND_PROTOCOLS_VERSION=1.39`,
+- **Nada rodou no aparelho com essas imagens.** O build verde prova a
+  compilação e o conteúdo do ext4; o X55 continua com a imagem de `d78628b`
+  (20/12) e o Mesa 26.3.3 instalado à mão. Para levar o alfa ao aparelho:
+  gravar o `giochi-system-powkiddy-x55-sd.img` do run `52069961535` —
+  ou disparar o dispatch com `publicar_release: true` para tê-lo na página
+  de download.
+- **Nada rodou no R35S com o alfa** (Mesa 26.3.3 sem os patches de v7 — o
+  build compila, o aparelho não foi testado).
+- **Nada rodou no X35H** (mesmo Mesa e mesmo patch do X55, mas não medido).
+- **Um emulador ou jogo Vulkan de verdade** — ver
+  [`avaliacao-panvk.md`](avaliacao-panvk.md) §2.3.
+- O caminho de fragmento/gate foi validado por replay (`make <defconfig>` →
+  `prepare-config` → `olddefconfig` → `assert-config`) em quatro configurações:
+  **estável** do x55 (com `godot`+`compat`+`portmaster`: `assert-config` OK 143
+  símbolos, `MESA3D_VERSION=24.0.9`, `WAYLAND_PROTOCOLS_VERSION=1.39`,
   `WAYLAND_VERSION=1.23.1`, `MESA3D_PKGDIR=package/mesa3d`,
   `-Dgallium-drivers=panfrost,swrast`, `-Dvulkan-drivers=`) e **alfa** do x55
   (145 símbolos, `MESA3D_VERSION=26.3.3`, `WAYLAND_PROTOCOLS_VERSION=1.49`,
@@ -649,17 +690,6 @@ GIOCHI_WITH_MESA_ALPHA=1 bash scripts/build-device.sh powkiddy-x55
   `-Dgallium-drivers=panfrost,softpipe`, `-Dvulkan-drivers=panfrost`,
   `host-mesa3d-tools` nas dependências), do x35h (142 símbolos, PanVK) e do
   r35s (137 símbolos, `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y` **sem** PanVK).
-  Para o wayland 1.25.0 + wayland-protocols 1.49, o replay construiu o
-  `host-wayland` 1.25.0 pelo Buildroot (`wayland-scanner --version` →
-  `1.25.0`) e o wayland-protocols 1.49 compilou inteiro com ele (meson:
-  `Build-time dependency wayland-scanner found: YES 1.25.0`; `ninja` 64/64,
-  rc 0; os XMLs passam no `--strict enum-header`). O build de **target** do
-  wayland 1.25.0 (mesmo tarball, mesmo cross, outro meson `-D`) não foi
-  rodado localmente — o CI é a prova.
-- **Nada rodou no R35S com o alfa** (Mesa 26.3.3 sem os patches de v7).
-- **Nada rodou no X35H** (mesmo Mesa e mesmo patch do X55, mas não medido).
-- **Um emulador ou jogo Vulkan de verdade** — ver
-  [`avaliacao-panvk.md`](avaliacao-panvk.md) §2.3.
 
 ### Invariantes dos testes
 
