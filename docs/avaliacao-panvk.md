@@ -91,6 +91,7 @@ O Mesa **26.3.3** não compila com a receita do Buildroot 2025.02 sem ajustes:
 | `MESA3D_DEPENDENCIES += ...` no `external.mk` não cria ordem de build (`FINAL_DEPENDENCIES` já expandido) | pré-requisito explícito `$(MESA3D_DIR)/.stamp_configured: \| host-mesa3d-tools host-python-pyyaml` |
 | `Mesa 26` exige PyYAML no build (`u_format_parse.py`) | `MESA3D_DEPENDENCIES += host-python-pyyaml` |
 | PanVK sem símbolo de Kconfig | `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST` em `buildroot-external/Config.in` |
+| `Mesa 26.3.3` exige `wayland-protocols >= 1.49` quando a plataforma wayland é habilitada (`meson.build:2275`); o Buildroot 2025.02 traz a 1.39, e o `compat.fragment` (cage/Xwayland, `GIOCHI_WITH_COMPAT=1`) liga `BR2_PACKAGE_WAYLAND` | `override WAYLAND_PROTOCOLS_VERSION = 1.49` em `config/package-overrides.mk` + hash em `buildroot-external/patches/wayland-protocols/wayland-protocols.hash` (o `check-hash` acha pelo `BR2_GLOBAL_PATCH_DIR`). Sem isto o configure do mesa3d morre em `Dependency wayland-protocols found: NO. Found 1.39 but need: '>= 1.49'` — medido no CI de 27/12/2026 (run 52042308040, `x35h` e `x55`) |
 
 Os patches de código do Mesa ficam em
 `buildroot-external/patches/mesa3d/26.3.3/`:

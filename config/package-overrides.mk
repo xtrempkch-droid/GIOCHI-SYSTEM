@@ -334,3 +334,30 @@ override FLAC_CONF_OPTS = \
 # Conferir com:
 #   make -p -n | grep '^MESA3D_VERSION'
 override MESA3D_VERSION = 26.3.3
+
+# ── wayland-protocols: 1.49 (Mesa 26.3.3 com a plataforma wayland) ─────────
+#
+# O Mesa 26.3.3 passou a exigir `wayland-protocols >= 1.49` quando a
+# plataforma wayland é habilitada (meson.build:2275, `dependency(
+# 'wayland-protocols', version : '>= 1.49')`). O Buildroot 2025.02 traz a
+# 1.39, e o `package/mesa3d/mesa3d.mk` só passa `-Dplatforms=...,wayland`
+# quando `BR2_PACKAGE_WAYLAND=y` — que é o que o `config/compat.fragment`
+# liga (cage/Xwayland, GIOCHI_WITH_COMPAT=1).
+#
+# Medido no CI em 27/12/2026 (run 52042308040, x35h e x55): sem isto o
+# mesa3d morre no configure com
+#   Dependency wayland-protocols found: NO. Found 1.39 but need: '>= 1.49'
+#   ERROR: Automatic wrap-based subproject downloading is disabled
+# enquanto o build de um aparelho sem Wayland (o x55 local de 26/12) passava.
+#
+# `override` pelo mesmo motivo do MESA3D_VERSION: a receita
+# `package/wayland-protocols/wayland-protocols.mk` faz `= 1.39`; `SITE` e
+# `SOURCE` são recursivos e acompanham a versão. O hash da 1.49 está em
+# `buildroot-external/patches/wayland-protocols/wayland-protocols.hash`
+# (`pkg-patch-hash-dirs` junta a pasta do Buildroot com
+# `$BR2_GLOBAL_PATCH_DIR/wayland-protocols`, e o `check-hash` só confere as
+# linhas que casam com o nome do arquivo baixado).
+#
+# Conferir com:
+#   make -p -n | grep '^WAYLAND_PROTOCOLS_VERSION'
+override WAYLAND_PROTOCOLS_VERSION = 1.49

@@ -183,6 +183,47 @@ test("o documento registra a medicao do Mesa 26.3.3 na v7 (features e limites)",
   assert.match(DOC, /R35S/);
 });
 
+test("Mesa 26.3.3 com Wayland exige wayland-protocols >= 1.49 (e a 1.49 entra pelo override)", () => {
+  // Mesa 26.3.3, meson.build:2275:
+  //   dependency('wayland-protocols', version : '>= 1.49')
+  // O Buildroot 2025.02 traz a 1.39, e o `-Dplatforms=...,wayland` só entra
+  // quando BR2_PACKAGE_WAYLAND=y — que o config/compat.fragment liga
+  // (cage/Xwayland, GIOCHI_WITH_COMPAT=1). Medido no CI de 27/12/2026
+  // (run 52042308040): o mesa3d morreu no configure nos dois handhelds com
+  // "Found 1.39 but need: '>= 1.49'".
+  const m = OVERRIDES_MK.match(/^override WAYLAND_PROTOCOLS_VERSION\s*=\s*(\d+)\.(\d+)/m);
+  assert.ok(
+    m,
+    "config/package-overrides.mk sem `override WAYLAND_PROTOCOLS_VERSION`: a receita do Buildroot fixa 1.39 e o Mesa 26.3.3 com Wayland não configura",
+  );
+  const [maj, min] = [Number(m[1]), Number(m[2])];
+  assert.ok(
+    maj > 1 || (maj === 1 && min >= 49),
+    `WAYLAND_PROTOCOLS_VERSION=${maj}.${min} < 1.49 (Mesa 26.3.3 exige >= 1.49)`,
+  );
+
+  // O hash da versão sobrescrita mora no BR2_GLOBAL_PATCH_DIR: a pasta do
+  // pacote no Buildroot só tem a 1.39, e o check-hash recusa o tarball novo
+  // com "No hash found for wayland-protocols-1.49.tar.xz" se esta linha (ou o
+  // arquivo) sumir.
+  const hashPath = new URL(
+    "../buildroot-external/patches/wayland-protocols/wayland-protocols.hash",
+    import.meta.url,
+  );
+  assert.ok(existsSync(hashPath), "falta buildroot-external/patches/wayland-protocols/wayland-protocols.hash");
+  const hash = readFileSync(hashPath, "utf8");
+  assert.match(
+    hash,
+    new RegExp(`^sha256\\s+[0-9a-f]{64}\\s+wayland-protocols-${maj}\\.${min}\\.tar\\.xz$`, "m"),
+    `o hash não tem a linha sha256 de wayland-protocols-${maj}.${min}.tar.xz`,
+  );
+
+  // A invariante de classe: quem liga Wayland no compat é o compat.fragment.
+  const compat = readFileSync(new URL("../config/compat.fragment", import.meta.url), "utf8");
+  assert.match(compat, /^BR2_PACKAGE_WLROOTS_XWAYLAND=y$/m);
+  assert.match(compat, /^BR2_PACKAGE_MESA3D_OPENGL_GLX=y$/m);
+});
+
 test("o probe cobre os tres modos e o --help funciona", () => {
   assert.match(PROBE_C, /--enum/);
   assert.match(PROBE_C, /--clear-img/);

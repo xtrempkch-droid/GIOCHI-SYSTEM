@@ -1,0 +1,9 @@
+# wayland-protocols 1.49 — exigido pelo Mesa 26.3.3 (meson.build:2275,
+# `dependency('wayland-protocols', version : '>= 1.49')`) quando a plataforma
+# wayland está habilitada. O Buildroot 2025.02 traz a 1.39; a versão é
+# sobrescrita com `override WAYLAND_PROTOCOLS_VERSION = 1.49` em
+# config/package-overrides.mk. Hashes calculados do release oficial:
+# https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.49/downloads/wayland-protocols-1.49.tar.xz
+sha256  ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14  wayland-protocols-1.49.tar.xz
+sha512  c6f58586c4e3046fb545f31959eb662426ddf94cab627a136bec905c3a1c75087ed2850d49e44964241a9158a3559ad02607647a19fb5f1c1fb254160b04806c  wayland-protocols-1.49.tar.xz
+sha256  f1a2b233e8a9a71c40f4aa885be08a0842ac85bb8588703c1dd7e6e6502e3124  COPYING

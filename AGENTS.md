@@ -13801,6 +13801,48 @@ futuras do Mesa moram em
 Ao subir o Mesa, siga `docs/atualizando-mesa.md` de lá (mapeia onde cada patch
 conflita e quando removê-lo porque o upstream resolveu).
 
+**Re-teste no X55 (26/12/2026 23:50, 1 h depois):** as sondas do repositório do
+driver rodaram de novo contra os binários do build de 01:30Z (commit `7681545`,
+mesmos sha256 de `out/powkiddy-x55`): `gl_ver_probe` → `3.3 (Core Profile) Mesa
+26.3.3`, GLSL 3.30, 184 extensões; `gl33_test` → `pixel 64,128,191,255`,
+`RESULTADO GL 3.3 Core: PASS`; `gl33_features` → 0 falhas; `giochi-opengl
+--resumo` → `44 PASS, 0 FAIL, 2 SKIP`; `vk_info_probe` → 1 device `Mali-G52 r1
+MC1`, `apiVersion=1.3.363`, 160 extensões; `vk_tri_test`, `vk_v7_test`,
+`vk_prov_test`, `vk_di_test` e `vulkan-probe` → PASS; `dmesg` **0** linha de
+`JS_FAULT`/`DATA_INVALID_FAULT`/`Unhandled Page fault`. Os arquivos do driver
+no aparelho são os mesmos da imagem local: `sha256 /usr/lib/libgallium-26.3.3.so`
+= `bd0d0bc0…`, idêntico ao de `out/powkiddy-x55/rootfs.ext4`.
+
+**Build com `GIOCHI_WITH_COMPAT=1` quebrou em `wayland-protocols` — corrigido
+(27/12/2026):** o run `52042308040` (`0dc8684`) fez `qemu-aarch64` verde e
+**reprovou `x35h` e `x55`** no passo *Build image*, os dois no configure do
+`mesa3d-26.3.3`:
+
+```text
+Determining dependency 'wayland-protocols' ... Found 1.39 but need: '>= 1.49'
+../build/build/mesa3d-26.3.3/meson.build:2275: ERROR: Automatic wrap-based
+subproject downloading is disabled
+make: *** [.../mesa3d-26.3.3/.stamp_configured] Error 1
+```
+
+Causa: o `meson.build:2275` do Mesa 26.3.3 passou a pedir
+`dependency('wayland-protocols', version : '>= 1.49')` quando
+`with_platform_wayland`; o Buildroot 2025.02 traz a 1.39, e o `-Dplatforms=...,
+wayland` da receita só aparece com `BR2_PACKAGE_WAYLAND=y` — que o
+`config/compat.fragment` liga (cage/Xwayland). O build local do x55 de 26/12
+passou porque não tinha Wayland. Correção (medida com replay do pipeline no
+Buildroot 2025.02 em cache e `check-hash` manual):
+
+| Peça | O que faz |
+| --- | --- |
+| `config/package-overrides.mk`: `override WAYLAND_PROTOCOLS_VERSION = 1.49` | a receita usa `=` (o `override` impede), e `SITE`/`SOURCE` são recursivos e acompanham a versão; `make -p` → `WAYLAND_PROTOCOLS_VERSION = 1.49` |
+| `buildroot-external/patches/wayland-protocols/wayland-protocols.hash` | sha256/sha512 do tarball 1.49 + `COPYING` (mesmo hash da 1.39); o `check-hash` acha pelo `BR2_GLOBAL_PATCH_DIR` e passou nos dois arquivos |
+| `tests/panvk.test.mjs` (caso novo) | exige `override WAYLAND_PROTOCOLS_VERSION` ≥ 1.49, a linha sha256 do tarball no hash e os símbolos do compat que ligam Wayland/GLX |
+
+**O que ainda falta provar:** o build completo dos handhelds com Wayland +
+Mesa 26.3.3 (mesa3d configure/compile, X11/GLX, PanVK) — o replay só conferiu a
+configuração e o `wayland-protocols`; o CI da próxima rodada é a prova.
+
 ### 12.110 Compat X11/Wayland: `GIOCHI_WITH_COMPAT=1` e o wrapper `giochi-compat` (26/12/2026)
 
 Pedido do dono do projeto depois do teste do `satryn`: builds arm64 de jogos
