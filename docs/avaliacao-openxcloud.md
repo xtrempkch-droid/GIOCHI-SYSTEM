@@ -220,7 +220,7 @@ Os dois bugs são do upstream (`shyim/openxcloud`) e estão prontos para relato
 | `/dev/dri/card0` | tem; **exclusivo** (o launcher é dono) | o wrapper precisa do DRM livre, como o `giochi-godot`/`giochi-ports` |
 | `libudev.so.1` (gilrs) | **NÃO tem** (só existe com eudev) | `GIOCHI_WITH_GODOT=1` (eudev) **ou** o `.so` em `/user/lib` |
 | `libavcodec.so.60`/`libavutil.so.58`/`libswscale.so.7` | **NÃO tem** (sem ffmpeg na imagem) | `BR2_PACKAGE_FFMPEG` (6.1.2 no 2025.02; só decodificador H.264/LGPL) ou 4 MB em `/user/lib` |
-| Vulkan | **não tem** (panvk off, §12.103) | não precisa: o `wgpu` tem GLES e o `WGPU_BACKEND=gl` o força |
+| Vulkan | **não tem no release de 22/12/2026** (panvk off, §12.103); desde 26/12/2026 o Mesa 26.3.3 traz PanVK 1.3 na Bifrost v7 (`docs/avaliacao-panvk.md`) | não precisa: o `wgpu` tem GLES e o `WGPU_BACKEND=gl` o força |
 | **Compositor** (X11 ou Wayland) | **não tem** (só KMSDRM nu) | `cage` + `wlroots` + wayland + eudev — **já em `config/godot.fragment`** (`GIOCHI_WITH_GODOT=1`) |
 | D-Bus + Secret Service (keyring) | **não tem** | `OPENXCLOUD_MEMORY_TOKENS=1` (login por execução) **ou** patch de token store em arquivo |
 | Internet | Wi-Fi (X55) ou `giochi-net --usb` | precisa; xCloud é streaming (~ Mbps, não MB local) |

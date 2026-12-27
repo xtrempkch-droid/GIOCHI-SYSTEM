@@ -81,14 +81,28 @@ tabela de extensões é informativa; o veredito vem dos testes funcionais.
 
 | Tecnologia | Mesa/panfrost (padrão) — **medido no X55** | `libmali` (experimental, `GIOCHI_WITH_LIBMALI=1`) |
 | --- | --- | --- |
-| `GL_VERSION` | **`OpenGL ES 3.1 Mesa 24.0.9`** (GLSL ES 3.10) | `OpenGL ES 3.2` (blob ARM, g29p1) — ainda não bootou |
+| `GL_VERSION` | **`OpenGL ES 3.1 Mesa 26.3.3`** (GLSL ES 3.10) — e desktop GL `3.3 (Core Profile)` | `OpenGL ES 3.2` (blob ARM, g29p1) — ainda não bootou |
 | Compute/SSBO/image/atomics/indirect/texture buffer | **`PASS`** (ES 3.1) | `PASS` |
 | Geometry shader | **`SKIP`** — `GL_OES_geometry_shader` ausente | `PASS` |
 | Tessellation shader | **`SKIP`** — `GL_OES_tessellation_shader` ausente | `PASS` |
-| Timer query (`EXT_disjoint_timer_query`) | **`SKIP`** — extensão ausente neste Mesa | a medir |
+| Timer query (`EXT_disjoint_timer_query`) | **`PASS`** no Mesa 26.3.3 (era `SKIP` no 24.0.9) | a medir |
 | `GL_EXT_shader_framebuffer_fetch` | **presente** | presente |
 | `GL_EXT_texture_compression_s3tc` · ASTC · ETC1 · ETC2 | **`PASS`** (todos teste funcional) | `PASS` |
 | `GL_EXT_depth_clamp` · anisotropia (16×) | **`PASS`** | `PASS` |
+
+### MEDIDO no X55 em 26/12/2026 com o Mesa 26.3.3 (build do Buildroot)
+
+```text
+$ giochi-opengl --resumo
+OpenGL ES 3.1 Mesa 26.3.3 | Mali-G52 r1 MC1 (Panfrost) | 44 PASS, 0 FAIL, 2 SKIP |
+  ausentes: Geometry shader; Tessellation shader;
+rc=0
+```
+
+Com o Mesa 26.3.3 o `EXT_disjoint_timer_query` passou a existir (o fallback de
+CPU de timestamps destrava a extensão e o `ARB_timer_query` do desktop GL);
+os 2 SKIP são só geometry e tessellation, que o hardware não tem. Os números
+abaixo são da medição anterior, mantida como histórico.
 
 ### MEDIDO no X55 em 26/12/2026 (Mesa 24.0.9, panfrost)
 
