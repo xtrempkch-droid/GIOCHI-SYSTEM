@@ -373,11 +373,40 @@ override MESA3D_VERSION = 26.3.3
 # `$BR2_GLOBAL_PATCH_DIR/wayland-protocols`, e o `check-hash` só confere as
 # linhas que casam com o nome do arquivo baixado).
 #
-# O `ifeq` do BR2_PACKAGE_MESA3D_GIOCHI_ALPHA fecha AQUI: o wayland-protocols
-# 1.49 só é exigido pelo Mesa 26.3.3. No build estável (24.0.9) o Buildroot
-# usa a 1.39 que ele já baixa — nada muda no caminho padrão.
+# O `ifeq` do BR2_PACKAGE_MESA3D_GIOCHI_ALPHA ainda cobre o wayland 1.25.0
+# abaixo: o wayland-protocols 1.49 só é exigido pelo Mesa 26.3.3. No build
+# estável (24.0.9) o Buildroot usa o wayland 1.23.1 e o wayland-protocols
+# 1.39 que ele já baixa — nada muda no caminho padrão.
 #
 # Conferir com:
 #   make -p -n | grep '^WAYLAND_PROTOCOLS_VERSION'
 override WAYLAND_PROTOCOLS_VERSION = 1.49
+
+# ── wayland: 1.25.0 (o wayland-scanner do wayland-protocols 1.49) ───────────
+#
+# O wayland-protocols 1.49 gera os cabeçalhos com
+# `wayland-scanner --strict enum-header` e o XML
+# `staging/color-management/color-management-v1.xml` usa o atributo
+# `frozen="true"` em <interface>. O `protocol/wayland.dtd` embutido no
+# wayland-scanner 1.23.1 (o do Buildroot 2025.02) não conhece esse atributo:
+#
+#   FAILED: include/wayland-protocols/color-management-v1-enum.h
+#   wayland-scanner --strict enum-header ... color-management-v1.xml ...
+#   WARNING: XML failed validation against built-in DTD
+#
+# Medido no CI em 27/12/2026 (run 52049240029, powkiddy-x55) — com o
+# `WAYLAND_PROTOCOLS_VERSION = 1.49` acima o configure do mesa3d passou a
+# achar a 1.49, e o build do wayland-protocols morreu nesse XML.
+#
+# A 1.25.0 é a primeira release cujo `protocol/wayland.dtd` tem
+# `<!ATTLIST interface frozen CDATA #IMPLIED>` (conferido nos tarballs: a
+# 1.23.1 e a 1.24.0 não têm a linha). `override` porque a receita
+# `package/wayland/wayland.mk` faz `WAYLAND_VERSION = 1.23.1`; o pacote é
+# meson-package e host-meson-package ao mesmo tempo (o scanner é host), então
+# os dois passam a ser 1.25.0. O hash está em
+# `buildroot-external/patches/wayland/wayland.hash`.
+#
+# Conferir com:
+#   make -p -n | grep '^WAYLAND_VERSION'
+override WAYLAND_VERSION = 1.25.0
 endif # BR2_PACKAGE_MESA3D_GIOCHI_ALPHA

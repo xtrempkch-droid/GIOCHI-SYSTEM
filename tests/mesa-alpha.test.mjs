@@ -54,6 +54,11 @@ test("o padrão é o Mesa 24.0.9: o 26.3.3 só vale dentro do símbolo alfa", ()
     /^override WAYLAND_PROTOCOLS_VERSION\s*=\s*1\.49\s*$/m,
     "o wayland-protocols 1.49 só é exigido pelo Mesa 26.3.3 — tem de estar dentro do ifeq",
   );
+  assert.match(
+    ovr.dentro,
+    /^override WAYLAND_VERSION\s*=\s*1\.25\.0\s*$/m,
+    "o wayland 1.25.0 (o wayland-scanner com DTD do atributo `frozen`) tem de estar dentro do ifeq",
+  );
   assert.doesNotMatch(
     ovr.fora,
     /^override MESA3D_VERSION\s*=/m,
@@ -63,6 +68,11 @@ test("o padrão é o Mesa 24.0.9: o 26.3.3 só vale dentro do símbolo alfa", ()
     ovr.fora,
     /^override WAYLAND_PROTOCOLS_VERSION\s*=/m,
     "WAYLAND_PROTOCOLS_VERSION fora do ifeq: o caminho estável baixaria a 1.49 sem precisar",
+  );
+  assert.doesNotMatch(
+    ovr.fora,
+    /^override WAYLAND_VERSION\s*=/m,
+    "WAYLAND_VERSION fora do ifeq: o caminho estável (Mesa 24.0.9 + wp 1.39) não precisa do wayland 1.25",
   );
 
   const ext = blocoAlfa(ler("buildroot-external", "external.mk"), "external.mk");
@@ -184,6 +194,32 @@ test("o workflow só liga o Mesa ALFA por dispatch explícito, e nunca no qemu",
     "o env tem de seguir o input do dispatch (push comum = estável)");
   assert.match(envLinha, /matrix\.device != 'qemu-aarch64'/,
     "o qemu-aarch64 não tem Mesa: a flag nele mataria o job com exit 2");
+});
+
+test("o wayland 1.25.0 do alfa tem hash no BR2_GLOBAL_PATCH_DIR e é >= 1.25", () => {
+  // O wayland-protocols 1.49 usa `frozen="true"` no color-management-v1.xml e
+  // o wayland-scanner 1.23.1 (Buildroot 2025.02) morre em "XML failed
+  // validation against built-in DTD" — o DTD ganhou o atributo na 1.25.0
+  // (conferido nos tarballs: 1.23.1 e 1.24.0 não têm a linha). Medido no CI
+  // de 27/12/2026, run 52049240029, powkiddy-x55.
+  const ovr = blocoAlfa(ler("config", "package-overrides.mk"), "package-overrides.mk");
+  const m = ovr.dentro.match(/^override WAYLAND_VERSION\s*=\s*(\d+)\.(\d+)\.(\d+)/m);
+  assert.ok(m, "falta `override WAYLAND_VERSION = 1.25.0` (dentro do ifeq do alfa)");
+  const [maj, min] = [Number(m[1]), Number(m[2])];
+  assert.ok(
+    maj > 1 || (maj === 1 && min >= 25),
+    `WAYLAND_VERSION=${m[1]}.${m[2]}.${m[3]} < 1.25 — o DTD do wayland-scanner não valida o color-management-v1.xml do wp 1.49`,
+  );
+
+  const hashPath = new URL("../buildroot-external/patches/wayland/wayland.hash", import.meta.url);
+  assert.ok(existsSync(hashPath), "falta buildroot-external/patches/wayland/wayland.hash");
+  const hash = readFileSync(hashPath, "utf8");
+  assert.match(
+    hash,
+    new RegExp(`^sha256\\s+[0-9a-f]{64}\\s+wayland-${m[1]}\\.${m[2]}\\.${m[3]}\\.tar\\.xz$`, "m"),
+    `o hash não tem a linha sha256 de wayland-${m[1]}.${m[2]}.${m[3]}.tar.xz`,
+  );
+  assert.match(hash, /^sha256\s+[0-9a-f]{64}\s+COPYING$/m, "o hash do COPYING do wayland é conferido pelo check-hash");
 });
 
 test("os aparelhos Bifrost v7 têm o fragmento do PanVK; o R35S não", () => {

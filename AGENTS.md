@@ -13905,6 +13905,7 @@ o sistema mais seguro."* — **o padrão voltou a ser o Mesa 24.0.9 do Buildroot
 | GL desktop na Bifrost v7 | 3.1 | **3.3 Core** (patch 0001) |
 | PanVK | fora | **1.3.363** (patches 0003/0004) nos `arch == 7` |
 | `wayland-protocols` | 1.39 | **1.49** (o 26.3.3 com Wayland exige `>= 1.49`) |
+| `wayland` (scanner/DTD) | 1.23.1 | **1.25.0** (o scanner 1.23.1/1.24.0 não valida o `color-management-v1.xml` da 1.49: usa `frozen="true"`) |
 | R35S (Bifrost v6) | igual | Mesa 26.3.3 **sem** GL 3.3/PanVK |
 
 **Como o gate é feito (e por que assim):**
@@ -13915,10 +13916,14 @@ o sistema mais seguro."* — **o padrão voltou a ser o Mesa 24.0.9 do Buildroot
 - `config/mesa-alpha.fragment`: só `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y`.
 - `device/powkiddy x55/mesa-alpha.fragment` e `device/powkiddy x35h/mesa-alpha.fragment`:
   o PanVK do aparelho (Bifrost v7). O R35S **não tem** o arquivo.
-- `config/package-overrides.mk`: `override MESA3D_VERSION = 26.3.3` e
-  `override WAYLAND_PROTOCOLS_VERSION = 1.49` agora **dentro de**
-  `ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)`; sem o símbolo, o override nem
-  é avaliado e a receita do Buildroot fica no 24.0.9.
+- `config/package-overrides.mk`: `override MESA3D_VERSION = 26.3.3`,
+  `override WAYLAND_PROTOCOLS_VERSION = 1.49` e `override WAYLAND_VERSION =
+  1.25.0` agora **dentro de** `ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)`;
+  sem o símbolo, os overrides nem são avaliados e a receita do Buildroot fica
+  no 24.0.9/1.39/1.23.1. Os hashes das duas versões novas moram em
+  `buildroot-external/patches/wayland-protocols/wayland-protocols.hash` e
+  `buildroot-external/patches/wayland/wayland.hash` (achados pelo
+  `BR2_GLOBAL_PATCH_DIR` no `check-hash`).
 - `buildroot-external/external.mk`: o bloco inteiro do 26.3.3 (PKGDIR vazio,
   `swrast`→`softpipe`, PanVK em `MESA3D_VULKAN_DRIVERS-y`, `filter-out` das
   opções de meson antigas, `host-python-pyyaml`, `host-mesa3d-tools`, hook dos
@@ -13943,22 +13948,47 @@ o defconfig é lido antes dos fragmentos e o símbolo depende do alfa (§12.60).
 `tests/panvk.test.mjs` foi ajustado (o PanVK agora é exigido no
 `device/<aparelho>/mesa-alpha.fragment`, proibido no defconfig).
 
-**Verificado:** `tests/mesa-alpha.test.mjs` (7 casos), incluindo a execução real
+**O wayland-protocols 1.49 não bastava — o wayland subiu para 1.25.0.** O CI
+do commit `3c5a839` (run `52049240029`) passou do configure (achou a 1.49) e
+morreu no **build** do wayland-protocols:
+
+```text
+FAILED: include/wayland-protocols/color-management-v1-enum.h
+wayland-scanner --strict enum-header ... color-management-v1.xml ...
+WARNING: XML failed validation against built-in DTD
+```
+
+O `color-management-v1.xml` da 1.49 usa `frozen="true"` em `<interface>`; o
+`protocol/wayland.dtd` do wayland-scanner 1.23.1 (e do 1.24.0) não tem o
+atributo — a linha `<!ATTLIST interface frozen CDATA #IMPLIED>` entrou na
+**1.25.0** (diff dos três tarballs conferido). Ficou `override WAYLAND_VERSION
+= 1.25.0` no mesmo `ifeq`, com hash em
+`buildroot-external/patches/wayland/wayland.hash` (sha256/sha512 do tarball +
+COPYING). Medido no replay: `host-wayland` 1.25.0 construiu pelo Buildroot
+(`wayland-scanner --version` = `1.25.0`) e o wayland-protocols 1.49 compilou
+inteiro com ele (meson `Build-time dependency wayland-scanner found: YES
+1.25.0`, `ninja` 64/64, rc 0; os 39 XMLs passam no `--strict enum-header`).
+**Falta o build de target** (o replay local foi interrompido antes do
+toolchain) — o CI é a prova.
+
+**Verificado:** `tests/mesa-alpha.test.mjs` (8 casos), incluindo a execução real
 do `build-device.sh` para as duas recusas; `tests/panvk.test.mjs` (11 casos);
 replay do pipeline (Buildroot 2025.02 em cache, `make <defconfig>` →
 `prepare-config` → `olddefconfig` → `assert-config`) em quatro configurações:
 **estável** x55 com godot+compat+portmaster (assert-config OK 143 símbolos;
 `# BR2_PACKAGE_MESA3D_GIOCHI_ALPHA is not set`, sem PanVK;
 `MESA3D_VERSION=24.0.9`, `WAYLAND_PROTOCOLS_VERSION=1.39`,
-`MESA3D_PKGDIR=package/mesa3d`, `-Dgallium-drivers=panfrost,swrast`,
-`-Dvulkan-drivers=`); **alfa** x55 (145 símbolos; 26.3.3/1.49,
-`MESA3D_PKGDIR=<externo>/mesa3d/pkgdir`, `panfrost,softpipe`,
-`-Dvulkan-drivers=panfrost`, `host-mesa3d-tools`), x35h (142 símbolos, PanVK) e
-r35s (137 símbolos, `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y` sem PanVK).
+`WAYLAND_VERSION=1.23.1`, `MESA3D_PKGDIR=package/mesa3d`,
+`-Dgallium-drivers=panfrost,swrast`, `-Dvulkan-drivers=`); **alfa** x55 (145
+símbolos; `MESA3D_VERSION=26.3.3`, `WAYLAND_PROTOCOLS_VERSION=1.49`,
+`WAYLAND_VERSION=1.25.0`, `MESA3D_PKGDIR=<externo>/mesa3d/pkgdir`,
+`panfrost,softpipe`, `-Dvulkan-drivers=panfrost`, `host-mesa3d-tools`), x35h
+(142 símbolos, PanVK) e r35s (137 símbolos, `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y`
+sem PanVK).
 
 **NÃO medido:** build de imagem completo com `GIOCHI_WITH_MESA_ALPHA=1` (o que
 existe é o build do 26/12 com o 26.3.3 ainda padrão + os probes do aparelho);
-o R35S e o X35H com o alfa; e o CI verde do combo alfa + compat (o
-`wayland-protocols` 1.49 só é exercitado por esse caminho). O caminho padrão
-(24.0.9 + compat) também não tinha build completo até esta rodada — o CI do
-push seguinte é a validação.
+o R35S e o X35H com o alfa; o build de **target** do wayland 1.25.0 (só o
+`host-wayland` pelo Buildroot foi construído no replay local); e o CI verde do
+combo alfa + compat. O caminho padrão (24.0.9 + compat) também não tinha build
+completo até esta rodada — o CI do push seguinte é a validação.

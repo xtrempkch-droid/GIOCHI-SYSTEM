@@ -1,0 +1,17 @@
+# wayland 1.25.0 — exigido pelo wayland-protocols 1.49 (que o Mesa 26.3.3 pede)
+# quando o modo ALFA está ligado. O wayland-scanner do Buildroot 2025.02
+# (1.23.1) tem um DTD anterior ao atributo `frozen` que o
+# color-management-v1.xml da 1.49 usa, e o build do wayland-protocols morre em
+# "XML failed validation against built-in DTD" (medido no CI em 27/12/2026,
+# run 52049240029, powkiddy-x55). O wayland 1.25.0 é o primeiro com
+# `<!ATTLIST interface frozen CDATA #IMPLIED>` no protocol/wayland.dtd
+# (conferido: a 1.23.1 e a 1.24.0 não têm a linha).
+#
+# A versão é sobrescrita com `override WAYLAND_VERSION = 1.25.0` em
+# config/package-overrides.mk, dentro do ifeq do BR2_PACKAGE_MESA3D_GIOCHI_ALPHA
+# (o caminho estável continua no 1.23.1 do Buildroot).
+# Hashes calculados do release oficial:
+# https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.25.0/downloads/wayland-1.25.0.tar.xz
+sha256  c065f040afdff3177680600f249727e41a1afc22fccf27222f15f5306faa1f03  wayland-1.25.0.tar.xz
+sha512  20ae71ecc8b6d61b3e111171260911469cc7c3470048629db28eb4115415124e5a9392e1d9be84adb324cf1a29e557ae8e033e17c51fbab2fc80d9c6b9aad82c  wayland-1.25.0.tar.xz
+sha256  6eefcb023622a463168a5c20add95fd24a38c7482622a9254a23b99b7c153061  COPYING
