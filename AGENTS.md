@@ -14325,6 +14325,18 @@ Correções por causa disto (todas com teste que muta):
 o `/user` intacto (o `--instalar` gravou a imagem 0.1.6, mas o aparelho não
 reiniciou sozinho).
 
+#### O que cada versão do OS trazia (lido nas imagens, `debugfs`)
+
+| Release | sistema (`build-info.txt`) | `giochi-update` | `/etc/giochi/os-version` |
+| --- | --- | --- | --- |
+| 0.1.6 (`e401243e…`) | `3c600968` | **não tem** | não tem |
+| 0.1.7 (`8fde6f69…`) | `0b5c77e` | tem (o de antes do §4-A: `grep -c liberar_raiz` = 0) | `0.1.7` |
+
+O primeiro build do sistema com `liberar_raiz` + reserva de reboot é o
+`9a78acd` (run `52179098384`). Uma atualização feita **pelo aparelho** com o
+`giochi-update` da 0.1.7 numa X55 com o launcher no ar para no EBUSY; com o
+launcher parado, funciona.
+
 ### O que NÃO foi medido
 
 - **O reinício no aparelho e o boot na imagem nova com `/user` intacto**: o

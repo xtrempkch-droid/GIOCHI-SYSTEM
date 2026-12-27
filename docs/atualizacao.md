@@ -226,6 +226,20 @@ testes novos (§8) que prendem os dois caminhos.
 `reboot -f` foi chamado; e a volta do aparelho após ciclo de energia, com o
 `/user` intacto e a imagem 0.1.6 no ar.
 
+### O que cada versão do OS trazia (lido nas imagens, `debugfs`)
+
+| Release | Sistema (`build-info.txt`) | `giochi-update` | `/etc/giochi/os-version` |
+| --- | --- | --- | --- |
+| 0.1.6 (`e401243e…`) | `3c600968` | **não tem** | não tem |
+| 0.1.7 (`8fde6f69…`) | `0b5c77e` | tem, **sem** `liberar_raiz`/reserva de reboot (o de antes do §4-A) | `0.1.7` |
+
+Ou seja: a imagem que o `--instalar` gravou no cartão da X55 (0.1.6) não tem
+o `giochi-update` — o primeiro release com ele é a 0.1.7, e o primeiro build
+do sistema com a correção do EBUSY e a reserva do sysrq é o `9a78acd` (run
+`52179098384`, em construção). Uma atualização feita **pelo aparelho** com o
+`giochi-update` da 0.1.7 numa X55 com o launcher no ar ainda para no EBUSY:
+funciona com o launcher parado (ou com o `giochi-update` novo copiado).
+
 Por que assim: a imagem não tem initramfs (`CONFIG_INITRAMFS_SOURCE` vazio), o
 U-Boot 2024.10 tem `ENV_IS_NOWHERE` (sem bootcount/alternância por ambiente) e
 não existe A/B nem slot duplo no layout. Escrever p1+p2 de uma vez, com o
