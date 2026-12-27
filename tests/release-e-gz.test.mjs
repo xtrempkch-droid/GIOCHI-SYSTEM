@@ -580,3 +580,22 @@ test("o guia documenta os dois caminhos de publicação", () => {
     assert.match(guia, /cancel-in-progress/,
         "e avisar do cancelamento: quem publica costuma estar no meio de pushes");
 });
+
+test("a tag que não é `imagens` se identifica como ALFA na página", () => {
+    // O alfa (Mesa 26.3.3, `mesa_alpha: true`) vai para `imagens-alfa`. Se o
+    // título e as notas forem os mesmos da página estável, quem baixa de lá não
+    // tem como saber que pegou o build de teste — e o download é anônimo. Achado
+    // em 27/12/2026: o workflow criava qualquer tag com "Imagens mais recentes".
+    const bloco = soCodigo(WORKFLOW_PUBLICAR);
+    assert.match(bloco, /\[ "\$TAG" = "imagens" \]/,
+        "o título/aviso tem de depender da tag, não ser fixo");
+    assert.match(bloco, /ALFA/,
+        "a página do alfa precisa dizer ALFA");
+    assert.match(bloco, /--title "\$TITULO"/,
+        "o título tem de sair da variável, senão a distinção some de novo");
+    assert.doesNotMatch(bloco, /--title "Imagens mais recentes"/,
+        "não pode voltar o título fixo: ele mente em `imagens-alfa`");
+    const guia = readFileSync(join(RAIZ, "docs/baixar-imagens.md"), "utf8");
+    assert.match(guia, /imagens-alfa/,
+        "o guia de download tem de explicar as duas tags");
+});

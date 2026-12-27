@@ -106,9 +106,26 @@ jobs:
           run_id="${{ steps.origem.outputs.run_id }}"
           commit="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json headSha --jq '.headSha')"
 
+          # A tag `imagens` é a página ESTÁVEL. Qualquer outra (tipicamente
+          # `imagens-alfa`, publicada a partir do dispatch com `mesa_alpha=true`)
+          # precisa dizer no título e no começo das notas o que é: sem isso,
+          # quem baixa de lá acha que é a mesma coisa que a padrão, e a pilha
+          # alfa é opt-in de propósito (§12.111 do AGENTS).
+          if [ "$TAG" = "imagens" ]; then
+            TITULO="Imagens mais recentes"
+            AVISO=""
+          else
+            TITULO="Imagens ALFA (${TAG}) — NÃO é a imagem padrão"
+            AVISO="$(printf '%s\n' \
+              "> **ALFA — não é a imagem padrão.** Esta página é o build de teste" \
+              "> (Mesa 26.3.3 + PanVK). Para o uso normal, baixe da tag \`imagens\`." \
+              "")"
+          fi
+
           {
             echo "Imagens do Giochi System, geradas pelo CI a partir do commit \`${commit:0:12}\`."
             echo
+            if [ -n "$AVISO" ]; then echo "$AVISO"; fi
             echo "**Não expiram** e o download **não exige login** (repositório público)."
             echo "A tag é móvel: a cada publicação o conteúdo desta página é substituído."
             echo
@@ -139,10 +156,10 @@ jobs:
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --notes-file notas.md --title "Imagens mais recentes"
+              --notes-file notas.md --title "$TITULO"
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Imagens mais recentes" --notes-file notas.md
+              --title "$TITULO" --notes-file notas.md
           fi
 
           # SHA256SUMS primeiro: se o upload parar no meio, o que falta é a

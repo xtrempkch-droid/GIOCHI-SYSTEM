@@ -93,6 +93,22 @@ download não é preciso recompilar:
 4. **Run workflow**. Leva ~2 minutos: baixa o artefato, comprime a `.img`,
    normaliza os nomes e sobe na release.
 
+### `imagens` × `imagens-alfa`
+
+A tag `imagens` é a **estável padrão** (Mesa 24.0.9). O build de teste do
+Mesa 26.3.3 sai do dispatch com `mesa_alpha: true` (§11 de
+[`docs/gpu-drivers.md`](gpu-drivers.md)) e se publica na tag **`imagens-alfa`** —
+o workflow põe título e aviso de ALFA na página, porque o download é anônimo e
+não diz de onde veio:
+
+```text
+run_id: 52069961535   (o dispatch com mesa_alpha=true)
+tag:    imagens-alfa
+```
+
+Quem publica em `imagens` está entregando a imagem padrão; o alfa nunca
+substitui `imagens`.
+
 É o mesmo resultado do `publicar_release: true` no build — a diferença é que
 aquele exige recompilar tudo (1–2 h).
 
