@@ -10,7 +10,11 @@ O driver se recusava a abrir sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` e o
 caminho até a GPU executar tinha limitações medidas (§1).
 
 **Resposta em 26/12/2026, com o Mesa 26.3.3 e os patches deste fork: sim, no
-RK3566 (Mali-G52, Bifrost v7).** O PanVK 1.3.363 compila, executa pipelines
+RK3566 (Mali-G52, Bifrost v7).** O patch set, as sondas e o guia de
+atualização para versões futuras do Mesa vivem no repositório próprio
+[`xtrempkch-droid/mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566)
+(aqui no GIOCHI-SYSTEM fica a integração no Buildroot e a validação da
+imagem). O PanVK 1.3.363 compila, executa pipelines
 gráficos e está na imagem dos aparelhos com `arch == 7` (X55 e X35H) via
 `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` (§2). O R35S (Mali-G31, `arch 6`)
 continua **fora**: o gate do v6 não foi removido e o PanVK não tem as features

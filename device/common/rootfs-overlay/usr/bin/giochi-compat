@@ -1,0 +1,288 @@
+#!/bin/sh
+# giochi-compat — roda jogos arm64 de X11 ou Wayland no aparelho (KMSDRM).
+#
+# Por que existe: builds arm64 de jogos (Godot 3, itch.io, bundles Xorg) falam
+# X11/GLX, e alguns falam Wayland. A imagem não tem servidor gráfico: o
+# aparelho só tem KMSDRM. Este script sobe o `cage` (compositor Wayland com
+# Xwayland), que abre o DRM, cria o `DISPLAY` do Xwayland e executa o jogo
+# dentro dessa sessão. As bibliotecas (libX11, libGL/GLX, libXcursor...) vêm do
+# fragmento `config/compat.fragment` — imagem construída com
+# `GIOCHI_WITH_COMPAT=1`.
+#
+# O modo é escolhido pelo ELF do jogo (`giochi-elf-needs` lê DT_NEEDED):
+#
+#   libX11 / libxcb / libGL (GLX) / libwayland-client  ->  cage + Xwayland
+#   libSDL2 (o do aparelho só tem KMSDRM)              ->  direto, sem compositor
+#   nada disso (binário nativo / script que chama outro) -> direto
+#
+# giochi-system:help:begin
+# uso: giochi-compat [--check] [--forcar-visual|--forcar-kmsdrm] [--] <jogo> [args]
+#
+#   --check          diagnostica (cage, Xwayland, GLX, DRM) e não executa
+#   --forcar-visual  usa o cage mesmo que o ELF não peça X11/Wayland
+#   --forcar-kmsdrm  roda direto, sem compositor
+#   --               fim das opções (o resto vai para o jogo)
+#
+# A rotação vem do painel (propriedade DRM "panel orientation"; o X55 gira 270
+# e o jogo recebe 1280x720). Para A/B no aparelho: GIOCHI_CAGE_ROTATE=0|90|180|270
+# Outras variáveis: GIOCHI_COMPAT_MODO=auto|visual|kmsdrm
+# giochi-system:help:end
+
+set -u
+
+CAGE="${GIOCHI_CAGE_BIN:-/usr/bin/cage}"
+FILHO="${GIOCHI_COMPAT_FILHO:-/usr/bin/giochi-compat-filho}"
+ELF_NEEDS="${GIOCHI_ELF_NEEDS:-/usr/bin/giochi-elf-needs}"
+DRM="${GIOCHI_DRM_CARD:-/dev/dri/card0}"
+PROC="${GIOCHI_PROC_DIR:-/proc}"
+LIB_DIRS="${GIOCHI_LIB_DIRS:-/usr/lib /lib}"
+RUNTIME_DIR="${GIOCHI_WAYLAND_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/run/giochi/wayland}}"
+
+aviso() { echo "giochi-compat: $*" >&2; }
+
+ajuda() {
+    awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+         /^# giochi-system:help:end$/   { exit }
+         dentro                         { sub(/^# ?/, ""); print }' "$0"
+}
+
+lib_existe() {
+    # Um diretório por vez: `ls A* B*` sai 1 quando só um dos padrões casa
+    # (§12.34), então o teste usa [ -e ] e nunca dois globs num comando só.
+    for dir in $LIB_DIRS; do
+        for arq in "$dir/$1".so*; do
+            [ -e "$arq" ] && return 0
+        done
+    done
+    return 1
+}
+
+dono_do_drm() {
+    donos=""
+    for pasta in "$PROC"/[0-9]*; do
+        [ -d "$pasta" ] || continue
+        pid="${pasta##*/}"
+        [ "$pid" = "$$" ] && continue
+        [ "$pid" = "${PPID:-}" ] && continue
+        for fd in "$pasta"/fd/*; do
+            [ -L "$fd" ] || continue
+            alvo="$(readlink "$fd" 2>/dev/null || true)"
+            if [ "$alvo" = "$DRM" ]; then
+                donos="$donos $pid:$(cat "$pasta/comm" 2>/dev/null || echo '?')"
+                break
+            fi
+        done
+    done
+    echo "$donos"
+}
+
+# Descobre o que o ELF pede. Deixa em PEDE_VISUAL (0/1) e MOTIVO (texto).
+analisar_binario() {
+    PEDE_VISUAL=0
+    MOTIVO=""
+    if [ ! -x "$ELF_NEEDS" ]; then
+        MOTIVO="sem $ELF_NEEDS — leitura do ELF indisponivel (rodando direto)"
+        return 0
+    fi
+    if ! saida="$("$ELF_NEEDS" "$1" 2>/dev/null)"; then
+        MOTIVO="nao e ELF64 (script?) — rodando direto"
+        return 0
+    fi
+    tem_sdl=0
+    tem_x11=0
+    tem_wayland=0
+    x11=""
+    wayland=""
+    while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
+        case "$lib" in
+            libSDL2*.so*|libSDL3*.so*) tem_sdl=1 ;;
+            libX11.so.*|libxcb.so.*|libGL.so.*|libGLX.so.*)
+                tem_x11=1
+                case " $x11 " in *" $lib "*) ;; *) x11="$x11 $lib" ;; esac
+                ;;
+            libwayland-client.so.*|libwayland-egl.so.*)
+                tem_wayland=1
+                wayland="$wayland $lib"
+                ;;
+        esac
+    done <<FIM_NEEDED
+$saida
+FIM_NEEDED
+    if [ "$tem_sdl" = 1 ]; then
+        MOTIVO="SDL2 (o do aparelho so tem KMSDRM) — rodando direto"
+        return 0
+    fi
+    if [ "$tem_x11" = 1 ] || [ "$tem_wayland" = 1 ]; then
+        PEDE_VISUAL=1
+        if [ "$tem_x11" = 1 ] && [ "$tem_wayland" = 1 ]; then
+            MOTIVO="X11 ($x11 ) + Wayland ($wayland )"
+        elif [ "$tem_x11" = 1 ]; then
+            MOTIVO="X11 ($x11 )"
+        else
+            MOTIVO="Wayland ($wayland )"
+        fi
+        return 0
+    fi
+    MOTIVO="sem X11/Wayland nas DT_NEEDED — rodando direto"
+}
+
+ajuda_check() {
+    echo "giochi-compat: diagnostico"
+    if [ -n "${JOGO:-}" ]; then
+        echo "  binario:     $JOGO"
+        if [ -x "$JOGO" ]; then
+            analisar_binario "$JOGO"
+            echo "  pede:        visual=$PEDE_VISUAL — $MOTIVO"
+        else
+            echo "  binario:     AUSENTE ou nao executavel"
+        fi
+    fi
+    if [ -x "$CAGE" ]; then
+        echo "  cage:        $CAGE (ok)"
+    else
+        echo "  cage:        AUSENTE — imagem sem GIOCHI_WITH_COMPAT=1"
+        echo "               reconstrua com: GIOCHI_WITH_COMPAT=1 bash scripts/build-device.sh <device>"
+    fi
+    if lib_existe libX11; then
+        echo "  Xwayland:    libX11 presente (ok)"
+    else
+        echo "  Xwayland:    libX11 AUSENTE — imagem sem GIOCHI_WITH_COMPAT=1"
+    fi
+    if lib_existe libGL; then
+        echo "  GLX:         libGL presente (ok)"
+    else
+        echo "  GLX:         libGL AUSENTE — jogo GLX nao sobe (use GIOCHI_WITH_COMPAT=1)"
+    fi
+    if [ -d /lib/udev ] || [ -d /etc/udev ]; then
+        echo "  udev:        presente (/lib/udev)"
+    else
+        echo "  udev:        ausente — o cage nao abre a entrada sem udev"
+    fi
+    if [ -n "${GIOCHI_CAGE_ROTATE:-}" ]; then
+        echo "  rotacao:     GIOCHI_CAGE_ROTATE=$GIOCHI_CAGE_ROTATE (forcada)"
+    else
+        echo "  rotacao:     do painel (propriedade DRM \"panel orientation\")"
+    fi
+    if [ -e "$DRM" ]; then
+        echo "  DRM:         $DRM presente"
+    else
+        echo "  DRM:         $DRM AUSENTE — sem isto nada desenha no cage"
+    fi
+    donos="$(dono_do_drm)"
+    if [ -n "$donos" ]; then
+        echo "  DRM master:  ocupado por$donos"
+    else
+        echo "  DRM master:  livre"
+    fi
+}
+
+ACAO="rodar"
+MODO="auto"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --help|-h) ajuda; exit 0 ;;
+        --check) ACAO="check"; shift ;;
+        --forcar-visual) MODO="visual"; shift ;;
+        --forcar-kmsdrm) MODO="kmsdrm"; shift ;;
+        --) shift; break ;;
+        --*) aviso "opcao desconhecida: $1"; aviso "veja giochi-compat --help"; exit 2 ;;
+        *) break ;;
+    esac
+done
+
+JOGO=""
+if [ $# -gt 0 ]; then
+    JOGO="$1"
+    shift
+fi
+
+if [ "$ACAO" = "check" ]; then
+    ajuda_check
+    exit 0
+fi
+
+if [ -z "$JOGO" ]; then
+    aviso "falta o jogo"
+    aviso "uso: giochi-compat [--forcar-visual|--forcar-kmsdrm] [--] <jogo> [args]"
+    exit 2
+fi
+if [ ! -x "$JOGO" ]; then
+    aviso "nao encontrei o jogo (ou ele nao e executavel): $JOGO"
+    exit 3
+fi
+
+# O launcher executa o entrypoint com cwd = diretorio do app; um caminho
+# relativo dentro do pacote (`./satryn.arm64`) vira absoluto aqui para o cage,
+# que roda o filho depois de um chdir proprio.
+case "$JOGO" in
+    /*) ;;
+    *) JOGO="$(pwd)/$JOGO" ;;
+esac
+
+if [ "$MODO" = "auto" ] && [ -n "${GIOCHI_COMPAT_MODO:-}" ]; then
+    MODO="$GIOCHI_COMPAT_MODO"
+fi
+if [ "$MODO" = "auto" ]; then
+    analisar_binario "$JOGO"
+    if [ "$PEDE_VISUAL" = 1 ]; then
+        MODO="visual"
+    else
+        MODO="kmsdrm"
+    fi
+fi
+
+if [ "$MODO" = "kmsdrm" ]; then
+    # Caminho igual ao do launcher: o jogo desenha direto no KMSDRM.
+    exec "$JOGO" "$@"
+fi
+
+if [ "$MODO" != "visual" ]; then
+    aviso "modo desconhecido: $MODO (use auto, visual ou kmsdrm)"
+    exit 2
+fi
+
+# ------------------------------------------------------------------ visual
+if [ ! -x "$CAGE" ]; then
+    aviso "esta imagem NAO tem o compositor Wayland (cage)."
+    aviso "O jogo precisa de X11/Wayland e o aparelho so tem KMSDRM; sem cage ele nao aparece."
+    aviso "Reconstrua com: GIOCHI_WITH_COMPAT=1 bash scripts/build-device.sh <device>"
+    exit 2
+fi
+if [ ! -x "$FILHO" ]; then
+    aviso "falta $FILHO (ajudante que mata o jogo junto com o cage)."
+    aviso "Reconstrua com: GIOCHI_WITH_COMPAT=1 bash scripts/build-device.sh <device>"
+    exit 2
+fi
+
+donos="$(dono_do_drm)"
+if [ -n "$donos" ]; then
+    aviso "o DRM $DRM ja esta aberto por$donos."
+    aviso "O launcher precisa ter liberado o DRM antes de o cage subir."
+    exit 4
+fi
+
+# O cage exige XDG_RUNTIME_DIR (é onde ele cria wayland-0 e o socket do
+# Xwayland). /run é tmpfs: o diretório nasce por boot.
+if [ ! -d "$RUNTIME_DIR" ]; then
+    mkdir -p "$RUNTIME_DIR" || {
+        aviso "nao consegui criar XDG_RUNTIME_DIR=$RUNTIME_DIR"
+        exit 1
+    }
+fi
+chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
+export XDG_RUNTIME_DIR="$RUNTIME_DIR"
+# Um DISPLAY/WAYLAND_DISPLAY herdado do shell poderia apontar para um servidor
+# morto; o cage define os dois para o filho.
+#
+# `SDL_VIDEODRIVER` sai também: o `giochi-init` exporta `kmsdrm` para o launcher
+# (o SDL2 da imagem só tem KMSDRM), mas aqui o jogo pode trazer o PRÓPRIO SDL2
+# com X11/Wayland — e forçá-lo a kmsdrm dentro do cage é pedir para ele abrir o
+# DRM que o cage já segura. Sem a variável, o SDL do jogo escolhe X11/Wayland
+# pelo DISPLAY/WAYLAND_DISPLAY que o cage põe.
+unset DISPLAY WAYLAND_DISPLAY SDL_VIDEODRIVER
+
+# O cage é o filho direto do launcher. Se o launcher matar o cage (START+B manda
+# SIGKILL), o giochi-compat-filho recebe SIGKILL junto (PR_SET_PDEATHSIG) e o
+# jogo não fica órfão segurando o DRM.
+exec "$CAGE" -- "$FILHO" "$JOGO" "$@"

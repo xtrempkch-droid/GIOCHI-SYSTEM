@@ -15,6 +15,8 @@
 #   ALLOW_DRAFT=1          permite tentar um device draft
 #   GIOCHI_SYSTEM_KEEP_WORK=1     retoma um build existente em vez de apagar
 #   GIOCHI_WITH_GODOT=1           compositor Wayland + eudev (não incremental)
+#   GIOCHI_WITH_COMPAT=1          X11/Wayland para jogos de desktop (cage +
+#                                 Xwayland + Mesa GLX; inclui o godot.fragment)
 #   GIOCHI_WITH_LIBMALI=1         driver de GPU EXPERIMENTAL libmali (GLES 3.2;
 #                                 desliga panfrost neste build — só RK3566/RK3326)
 #   GIOCHI_SYSTEM_SDK=1           gera o tarball do SDK e o põe em out/<device>/
@@ -408,6 +410,16 @@ case "${KEEP_WORK,,}" in
   1|true|yes|on) KEEP_WORK=1 ;;
   *) KEEP_WORK=0 ;;
 esac
+# Compatibilidade X11/Wayland: jogos arm64 feitos para desktop (Godot 3, itch.io,
+# builds GLX) rodam dentro do cage + Xwayland, com o Mesa GLX e as libs X11.
+# NÃO é o padrão: depende do fragmento do Godot (cage/eudev/Wayland) e ainda
+# acrescenta Xwayland + GLX + bibliotecas X11. Ver config/compat.fragment e
+# docs/compat-x11-wayland.md.
+WITH_COMPAT="${GIOCHI_WITH_COMPAT:-0}"
+case "${WITH_COMPAT,,}" in
+  1|true|yes|on) WITH_COMPAT=1 ;;
+  *) WITH_COMPAT=0 ;;
+esac
 # Suporte a jogos Godot (compositor Wayland em quiosque). NÃO é o padrão:
 # custa ~15-25 MB e troca o gerenciamento de /dev de mdev para eudev. Ver
 # config/godot.fragment, que abre com o porquê (o Godot não tem KMSDRM).
@@ -416,16 +428,30 @@ case "${WITH_GODOT,,}" in
   1|true|yes|on) WITH_GODOT=1 ;;
   *) WITH_GODOT=0 ;;
 esac
+# O compat PRECISA do cage/Wayland/eudev do godot.fragment: sem ele o Xwayland
+# não tem compositor onde rodar, e os símbolos do compat.fragment seriam
+# descartados pelo olddefconfig (o assert-config acusaria).
+if ((WITH_COMPAT)); then
+  WITH_GODOT=1
+fi
 if ((WITH_GODOT)); then
   # eudev não é incremental: o `target/` de um build com mdev tem /dev
   # populado pelo mdev e não tem /lib/udev. Misturar os dois produz imagem com
   # os dois gerenciadores e nenhum funcionando — a mesma família do §12.27.
   if ((KEEP_WORK)); then
-    echo "ERRO: GIOCHI_WITH_GODOT=1 troca mdev por eudev e NÃO é incremental." >&2
+    if ((WITH_COMPAT)); then
+      echo "ERRO: GIOCHI_WITH_COMPAT=1 troca mdev por eudev e NÃO é incremental." >&2
+    else
+      echo "ERRO: GIOCHI_WITH_GODOT=1 troca mdev por eudev e NÃO é incremental." >&2
+    fi
     echo "  Rode sem GIOCHI_SYSTEM_KEEP_WORK=1 (build do zero)." >&2
     exit 2
   fi
-  echo "  godot:     suporte Wayland (cage) — /dev via eudev, ~15-25 MB"
+  if ((WITH_COMPAT)); then
+    echo "  compat:    X11/Wayland (cage + Xwayland + Mesa GLX + libs X11) — /dev via eudev, ~25-40 MB"
+  else
+    echo "  godot:     suporte Wayland (cage) — /dev via eudev, ~15-25 MB"
+  fi
 fi
 # Runtime de ports de terceiros (PortMaster). NÃO é o padrão: acrescenta python3
 # e bubblewrap à imagem. Só o RUNTIME entra — o pacote do PortMaster (24,6 MB)
@@ -921,6 +947,18 @@ if ((WITH_GODOT)); then
   GODOT_FRAGMENT_ARGS=(--fragment "$WORK_DIR/godot.fragment")
 fi
 
+# O do compat X11/Wayland entra depois do Godot (ele depende do cage/eudev/
+# Wayland de lá) e antes dos fragmentos por área, pelo mesmo motivo.
+COMPAT_FRAGMENT_ARGS=()
+if ((WITH_COMPAT)); then
+  if [[ ! -f "$ROOT/config/compat.fragment" ]]; then
+    echo "ERRO: GIOCHI_WITH_COMPAT=1 mas config/compat.fragment não existe." >&2
+    exit 2
+  fi
+  cp -a "$ROOT/config/compat.fragment" "$WORK_DIR/compat.fragment"
+  COMPAT_FRAGMENT_ARGS=(--fragment "$WORK_DIR/compat.fragment")
+fi
+
 # O do PortMaster é independente do Godot (não troca /dev, não toca em eudev),
 # então pode ser combinado. Vem depois do Godot e antes dos fragmentos por área
 # pelo mesmo motivo que ele.
@@ -943,6 +981,7 @@ node "$ROOT/scripts/prepare-config.mjs" \
   --fragment "$ROOT/config/common.fragment" \
   --fragment "$FRAGMENT" \
   ${GODOT_FRAGMENT_ARGS[@]+"${GODOT_FRAGMENT_ARGS[@]}"} \
+  ${COMPAT_FRAGMENT_ARGS[@]+"${COMPAT_FRAGMENT_ARGS[@]}"} \
   ${PORTMASTER_FRAGMENT_ARGS[@]+"${PORTMASTER_FRAGMENT_ARGS[@]}"} \
   ${EXTRA_FRAGMENT_ARGS[@]+"${EXTRA_FRAGMENT_ARGS[@]}"} \
   --ccache-dir "$CCACHE_ARG" \
@@ -994,6 +1033,7 @@ ASSERT_FRAGMENTS+=(${EXTRA_FRAGMENT_ARGS[@]+"${EXTRA_FRAGMENT_ARGS[@]}"})
 # Ver `tests/portmaster-runtime.test.mjs`, que exige a invariante:
 # todo `--fragment` dado ao `prepare-config` vai também para o `assert-config`.
 ASSERT_FRAGMENTS+=(${GODOT_FRAGMENT_ARGS[@]+"${GODOT_FRAGMENT_ARGS[@]}"})
+ASSERT_FRAGMENTS+=(${COMPAT_FRAGMENT_ARGS[@]+"${COMPAT_FRAGMENT_ARGS[@]}"})
 ASSERT_FRAGMENTS+=(${PORTMASTER_FRAGMENT_ARGS[@]+"${PORTMASTER_FRAGMENT_ARGS[@]}"})
 if [[ -f "$DEVICE_DEFCONFIG" ]]; then
   ASSERT_FRAGMENTS+=(--fragment "$BR2_DIR/configs/$DEFCONFIG")

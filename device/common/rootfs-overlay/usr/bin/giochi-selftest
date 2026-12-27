@@ -685,6 +685,34 @@ else
     fail "nenhuma .ttf instalada — TTF_OpenFont falha e o launcher desenha vazio"
 fi
 
+# ── compatibilidade X11/Wayland (cage + Xwayland) ──────────
+#
+# O fragmento `config/compat.fragment` (`GIOCHI_WITH_COMPAT=1`) entrega o cage
+# com Xwayland e o Mesa GLX para jogos arm64 feitos para desktop. O `giochi-compat`
+# decide pelo ELF do jogo; aqui a pergunta é se a IMAGEM tem o que ele promete.
+#
+# Imagem sem o fragmento é o estado normal (NÃO é defeito): sai SKIP, como o
+# contrato do controle virtual faz quando não foi prometido (§12.59). Com o
+# fragmento ligado, a falta de uma das peças é WARN — o jogo X11 abre e morre
+# em "cannot open display" ou "libGL.so.1: cannot open".
+if [ -x /usr/bin/giochi-compat ]; then
+    if ! command -v cage >/dev/null 2>&1; then
+        skip "compat X11/Wayland: sem cage — imagem construída sem GIOCHI_WITH_COMPAT=1"
+    else
+        FALTA_COMPAT=""
+        lib_existe libX11 || FALTA_COMPAT="$FALTA_COMPAT libX11"
+        lib_existe libGL || FALTA_COMPAT="$FALTA_COMPAT libGL"
+        lib_existe libwayland-client || FALTA_COMPAT="$FALTA_COMPAT libwayland-client"
+        if [ -z "$FALTA_COMPAT" ]; then
+            pass "compat X11/Wayland: cage + Xwayland + GLX (jogos X11/Wayland rodam)"
+        else
+            warn "compat X11/Wayland incompleto — falta:$FALTA_COMPAT (reconstrua com GIOCHI_WITH_COMPAT=1)"
+        fi
+    fi
+else
+    skip "giochi-compat ausente — imagem anterior ao compat X11/Wayland"
+fi
+
 if [ -r /proc/meminfo ]; then
     pass "RAM: $(awk '/MemTotal/ {printf "%d MB", $2/1024}' /proc/meminfo)"
 fi

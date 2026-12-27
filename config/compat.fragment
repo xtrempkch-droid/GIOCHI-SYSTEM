@@ -1,0 +1,78 @@
+# ── compatibilidade X11/Wayland: Xwayland + Mesa GLX + libs X11 ─────────────
+#
+# OPCIONAL e NÃO é o padrão. Entra no build com:
+#
+#   GIOCHI_WITH_COMPAT=1 bash scripts/build-device.sh <device>
+#
+# ── por que existe ──────────────────────────────────────────────────────────
+#
+# Jogos arm64 publicados fora da nossa loja (Godot 3, itch.io, builds para
+# desktop Linux) são feitos para X11 e/ou Wayland. A imagem do aparelho só tem
+# KMSDRM — não há Xorg nem compositor Wayland quando este fragmento não entra.
+# Ver o caso medido: o satryn (Godot 3.6.2, `libX11`/`libGL`/`libXcursor`... no
+# DT_NEEDED) roda, mas não desenha sem servidor gráfico.
+#
+# O runtime é o `cage` (quiosque Wayland) com Xwayland, que o
+# `config/godot.fragment` já traz. Este fragmento acrescenta o que falta para
+# os clientes X11:
+#
+#   - Xwayland (servidor X dentro da sessão Wayland): BR2_PACKAGE_XORG7 +
+#     BR2_PACKAGE_WLROOTS_XWAYLAND + BR2_PACKAGE_XWAYLAND;
+#   - GLX no Mesa/panfrost: BR2_PACKAGE_MESA3D_OPENGL_GLX, que instala o
+#     libGL.so.1 e liga o glamor do Xwayland (junto com BR2_PACKAGE_LIBEPOXY);
+#   - as bibliotecas X11 que os binários de desktop pedem no DT_NEEDED.
+#
+# O `scripts/build-device.sh` liga o `config/godot.fragment` automaticamente
+# junto com este: sem cage/eudev/Wayland o Xwayland não tem onde rodar, e sem
+# o fragmento do Godot os símbolos abaixo seriam descartados pelo olddefconfig
+# (o assert-config acusa).
+#
+# Quem decide se um jogo entra no cage ou roda direto no KMSDRM é o
+# `giochi-compat` (device/common/rootfs-overlay/usr/bin/giochi-compat), pelas
+# bibliotecas que o ELF pede — nenhum aparelho/lista fixa.
+#
+# ── dependências já cobertas pelo godot.fragment ────────────────────────────
+#
+#   BR2_PACKAGE_CAGE=y          compositor
+#   BR2_PACKAGE_WAYLAND=y       servidor e cliente
+#   BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y   wlroots/libinput precisa de udev
+#
+# ── preço medido (o que este fragmento acrescenta) ──────────────────────────
+#
+#   Xwayland + libs X11 + GLX do Mesa: ~10–15 MB (estimado pelos pacotes; o
+#   build do CI confirma com o tamanho do artefato). Junto com o godot.fragment
+#   (~15–25 MB), a imagem cresce ~25–40 MB.
+#
+# Só é seguro em build do zero: como o godot.fragment, troca o gerenciamento de
+# /dev para eudev. `build-device.sh` recusa combinar com GIOCHI_SYSTEM_KEEP_WORK.
+
+# X.org e o servidor X dentro do Wayland.
+BR2_PACKAGE_XORG7=y
+BR2_PACKAGE_WLROOTS_XWAYLAND=y
+BR2_PACKAGE_XWAYLAND=y
+
+# Glamor do Xwayland e GLX do Mesa (libGL.so.1 para jogos com GLX/OpenGL 3.3).
+BR2_PACKAGE_LIBEPOXY=y
+BR2_PACKAGE_MESA3D_OPENGL_GLX=y
+
+# Bibliotecas X11 pedidas por jogos de desktop (DT_NEEDED medido no satryn:
+# libXcursor, libXinerama, libXext, libXrandr, libXrender, libX11, libXi,
+# libGL; libXxf86vm/Xcomposite/Xdamage/Xfixes são pedidas por Godot 4, SDL2 e
+# engines GL).
+BR2_PACKAGE_XLIB_LIBX11=y
+BR2_PACKAGE_XLIB_LIBXEXT=y
+BR2_PACKAGE_XLIB_LIBXCURSOR=y
+BR2_PACKAGE_XLIB_LIBXINERAMA=y
+BR2_PACKAGE_XLIB_LIBXRANDR=y
+BR2_PACKAGE_XLIB_LIBXRENDER=y
+BR2_PACKAGE_XLIB_LIBXI=y
+BR2_PACKAGE_XLIB_LIBXXF86VM=y
+BR2_PACKAGE_XLIB_LIBXCOMPOSITE=y
+BR2_PACKAGE_XLIB_LIBXDAMAGE=y
+BR2_PACKAGE_XLIB_LIBXFIXES=y
+
+# Dependências do Xwayland/wlroots — declaradas para passarem pelo gate.
+BR2_PACKAGE_LIBXCB=y
+BR2_PACKAGE_XCB_UTIL_WM=y
+BR2_PACKAGE_XLIB_LIBXSHMFENCE=y
+BR2_PACKAGE_XORGPROTO=y

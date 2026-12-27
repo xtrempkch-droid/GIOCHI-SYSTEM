@@ -19,6 +19,8 @@ X35H) agora expõe **OpenGL 3.3 Core** (GLSL 3.30, `ARB_timer_query` por
 fallback de CPU) e **PanVK 1.3** ([`avaliacao-panvk.md`](avaliacao-panvk.md)),
 mas **continua sem geometry shader e sem tessellation** — `GLES 3.1` em
 `giochi-opengl`, SKIP só nos dois. A decisão sobre o `libmali` não mudou.
+Os patches e o guia de atualização do driver para versões futuras do Mesa
+estão em [`mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566).
 
 | Opção | Quem entrega | GLES | Geometry shader | Compute |
 | --- | --- | --- | --- | --- |

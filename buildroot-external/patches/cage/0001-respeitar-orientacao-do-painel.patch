@@ -1,0 +1,79 @@
+respeitar a orientacao do painel (rotacao do X55)
+
+O painel do X55 e retrato 720x1280 e o kernel expoe isso ao userspace pela
+propriedade DRM "panel orientation" ("Left Side Up"), que ele mesmo deriva do
+`rotation = <270>` do device tree. O cage 0.2.0 le o output do DRM e o habilita
+com o modo preferido, mas nao consulta essa propriedade: o compositor entrega
+720x1280 aos clientes e todo jogo X11/Wayland desenha em retrato.
+
+O wlroots 0.18 ja tem wlr_drm_connector_get_panel_orientation(); este patch a
+usa em handle_new_output, via wlr_output_state_set_transform. Aparelho sem a
+propriedade (R35S e X35H, paineis 640x480 paisagem) continua em
+WL_OUTPUT_TRANSFORM_NORMAL - nao ha lista de aparelhos. GIOCHI_CAGE_ROTATE
+(0|90|180|270) forca um valor para A/B de bancada.
+
+--- a/output.c
++++ b/output.c
+@@ -13,9 +13,13 @@
+ 
+ #include <assert.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <wayland-server-core.h>
+ #include <wlr/backend.h>
++#if WLR_HAS_DRM_BACKEND
++#include <wlr/backend/drm.h>
++#endif
+ #include <wlr/backend/wayland.h>
+ #include <wlr/config.h>
+ #if WLR_HAS_X11_BACKEND
+@@ -45,6 +49,40 @@
+ 	(WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM |      \
+ 	 WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)
+ 
++/*
++ * Giochi System: orientacao do painel.
++ *
++ * O X55 tem painel retrato 720x1280 e o kernel expoe a propriedade DRM
++ * "panel orientation" ("Left Side Up"), derivada do rotation = <270> do device
++ * tree. Sem aplicar isso ao output, o cage entrega 720x1280 ao jogo X11/Wayland
++ * e todo mundo desenha em retrato - o mesmo problema que o patch do SDL2
++ * resolve no KMSDRM.
++ *
++ * GIOCHI_CAGE_ROTATE=0|90|180|270 forca um valor (A/B de bancada). Valor
++ * diferente disso e' ignorado: o painel decide.
++ */
++static enum wl_output_transform
++rotacao_do_painel(struct wlr_output *wlr_output)
++{
++	const char *forcada = getenv("GIOCHI_CAGE_ROTATE");
++
++	if (forcada != NULL) {
++		if (strcmp(forcada, "90") == 0)
++			return WL_OUTPUT_TRANSFORM_90;
++		if (strcmp(forcada, "180") == 0)
++			return WL_OUTPUT_TRANSFORM_180;
++		if (strcmp(forcada, "270") == 0)
++			return WL_OUTPUT_TRANSFORM_270;
++		if (strcmp(forcada, "0") == 0)
++			return WL_OUTPUT_TRANSFORM_NORMAL;
++	}
++#if WLR_HAS_DRM_BACKEND
++	if (wlr_output_is_drm(wlr_output))
++		return wlr_drm_connector_get_panel_orientation(wlr_output);
++#endif
++	return WL_OUTPUT_TRANSFORM_NORMAL;
++}
++
+ static void
+ update_output_manager_config(struct cg_server *server)
+ {
+@@ -295,6 +333,7 @@
+ 
+ 	struct wlr_output_state state = {0};
+ 	wlr_output_state_set_enabled(&state, true);
++	wlr_output_state_set_transform(&state, rotacao_do_painel(wlr_output));
+ 	if (!wl_list_empty(&wlr_output->modes)) {
+ 		struct wlr_output_mode *preferred_mode = wlr_output_preferred_mode(wlr_output);
+ 		if (preferred_mode) {

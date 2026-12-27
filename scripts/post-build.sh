@@ -170,6 +170,53 @@ if [ -f "$GAMEPAD_SRC" ]; then
     fi
 fi
 
+# ── giochi-compat: compatibilidade X11/Wayland (cage + Xwayland) ──
+#
+# Dois ajudantes em C para o `giochi-compat` (o wrapper shell mora no overlay
+# comum e sempre existe; a decisão depende destes dois):
+#
+#   giochi-elf-needs    lê DT_NEEDED do ELF64 para saber se o jogo fala X11,
+#                       Wayland, SDL2 ou nada disso — no aparelho não há
+#                       readelf/ldd;
+#   giochi-compat-filho executa o jogo com PR_SET_PDEATHSIG(SIGKILL), para o
+#                       jogo não ficar órfão segurando o DRM quando o launcher
+#                       mata o cage (START+B manda SIGKILL).
+#
+# Compilados com a toolchain desta imagem, como o giochi-gamepad. Cabeçalhos
+# usados (elf.h, sys/prctl.h) são da libc do toolchain; se a compilação falhar
+# o build para — sem estes binários o `giochi-compat` rodaria todo jogo direto
+# no KMSDRM, e um jogo X11 aborta em "cannot open display" sem explicar nada.
+COMPAT_DIR="$POST_BUILD_DIR/compat"
+if [ -f "$COMPAT_DIR/giochi-elf-needs.c" ] && [ -f "$COMPAT_DIR/giochi-compat-filho.c" ]; then
+    GCC_BIN_C="$(echo "$HOST_DIR"/bin/*-buildroot-linux-gnu-gcc 2>/dev/null | awk '{print $1}')"
+    if [ ! -x "$GCC_BIN_C" ]; then
+        echo "post-build: toolchain ausente ($GCC_BIN_C) — giochi-compat sem os ajudantes" >&2
+        echo "post-build: jogos X11/Wayland não serão roteados para o cage" >&2
+    else
+        mkdir -p "$TARGET_DIR/usr/bin"
+        if "$GCC_BIN_C" -O2 -Wall -Wextra \
+                -o "$TARGET_DIR/usr/bin/giochi-elf-needs" \
+                "$COMPAT_DIR/giochi-elf-needs.c" \
+                2>"$TARGET_DIR/.compat.log" && \
+           "$GCC_BIN_C" -O2 -Wall -Wextra \
+                -o "$TARGET_DIR/usr/bin/giochi-compat-filho" \
+                "$COMPAT_DIR/giochi-compat-filho.c" \
+                2>>"$TARGET_DIR/.compat.log"; then
+            chmod 0755 "$TARGET_DIR/usr/bin/giochi-elf-needs" \
+                       "$TARGET_DIR/usr/bin/giochi-compat-filho"
+            echo "post-build: giochi-compat (ajudantes ELF/pdeathsig) compilado"
+        else
+            echo "post-build: FALHOU compilar os ajudantes do giochi-compat:" >&2
+            sed 's/^/  /' "$TARGET_DIR/.compat.log" >&2
+            rm -f "$TARGET_DIR/usr/bin/giochi-elf-needs" \
+                  "$TARGET_DIR/usr/bin/giochi-compat-filho" \
+                  "$TARGET_DIR/.compat.log"
+            exit 1
+        fi
+        rm -f "$TARGET_DIR/.compat.log"
+    fi
+fi
+
 # ── giochi-opengl: suporte OpenGL ES medido por tecnologia ──
 #
 # Fonte em scripts/opengl-probe.c. Compila dinamicamente contra o EGL/GLES do

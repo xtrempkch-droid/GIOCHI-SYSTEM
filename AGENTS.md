@@ -13793,3 +13793,10 @@ AFBC BGR do border color); `drawIndirectCount`/indirect draw nativo só v10+
 **Não medido:** emulador/jogo Vulkan de verdade em tela (PS2, Switch, PSP,
 DXVK/Zink) com o PanVK novo; o desempenho do PanVK contra GLES/panfrost; o R35S
 (não liga PanVK); o X35H (mesma Bifrost v7, build validado, falta boot).
+
+**Repositório do driver:** os patches, os SPIR-V pré-compilados, as sondas, a
+integração de referência do Buildroot e o guia de atualização para versões
+futuras do Mesa moram em
+[`xtrempkch-droid/mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566).
+Ao subir o Mesa, siga `docs/atualizando-mesa.md` de lá (mapeia onde cada patch
+conflita e quando removê-lo porque o upstream resolveu).
