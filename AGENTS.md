@@ -14150,3 +14150,125 @@ mesa, wayland*, hashes, receitas host) passava sem build; a correção existia n
 filtros, e `tests/ci-cache-e-sd-image.test.mjs` (8 casos) passou a exigir a
 linha nos dois workflows. `docs/github-actions.md` ganhou a lista atualizada
 (com `mesa_alpha`).
+
+## 56. Atualização pelo aparelho (OTA): `giochi-update` (27/12/2026)
+
+Pedido do dono do projeto: *"o sistema baixa e instala a próxima versão,
+ativado pelo launcher ou pelo próprio sistema operacional ao verificar se há
+atualizações quando tiver acesso à internet"*. Duas decisões de desenho foram
+confirmadas por ele antes da implementação:
+
+| Decisão | O que ficou |
+| --- | --- |
+| canal | **ambos, configurável**; padrão **`giochi-os`** (release `vX.Y.Z` do GIOCHI-OS), alternativa `giochi-system` (página `imagens` deste repo) |
+| política | **verifica e baixa sozinho; instala só com confirmação** (`giochi-update --instalar` ou o launcher) |
+
+Documento completo em [`docs/atualizacao.md`](docs/atualizacao.md).
+
+### O que foi medido antes de desenhar
+
+- **GIOCHI-OS v0.1.6** (`release.json`, `latest/download` responde 200 sem API):
+  `system.version` (`0.1.6`), `system.image` (`giochi-powkiddy-x55-0.1.6.img.xz`,
+  só o nome), `system.imageSha256` (**hash do `.xz` comprimido**),
+  `system.sizeBytes` (72 277 372 B). A imagem é o `sd.img` do GIOCHI-SYSTEM
+  recompresso em `.xz` — mesmo layout de partições. **Não grava a versão do OS
+  no rootfs** (sem `/etc/giochi/os-version`; o pipeline só escreve
+  `release.json`/`SHA256SUMS`/`README.txt` no staging) → pedido ao OS em
+  `GIOCHI-OS#8`.
+- **GIOCHI-SYSTEM `imagens`**: `giochi-system-<device>-sd.img.gz`,
+  `-sd.img.sha256` (hash do `.img` **descomprimido**), `-build-info.txt`
+  (`commit=`). O ALFA está em `imagens-alfa` (outro workflow) e não é canal.
+- **Layout do cartão** (`make-sd-image.sh`): p1 FAT32 256 MiB em 64 MiB; p2 ext4
+  1024 MiB em 320 MiB (`PARTUUID=47494f43-02`, `DISK_ID=0x47494f43`); p3 em
+  1344 MiB. Bootloader nos setores 64 (idbloader, 32 KiB) e 16384 (U-Boot,
+  8 MiB).
+- **U-Boot 2024.10** (`.config` do work): `ENV_IS_NOWHERE=y` (sem bootcount nem
+  alternância por ambiente), `FAT_WRITE=y`, `GZIP=y`, `CMD_EXT4=y` sem
+  `CMD_EXT4_WRITE` — não há A/B a construir sem mudar layout.
+- **Kernel 6.12.9**: `CONFIG_INITRAMFS_SOURCE=""` (sem initramfs de userspace),
+  `CONFIG_BLK_DEV_LOOP=y`, `EXFAT_FS=y`.
+- **Busybox 1.37 do alvo**: `curl` (libcurl, no rootfs) e `wget`;
+  `xzcat`/`unxz`, `zcat`/`gunzip`, `sha256sum`, `dd` com
+  `FEATURE_DD_IBS_OBS=y` (`iflag=fullblock`, `conv=notrunc`); `stat` **não**.
+  `dd` lendo de **pipe** sem `iflag=fullblock` dá resultado errado (medido:
+  `cat | dd bs=1M skip=3 …` copiou 128 KB em vez de 1 MiB); com `iflag=fullblock`
+  a colocação por bloco confere (testado com `busybox dd` 1.37 e com o `dd` do
+  host, em `tests/update.test.mjs`).
+- **GIOCHI-APP**: `atualizacao.rs` é só esqueleto em comentário; o pedido de
+  implementação virou `GIOCHI-APP#16` com o contrato JSON do `--check --json`.
+
+### O desenho que ficou
+
+`device/common/rootfs-overlay/usr/bin/giochi-update` (busybox ash, `--help`
+por sentinelas):
+
+- `--check [--json]` consulta o canal (sem baixar); `--baixar` baixa e confere;
+  `--instalar` grava e reinicia; `--auto` = check+download silencioso;
+  `--canal` persiste em `/user/.giochi/update/canal`; `--limpar`; `--status`.
+- **Estado em `/user/.giochi/update/estado`** (p3 sobrevive à atualização):
+  canal, `ultima_verificacao`, `disponivel`, `versao`, `commit`, `tamanho`,
+  `image_nome`, `image_sha256`, `hash_tipo` (`comprimido` no canal do OS,
+  `descomprimido` no do Sistema), `baixado`, `arquivo`, `versao_instalada`,
+  `instalado_em`. Versão instalada do OS: estado primeiro, depois
+  `/etc/giochi/os-version` (aceita `0.1.6` ou `version=0.1.6`).
+- **Comparação**: OS por versão numérica (`0.1.10 > 0.1.9`, via `awk`);
+  Sistema por `commit` do `build-info`.
+- **Gravação sem tocar em `/user`**: cabeçalho de 32 KiB (MBR + tabela) fica
+  intacto; a imagem é copiada no trecho contínuo `[32 KiB, início da p3)` para
+  o mesmo offset do cartão, em uma passada
+  (`xzcat/zcat img | dd of=$DISCO bs=32768 skip=1 seek=1 count=N iflag=fullblock conv=notrunc`;
+  no layout padrão `N = 43007`). Antes: sha256 refeito, MBR do disco validado
+  (assinatura 0x55AA, p1≥64 setores, p2 logo após p1, p3 logo após p2, offsets
+  múltiplos de 64 setores) e **MBR da imagem** (primeiros 512 B descomprimidos)
+  comparado ao do disco (mesmo `DISK_ID`, p1/p2/p3 inicial e tamanhos de p1/p2);
+  divergência = **recusa** (a p3 seria destruída). Depois: `sync`, estado
+  atualizado na p3, imagem apagada e `reboot -f`.
+- **Antes de escrever**: `sync`, `umount /boot` se montado, `mount -o remount,ro /`;
+  falha em qualquer um aborta **antes** do `dd`. O reboot direto evita rodar os
+  scripts de `stop` do rootfs recém-substituído.
+- **Relógio**: se o ano estiver antes do piso do `build-info`, chama
+  `S50hwclock start` (NTP é UDP) antes do HTTPS; se continuar atrasado, o erro
+  **nomeia a camada** (`erro: "relogio"` no JSON, mensagem de
+  `CERTIFICATE_VERIFY_FAILED` — §12.80).
+- **Automático**: `/etc/init.d/S55update` (depois do `S20userdata` e do
+  `S50hwclock`) agenda `giochi-update --auto` em segundo plano (atraso 20 s,
+  trava em `$CAIXA/.lock`, saída em `auto.log`, nunca bloqueia o boot); o
+  `giochi-net` dispara o mesmo `--auto` depois de provar internet em `--wifi`
+  e `--usb`. **Nada disso instala** — o `--instalar` é o único caminho que
+  grava e reinicia, e exige confirmação (launcher ou terminal).
+- **Selftest**: bloco `atualização do sistema` mostra `giochi-update` instalado
+  e o estado (em dia / atualização disponível baixada ou não).
+
+Arquivos: `device/common/rootfs-overlay/usr/bin/giochi-update`,
+`device/common/rootfs-overlay/etc/init.d/S55update`, gancho em `giochi-net`,
+bloco em `giochi-selftest`, `tests/update.test.mjs` (22 casos, importado no
+`run-all.mjs`), `docs/atualizacao.md`, `docs/security.md` §Atualizações,
+`docs/consumo-pelo-giochi-os.md` §5-A, corpos em
+`docs/issues-para-outros-repos/APP-atualizacao-pelo-launcher.md` (aberta:
+`GIOCHI-APP#16`) e `OS-versao-na-imagem.md` (aberta: `GIOCHI-OS#8`).
+
+### Dois defeitos meus, pegos pela execução
+
+1. **`.parcial` escondia a extensão.** `descomprimir_cat` escolhia o formato
+   pelo nome do arquivo; o download chamava-se `<imagem>.img.gz.parcial` e caía
+   no `*) cat` — o sha do canal GIOCHI-SYSTEM era calculado sobre o **gzip
+   comprimido**, e nunca conferia com o hash do `.img` descomprimido. Corrigido
+   com o formato explícito (`formato_da_imagem` + 2º argumento). O teste do
+   canal GIOCHI-SYSTEM pegou na primeira execução.
+2. **Teste sob busybox ash executou o `mount` REAL.** O busybox do host é
+   compilado com shell standalone: `mount`/`dd`/`awk` resolvem para applets
+   internos e ignoram o `PATH` falso. O `--instalar` do teste sob `busybox sh`
+   chegou a chamar `mount -o remount,ro /` (falhou, por sorte). O teste sob
+   busybox ash passou a exercitar só `--check`/`--baixar` (sem comandos
+   privilegiados); o `dd` do busybox ganhou um teste próprio.
+
+### O que NÃO foi medido
+
+- **A instalação num aparelho de verdade** (X55/R35S/X35H não estavam
+  acessíveis): o caminho de bytes está provado com `dd` real num disco sintético
+  de 256 KiB; o primeiro `--instalar` no hardware e o reboot para a imagem nova
+  com `/user` intacto são a validação final.
+- A imagem do GIOCHI-OS com `/etc/giochi/os-version` (depende de `GIOCHI-OS#8`);
+  o launcher chamando `--check --json`/`--instalar` (depende de
+  `GIOCHI-APP#16`); tempo real de download/gravação; queda de energia no meio
+  (risco documentado, sem mitigação neste desenho).

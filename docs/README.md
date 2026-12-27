@@ -13,6 +13,12 @@
 - [Build local](building-locally.md) — como compilar no Linux/WSL2 e quais variáveis usar.
 - [GitHub Actions](github-actions.md) — matriz, entradas, cache, artefatos e segredos.
 - [Gravação e boot](flashing.md) — QEMU, cartão SD, eMMC e primeiros passos.
+- [Atualização pelo aparelho (OTA)](atualizacao.md) — `giochi-update`: os dois
+  canais (release do Giochi os por padrão; `imagens` deste repo como
+  alternativa), a política (verifica e baixa sozinho, instala só com
+  confirmação), como a imagem é gravada preservando MBR e `/user`, e os limites
+  (sem A/B, sem assinatura). Contrato com o launcher (`GIOCHI-APP#16`) e pedido
+  ao OS (`GIOCHI-OS#8`).
 - [Canal com o Giochi app](mensagem-giochi-system.md) — **ponteiro** para o
   arquivo de conversa, que fica fora do repositório: caminho, máquina e regras de
   uso. Contrato técnico fica no `launcher.md`; decisão vira documento de

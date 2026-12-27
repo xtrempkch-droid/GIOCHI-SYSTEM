@@ -254,6 +254,7 @@ usar_usb() {
     if baixa; then
         echo "internet: ALCANCA pelo PC ($HOST_ADDR) — provado baixando $PROBE_URL"
         acertar_relogio || true
+        disparar_atualizacao
         echo "para desfazer: giochi-net --limpar"
         return 0
     fi
@@ -326,6 +327,19 @@ acertar_relogio() {
     return 1
 }
 
+# ── atualização: a rede acabou de subir ─────────────────────────────────────
+#
+# O `S55update` já agenda o `giochi-update --auto` no boot; quando o usuário
+# prova a internet aqui (`--wifi`/`--usb`), ele ganha o gatilho imediato, sem
+# esperar o próximo boot. Em segundo plano: o download (~70–100 MB) não prende
+# o comando. A instalação continua exigindo confirmação (`--instalar`/launcher).
+disparar_atualizacao() {
+    _bin="${GIOCHI_UPDATE_BIN:-/usr/bin/giochi-update}"
+    [ -x "$_bin" ] || return 0
+    ( "$_bin" --auto >/dev/null 2>&1 </dev/null & )
+    return 0
+}
+
 # ── Wi-Fi ───────────────────────────────────────────────────────────────────
 # Grava /etc/wpa_supplicant.conf (o que o S40wifi lê no boot) e conecta agora.
 # A senha não vai para o repositório nem para o log: `wpa_passphrase` a deriva
@@ -368,6 +382,7 @@ EOF
         if tem_internet; then
             echo "internet: ALCANCA pelo Wi-Fi"
             acertar_relogio || true
+            disparar_atualizacao
             return 0
         fi
         _i=$((_i + 1))

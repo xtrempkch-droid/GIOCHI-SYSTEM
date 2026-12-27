@@ -1449,6 +1449,39 @@ else
     warn "sem /opt/giochi/apps/index.json — a grade ficaria vazia"
 fi
 
+# ── atualização do sistema ───────────────────────────────────
+head2 "atualização do sistema"
+
+UPDATE_BIN=/usr/bin/giochi-update
+if [ -x "$UPDATE_BIN" ]; then
+    pass "giochi-update instalado (verifica e baixa; instala so com confirmacao)"
+    UPD_DIR=${GIOCHI_UPDATE_DIR:-/user/.giochi/update}
+    UPD_ESTADO="$UPD_DIR/estado"
+    if [ -r "$UPD_ESTADO" ]; then
+        _upd_canal=$(sed -n 's/^canal=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        _upd_inst=$(sed -n 's/^instalada=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        _upd_disp=$(sed -n 's/^disponivel=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        _upd_versao=$(sed -n 's/^versao=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        _upd_baixado=$(sed -n 's/^baixado=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        _upd_quando=$(sed -n 's/^ultima_verificacao=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        if [ "$_upd_disp" = "1" ]; then
+            if [ "$_upd_baixado" = "1" ]; then
+                pass "atualizacao disponivel: ${_upd_versao:-?} (canal ${_upd_canal:-?}) — baixada, aguardando confirmacao (giochi-update --instalar)"
+            else
+                pass "atualizacao disponivel: ${_upd_versao:-?} (canal ${_upd_canal:-?}) — ainda nao baixada"
+            fi
+        else
+            _sufixo=""
+            [ -n "$_upd_quando" ] && _sufixo=", consulta $_upd_quando"
+            pass "sistema em dia (canal ${_upd_canal:-?}, instalada ${_upd_inst:-desconhecida}${_sufixo})"
+        fi
+    else
+        say "        ainda nao consultado (sem $UPD_ESTADO) — S55update roda no boot se houver internet"
+    fi
+else
+    skip "sem giochi-update (imagem anterior ao suporte a atualizacao)"
+fi
+
 # ── resumo ───────────────────────────────────────────────────
 say ""
 say "════════════════════════════════════════"

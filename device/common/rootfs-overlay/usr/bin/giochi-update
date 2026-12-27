@@ -1,0 +1,973 @@
+#!/bin/sh
+# giochi-system:help:begin
+# giochi-update — baixa e instala a próxima imagem do sistema
+#
+# Uso:
+#   giochi-update                     estado (não usa a rede)
+#   giochi-update --check [--json]    consulta o canal; diz se há versão nova
+#   giochi-update --baixar            baixa e confere a imagem do último --check
+#   giochi-update --instalar          grava a imagem no cartão e reinicia
+#   giochi-update --auto              --check + --baixar, silencioso (boot/rede)
+#   giochi-update --canal giochi-os|giochi-system
+#   giochi-update --limpar            apaga a imagem baixada e o pendente
+#
+# Canais:
+#   giochi-os      padrão — release do Giochi os (tag vX.Y.Z, release.json)
+#   giochi-system  imagens deste repositório (tag móvel `imagens`, estável)
+#
+# O sistema verifica e baixa sozinho; --instalar (ou a confirmação no
+# launcher) é o único caminho que grava no cartão e reinicia. A partição de
+# dados (/user) e a tabela de partições NÃO são tocadas.
+# giochi-system:help:end
+#
+# ## Como a atualização é aplicada sem apagar /user
+#
+# O aparelho não tem A/B nem initramfs. O cartão tem três partições:
+#
+#   setor 64..     bootloader (idbloader + U-Boot)
+#   64 MiB   p1    FAT32 256 MiB  GIOCHI_BOOT  (Image, DTB, extlinux, boot.scr)
+#   320 MiB  p2    ext4 1024 MiB  GIOCHI       (rootfs — montado em /)
+#   1344 MiB p3    exFAT o resto  GIOCHI_USER  (dados — montado em /user)
+#
+# A imagem da release (GIOCHI-OS `.img.xz` ou GIOCHI-SYSTEM `.img.gz`) tem as
+# mesmas p1/p2 nos mesmos offsets. O que este script faz é copiar o trecho
+# contínuo [32 KiB, início da p3) da imagem para o MESMO offset do cartão:
+#
+#   - o primeiro bloco de 32 KiB (MBR + tabela de partições) fica intacto, então
+#     a p3 continua com o tamanho crescido que ela tem no cartão;
+#   - a p3 (dados do usuário) não é tocada;
+#   - p1 (FAT: Image, DTB, extlinux.conf, boot.scr) e p2 (rootfs ext4) são
+#     substituídos juntos — sem misturar kernel antigo com rootfs novo;
+#   - o firmware do U-Boot é atualizado junto (região depois do setor 64).
+#
+# Antes de escrever, a imagem é conferida (sha256 do arquivo ou do conteúdo
+# descomprimido, conforme o canal) e o MBR da imagem tem de casar com o do
+# cartão (mesmo layout de p1/p2/p3, mesma assinatura de disco). Divergência =
+# recusa, porque atualizar sobre layout diferente destruiria a p3.
+#
+# Para gravar p2 com segurança, `/` é remontado somente-leitura e `/boot` é
+# desmontado antes; depois da gravação o aparelho reinicia direto (`reboot -f`).
+# O que NÃO existe hoje: A/B, rollback e assinatura criptográfica do manifesto
+# (a integridade é o sha256 publicado no mesmo release, por HTTPS). Queda de
+# energia no meio da gravação (~1–2 min) exige regravar o cartão pelo PC.
+
+set -u
+
+BUILD_INFO="${GIOCHI_BUILD_INFO:-/etc/giochi/build-info.txt}"
+OS_VERSION_FILE="${GIOCHI_OS_VERSION_FILE:-/etc/giochi/os-version}"
+CANAL_SISTEMA="${GIOCHI_UPDATE_CANAL_SISTEMA:-/etc/giochi/atualizacao.canal}"
+HWCLOCK_INIT="${GIOCHI_HWCLOCK_INIT:-/etc/init.d/S50hwclock}"
+PROBE_URL="${GIOCHI_PROBE_URL:-https://api.github.com/zen}"
+URL_OS="${GIOCHI_UPDATE_URL_OS:-https://github.com/xtrempkch-droid/GIOCHI-OS/releases/latest/download}"
+URL_SYSTEM="${GIOCHI_UPDATE_URL_SYSTEM:-https://github.com/xtrempkch-droid/GIOCHI-SYSTEM/releases/download/imagens}"
+DISCO_TESTE="${GIOCHI_UPDATE_DISCO:-}"
+
+if [ -n "${GIOCHI_UPDATE_DIR:-}" ]; then
+    CAIXA="$GIOCHI_UPDATE_DIR"
+elif [ -d /user ]; then
+    CAIXA=/user/.giochi/update
+else
+    # Sem a partição de dados montada o estado não sobrevive ao reboot, mas o
+    # comando continua funcionando (imagem antiga, cartão sem p3, teste no PC).
+    CAIXA=/run/giochi/update
+fi
+ESTADO="$CAIXA/estado"
+CANAL_USUARIO="$CAIXA/canal"
+
+erro() { echo "giochi-update: $*" >&2; }
+aviso() { echo "giochi-update: $*" >&2; }
+
+ler_campo() {
+    # ler_campo <arquivo> <chave> — valor de uma linha `chave=valor`
+    [ -r "$1" ] || return 0
+    sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'
+}
+
+DEVICE="${GIOCHI_UPDATE_DEVICE:-$(ler_campo "$BUILD_INFO" device)}"
+
+# ── estado persistente (p3: sobrevive à atualização) ───────────────────────
+estado_get() {
+    [ -r "$ESTADO" ] || return 0
+    sed -n "s/^$1=//p" "$ESTADO" 2>/dev/null | head -n 1 | tr -d '\r'
+}
+
+estado_set() {
+    _k="$1"
+    _v="$2"
+    mkdir -p "$CAIXA" 2>/dev/null || return 1
+    _tmp="$CAIXA/.estado.$$"
+    if [ -r "$ESTADO" ]; then
+        grep -v "^${_k}=" "$ESTADO" >"$_tmp" 2>/dev/null || true
+    else
+        : >"$_tmp"
+    fi
+    if [ -n "$_v" ]; then
+        printf '%s=%s\n' "$_k" "$_v" >>"$_tmp"
+    fi
+    mv -f "$_tmp" "$ESTADO" 2>/dev/null
+}
+
+esquecer_download() {
+    _arq="$(estado_get arquivo)"
+    if [ -n "$_arq" ] && [ -f "$_arq" ]; then
+        rm -f "$_arq" 2>/dev/null || true
+    fi
+    rm -f "$CAIXA"/*.parcial 2>/dev/null || true
+    estado_set arquivo ""
+    estado_set baixado ""
+}
+
+# ── canal ────────────────────────────────────────────────────────────────────
+ler_canal_arquivo() {
+    [ -r "$1" ] || return 0
+    head -n 1 "$1" 2>/dev/null | tr -d ' \r\n'
+}
+
+canal_atual() {
+    if [ -n "${CANAL_OPCAO:-}" ]; then
+        printf '%s' "$CANAL_OPCAO"
+        return 0
+    fi
+    if [ -n "${GIOCHI_UPDATE_CANAL:-}" ]; then
+        printf '%s' "$GIOCHI_UPDATE_CANAL"
+        return 0
+    fi
+    _c="$(ler_canal_arquivo "$CANAL_USUARIO")"
+    if [ -z "$_c" ]; then
+        _c="$(ler_canal_arquivo "$CANAL_SISTEMA")"
+    fi
+    [ -n "$_c" ] || _c=giochi-os
+    printf '%s' "$_c"
+}
+
+# ── rede e relógio ───────────────────────────────────────────────────────────
+piso_ano() {
+    _b="$(ler_campo "$BUILD_INFO" built_at_utc)"
+    _a="${_b%%-*}"
+    case "$_a" in
+        [0-9][0-9][0-9][0-9]) printf '%s' "$_a" ;;
+        *) printf '2024' ;;
+    esac
+}
+
+ano_ok() {
+    _ano="$(date +%Y 2>/dev/null)"
+    case "$_ano" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_ano" -ge "$(piso_ano)" ]
+}
+
+garantir_relogio() {
+    # HTTPS falha com CERTIFICATE_VERIFY_FAILED quando o ano está antes do
+    # certificado (§12.80). O S50hwclock usa NTP (UDP), que funciona com a hora
+    # errada — é a única forma de consertar antes de falar HTTPS.
+    ano_ok && return 0
+    [ -x "$HWCLOCK_INIT" ] || return 0
+    "$HWCLOCK_INIT" start >/dev/null 2>&1 || true
+    ano_ok
+}
+
+tem_internet() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 5 -o /dev/null "$PROBE_URL" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        wget -q -T 5 -O /dev/null "$PROBE_URL" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    return 1
+}
+
+baixar_para() {
+    _url="$1"
+    _dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 15 --retry 2 -o "$_dest" "$_url" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        wget -q -T 30 -O "$_dest" "$_url" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    return 1
+}
+
+descomprimir_cat() {
+    # descomprimir_cat <arquivo> [formato]
+    #
+    # O formato pode vir explícito (`xz`/`gz`): o arquivo em download chama-se
+    # `<imagem>.parcial`, então a extensão não dá para ser a única fonte — o
+    # `.parcial` de um `.img.gz` faria o script hashear o GZIP em vez do
+    # conteúdo (medido: o sha do canal GIOCHI-SYSTEM nunca conferia).
+    _arq="$1"
+    _fmt="${2:-}"
+    if [ -z "$_fmt" ]; then
+        case "$_arq" in
+            *.xz) _fmt=xz ;;
+            *.gz) _fmt=gz ;;
+            *) _fmt=cat ;;
+        esac
+    fi
+    case "$_fmt" in
+        xz)
+            if command -v xzcat >/dev/null 2>&1; then xzcat "$_arq"; return $?; fi
+            if command -v unxz >/dev/null 2>&1; then unxz -c "$_arq"; return $?; fi
+            return 1
+            ;;
+        gz)
+            if command -v zcat >/dev/null 2>&1; then zcat "$_arq"; return $?; fi
+            if command -v gzip >/dev/null 2>&1; then gzip -dc "$_arq"; return $?; fi
+            return 1
+            ;;
+        *)
+            cat "$_arq"
+            ;;
+    esac
+}
+
+# Formato de compressão pelo nome da imagem da release (comprimido ou não).
+formato_da_imagem() {
+    case "$1" in
+        *.xz) printf 'xz' ;;
+        *.gz) printf 'gz' ;;
+        *) printf 'cat' ;;
+    esac
+}
+
+# ── leitura do release.json do Giochi os ────────────────────────────────────
+# O JSON é o pretty-print do `release.json` (schemaVersion 2). O campo é
+# procurado DENTRO do objeto `system`, porque `version` também aparece em
+# `apps.embedded[]` — e o primeiro que casa é o do sistema, que vem antes.
+json_system_campo() {
+    _arq="$1"
+    _chave="$2"
+    awk -v k="\"$_chave\":" '
+        !dentro && index($0, "\"system\"") && index($0, "{") { dentro = 1; next }
+        dentro && index($0, k) {
+            linha = $0
+            sub(/^[^:]*:[[:space:]]*/, "", linha)
+            sub(/,[[:space:]]*$/, "", linha)
+            sub(/^[[:space:]]*"/, "", linha)
+            sub(/"[[:space:]]*$/, "", linha)
+            print linha
+            exit
+        }' "$_arq" 2>/dev/null
+}
+
+# ── versão instalada ─────────────────────────────────────────────────────────
+versao_instalada_os() {
+    # O estado vem primeiro: depois de --instalar (antes do reboot) ele já diz
+    # a versão nova, enquanto o /etc/giochi/os-version do rootfs em execução
+    # ainda é o antigo. Sem estado (imagem recém-gravada), vale o arquivo que o
+    # Giochi os colocar na imagem.
+    _v="$(estado_get versao_instalada)"
+    if [ -z "$_v" ] && [ -r "$OS_VERSION_FILE" ]; then
+        _v="$(head -n 1 "$OS_VERSION_FILE" 2>/dev/null | tr -d ' \r\n')"
+    fi
+    case "$_v" in
+        version=*) _v="${_v#version=}" ;;
+    esac
+    case "$_v" in ''|*[!0-9.]*) _v="" ;; esac
+    printf '%s' "$_v"
+}
+
+# versao_maior A B → 0 se A > B (numérico por componente, 0.1.10 > 0.1.9)
+versao_maior() {
+    awk -v a="$1" -v b="$2" '
+        BEGIN {
+            na = split(a, A, ".")
+            nb = split(b, B, ".")
+            n = (na > nb ? na : nb)
+            for (i = 1; i <= n; i++) {
+                x = (i <= na ? A[i] + 0 : 0)
+                y = (i <= nb ? B[i] + 0 : 0)
+                if (x > y) exit 0
+                if (x < y) exit 1
+            }
+            exit 1
+        }'
+}
+
+# ── espaço ───────────────────────────────────────────────────────────────────
+checar_espaco() {
+    _precisa="$1"
+    _livre="$(df -k "$CAIXA" 2>/dev/null | awk 'NR == 2 { print $4; exit }')"
+    case "$_livre" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$_livre" -lt "$_precisa" ]; then
+        erro "espaço insuficiente em $CAIXA: livre ${_livre} KiB, preciso ${_precisa} KiB"
+        return 1
+    fi
+    return 0
+}
+
+# ── consulta ─────────────────────────────────────────────────────────────────
+# Variáveis preenchidas por _check_os / _check_system (o script roda em um
+# shell só; funções comuns compartilham o estado).
+INSTALADA=""
+DISPONIVEL=0
+VERSAO=""
+COMMIT_REMOTO=""
+TAMANHO=""
+IMAGE_NOME=""
+IMAGE_SHA=""
+HASH_TIPO=""
+
+_check_os() {
+    _json="$CAIXA/.release.$$"
+    _url="$URL_OS/$DEVICE-release.json"
+    if ! baixar_para "$_url" "$_json"; then
+        rm -f "$_json" 2>/dev/null || true
+        erro "não consegui baixar $DEVICE-release.json de $URL_OS"
+        return 1
+    fi
+    _versao="$(json_system_campo "$_json" version | tr -d ' \r\n')"
+    _nome="$(json_system_campo "$_json" image | tr -d ' \r\n')"
+    _sha="$(json_system_campo "$_json" imageSha256 | tr -d ' \r\n' | tr 'A-F' 'a-f')"
+    _tam="$(json_system_campo "$_json" sizeBytes | tr -d ' \r\n')"
+    rm -f "$_json" 2>/dev/null || true
+
+    case "$_versao" in ''|*[!0-9.]*) erro "release.json sem system.version válido ('$_versao')"; return 1 ;; esac
+    case "$_nome" in ''|*/*|*..*) erro "release.json com system.image inválido ('$_nome')"; return 1 ;; esac
+    case "$_sha" in ''|*[!0-9a-f]*) erro "release.json com system.imageSha256 inválido"; return 1 ;; esac
+    [ "${#_sha}" -eq 64 ] || { erro "system.imageSha256 com tamanho errado"; return 1; }
+    case "$_tam" in ''|*[!0-9]*) _tam="" ;; esac
+
+    _inst="$(versao_instalada_os)"
+    if [ -z "$_inst" ]; then
+        _disp=1
+    elif [ "$_inst" = "$_versao" ]; then
+        _disp=0
+    elif versao_maior "$_versao" "$_inst"; then
+        _disp=1
+    else
+        _disp=0
+    fi
+
+    INSTALADA="${_inst:-desconhecida}"
+    DISPONIVEL="$_disp"
+    VERSAO="$_versao"
+    COMMIT_REMOTO=""
+    TAMANHO="$_tam"
+    IMAGE_NOME="$_nome"
+    IMAGE_SHA="$_sha"
+    HASH_TIPO="comprimido"
+    return 0
+}
+
+_check_system() {
+    _bi="$CAIXA/.remoto-build-info.$$"
+    _url="$URL_SYSTEM/giochi-system-$DEVICE-build-info.txt"
+    if ! baixar_para "$_url" "$_bi"; then
+        rm -f "$_bi" 2>/dev/null || true
+        erro "não consegui baixar o build-info remoto de $URL_SYSTEM"
+        return 1
+    fi
+    _rc="$(ler_campo "$_bi" commit | tr -d ' \r\n' | tr 'A-F' 'a-f')"
+    _rb="$(ler_campo "$_bi" built_at_utc | tr -d ' \r\n')"
+    rm -f "$_bi" 2>/dev/null || true
+    case "$_rc" in ''|*[!0-9a-f]*) erro "build-info remoto sem commit válido"; return 1 ;; esac
+
+    _local="$(ler_campo "$BUILD_INFO" commit | tr -d ' \r\n' | tr 'A-F' 'a-f')"
+    [ -n "$_local" ] || { erro "build-info local sem commit= ($BUILD_INFO)"; return 1; }
+
+    _sha_file="$CAIXA/.sd.sha256.$$"
+    _sha_url="$URL_SYSTEM/giochi-system-$DEVICE-sd.img.sha256"
+    if ! baixar_para "$_sha_url" "$_sha_file"; then
+        rm -f "$_sha_file" 2>/dev/null || true
+        erro "não consegui baixar o sha256 da imagem de $URL_SYSTEM"
+        return 1
+    fi
+    _sha="$(awk 'NF >= 1 { print $1; exit }' "$_sha_file" 2>/dev/null | tr -d ' \r\n' | tr 'A-F' 'a-f')"
+    rm -f "$_sha_file" 2>/dev/null || true
+    case "$_sha" in ''|*[!0-9a-f]*) erro "sha256 remoto inválido em $_sha_url"; return 1 ;; esac
+    [ "${#_sha}" -eq 64 ] || { erro "sha256 remoto com tamanho errado"; return 1; }
+
+    _disp=0
+    [ "$_rc" = "$_local" ] || _disp=1
+    INSTALADA="$(printf '%s' "$_local" | cut -c1-8)"
+    DISPONIVEL="$_disp"
+    if [ -n "$_rb" ]; then
+        VERSAO="$_rb"
+    else
+        VERSAO="$(printf '%s' "$_rc" | cut -c1-8)"
+    fi
+    COMMIT_REMOTO="$_rc"
+    TAMANHO=""
+    IMAGE_NOME="giochi-system-$DEVICE-sd.img.gz"
+    IMAGE_SHA="$_sha"
+    HASH_TIPO="descomprimido"
+    return 0
+}
+
+baixar_imagem() {
+    _nome="$(estado_get image_nome)"
+    _sha="$(estado_get image_sha256)"
+    _tipo="$(estado_get hash_tipo)"
+    _canal="$(estado_get canal)"
+    case "$_nome" in ''|*/*|*..*) erro "nome de imagem inválido no estado ('$_nome')"; return 1 ;; esac
+    case "$_canal" in
+        giochi-os) _base="$URL_OS" ;;
+        giochi-system) _base="$URL_SYSTEM" ;;
+        *) erro "canal inválido no estado ('$_canal')"; return 1 ;;
+    esac
+    [ -n "$_sha" ] || { erro "estado sem sha256 — rode --check"; return 1; }
+    mkdir -p "$CAIXA" 2>/dev/null || { erro "não consigo criar $CAIXA"; return 1; }
+
+    _arq="$CAIXA/$_nome"
+    _parcial="$_arq.parcial"
+    _fmt="$(formato_da_imagem "$_nome")"
+    _tam="$(estado_get tamanho)"
+    case "$_tam" in
+        ''|*[!0-9]*) _precisa=$(( 300 * 1024 )) ;;
+        *) _precisa=$(( _tam / 1024 + 32 * 1024 )) ;;
+    esac
+    checar_espaco "$_precisa" || return 1
+
+    _url="$_base/$_nome"
+    # Progresso no stderr: com --json o stdout tem de continuar sendo só o JSON.
+    echo "baixando $_nome..." >&2
+    if ! baixar_para "$_url" "$_parcial"; then
+        rm -f "$_parcial" 2>/dev/null || true
+        erro "não consegui baixar $_url"
+        return 1
+    fi
+
+    case "$_tipo" in
+        comprimido)
+            _obs="$(sha256sum "$_parcial" 2>/dev/null | awk '{ print $1 }' | tr 'A-F' 'a-f')"
+            ;;
+        descomprimido)
+            _obs="$(descomprimir_cat "$_parcial" "$_fmt" 2>/dev/null | sha256sum 2>/dev/null | awk '{ print $1 }' | tr 'A-F' 'a-f')"
+            ;;
+        *)
+            rm -f "$_parcial" 2>/dev/null || true
+            erro "hash_tipo desconhecido no estado ('$_tipo')"
+            return 1
+            ;;
+    esac
+    if [ "$_obs" != "$_sha" ]; then
+        rm -f "$_parcial" 2>/dev/null || true
+        erro "sha256 não confere (esperado ${_sha}, obtido ${_obs:-vazio}) — arquivo descartado"
+        return 1
+    fi
+    mv -f "$_parcial" "$_arq" 2>/dev/null || { erro "não consegui mover para $_arq"; return 1; }
+    estado_set baixado 1
+    estado_set arquivo "$_arq"
+    echo "imagem baixada e conferida: $_arq" >&2
+    return 0
+}
+
+_json_str() {
+    printf '%s' "${1:-}" | tr -d '"\\' | tr '\n' ' '
+}
+
+_saida_check() {
+    _baixado=0
+    _arq="$(estado_get arquivo)"
+    if [ "$(estado_get baixado)" = "1" ] && [ -n "$_arq" ] && [ -f "$_arq" ]; then
+        _baixado=1
+    fi
+    if [ "${JSON:-0}" = "1" ]; then
+        _bd=false; [ "$DISPONIVEL" = "1" ] && _bd=true
+        _bb=false; [ "$_baixado" = "1" ] && _bb=true
+        printf '{"ok":true,"canal":"%s","instalada":"%s","disponivel":%s,"versao":"%s","commit":"%s","tamanho_bytes":%s,"baixado":%s,"arquivo":"%s"}\n' \
+            "$(_json_str "$(canal_atual)")" \
+            "$(_json_str "$INSTALADA")" \
+            "$_bd" \
+            "$(_json_str "$VERSAO")" \
+            "$(_json_str "$COMMIT_REMOTO")" \
+            "${TAMANHO:-0}" \
+            "$_bb" \
+            "$(_json_str "$_arq")"
+        return 0
+    fi
+    if [ "$DISPONIVEL" = "1" ]; then
+        if [ "$INSTALADA" = "desconhecida" ]; then
+            echo "atualizacao disponivel: $VERSAO (instalada: desconhecida) [canal $(canal_atual)]"
+            echo "  a versao instalada nao e conhecida (sem /etc/giochi/os-version nem registro de atualizacao)"
+        else
+            echo "atualizacao disponivel: $VERSAO (instalada: $INSTALADA) [canal $(canal_atual)]"
+        fi
+        if [ "$_baixado" = "1" ]; then
+            echo "  imagem baixada e conferida: $_arq"
+            echo "  para instalar (confirme): giochi-update --instalar"
+        else
+            echo "  para baixar: giochi-update --baixar"
+        fi
+    else
+        if [ -n "$(estado_get ultima_verificacao)" ] || [ "$INSTALADA" != "desconhecida" ]; then
+            echo "em dia: $INSTALADA [canal $(canal_atual)]"
+        else
+            echo "em dia [canal $(canal_atual)]"
+        fi
+    fi
+}
+
+fazer_check() {
+    _canal="$(canal_atual)"
+    case "$_canal" in
+        giochi-os|giochi-system) ;;
+        *) erro "canal inválido: $_canal (use giochi-os ou giochi-system)"; return 1 ;;
+    esac
+    if [ -z "$DEVICE" ]; then
+        erro "não sei o id do aparelho (sem device= em $BUILD_INFO)"
+        return 1
+    fi
+    mkdir -p "$CAIXA" 2>/dev/null || { erro "não consigo criar $CAIXA"; return 1; }
+
+    garantir_relogio || true
+    if ! tem_internet; then
+        _erro=sem-internet
+        if ! ano_ok; then
+            _erro=relogio
+        fi
+        if [ "${JSON:-0}" = "1" ]; then
+            printf '{"ok":false,"erro":"%s","disponivel":false}\n' "$_erro"
+        elif [ "$_erro" = "relogio" ]; then
+            erro "relógio em $(date +%Y), antes do piso $(piso_ano) — o HTTPS falha com CERTIFICATE_VERIFY_FAILED (não é CA)"
+            erro "ligue a rede por giochi-net (o --usb/--wifi acerta a hora via NTP) e tente de novo"
+        else
+            erro "sem internet — use giochi-net --wifi ou giochi-net --usb"
+        fi
+        return 1
+    fi
+
+    case "$_canal" in
+        giochi-os) _check_os ;;
+        giochi-system) _check_system ;;
+    esac
+    if [ $? -ne 0 ]; then
+        if [ "${JSON:-0}" = "1" ]; then
+            printf '{"ok":false,"erro":"consulta","disponivel":false}\n'
+        fi
+        return 1
+    fi
+
+    # O download antigo só continua valendo se for da mesma imagem/canal.
+    _velho_canal="$(estado_get canal)"
+    _velho_nome="$(estado_get image_nome)"
+    _velho_sha="$(estado_get image_sha256)"
+    _velho_arq="$(estado_get arquivo)"
+    _manter=0
+    if [ "$DISPONIVEL" = "1" ] && [ "$_velho_canal" = "$_canal" ] && \
+       [ "$_velho_nome" = "$IMAGE_NOME" ] && [ "$_velho_sha" = "$IMAGE_SHA" ] && \
+       [ -n "$_velho_arq" ] && [ -f "$_velho_arq" ]; then
+        _manter=1
+    fi
+    if [ "$_manter" = 0 ]; then
+        esquecer_download
+    fi
+
+    estado_set canal "$_canal"
+    estado_set ultima_verificacao "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)"
+    estado_set instalada "$INSTALADA"
+    estado_set disponivel "$DISPONIVEL"
+    estado_set versao "$VERSAO"
+    estado_set commit "$COMMIT_REMOTO"
+    estado_set tamanho "$TAMANHO"
+    estado_set image_nome "$IMAGE_NOME"
+    estado_set image_sha256 "$IMAGE_SHA"
+    estado_set hash_tipo "$HASH_TIPO"
+    if [ "$_manter" = 1 ]; then
+        estado_set baixado 1
+        estado_set arquivo "$_velho_arq"
+    else
+        estado_set baixado 0
+    fi
+
+    if [ "$DISPONIVEL" = "1" ] && [ "${BAIXAR_AUTO:-0}" = "1" ] && [ "$_manter" != 1 ]; then
+        if ! baixar_imagem; then
+            if [ "${JSON:-0}" = "1" ]; then
+                printf '{"ok":false,"erro":"download","disponivel":true,"versao":"%s"}\n' "$(_json_str "$VERSAO")"
+            fi
+            return 1
+        fi
+    fi
+
+    _saida_check
+    return 0
+}
+
+# ── gravação no cartão ───────────────────────────────────────────────────────
+# Lê os primeiros 512 bytes de um disco/imagem crua e imprime:
+#   id p1_start p1_num p2_start p2_num p3_start p3_num   (setores de 512 B)
+# Nada se não for MBR válido (assinatura 0x55AA nos bytes 510-511).
+mbr_campos() {
+    dd if="$1" bs=512 count=1 2>/dev/null | od -An -tu1 -v | awk '
+        { for (i = 1; i <= NF; i++) b[n++] = $i }
+        function u32(o) { return b[o] + b[o+1] * 256 + b[o+2] * 65536 + b[o+3] * 16777216 }
+        END {
+            if (n < 512 || b[510] != 85 || b[511] != 170) exit 1
+            printf "%.0f %.0f %.0f %.0f %.0f %.0f %.0f\n", \
+                u32(440), u32(454), u32(458), u32(470), u32(474), u32(486), u32(490)
+        }'
+}
+
+mbr_da_imagem() {
+    _tmp="$CAIXA/.mbr-img.$$"
+    # `iflag=fullblock`: a saída do descompressor é um PIPE, e um read() curto
+    # (menos de 512 B) contaria como o bloco único do `count=1` sem fullblock.
+    { descomprimir_cat "$1" 2>/dev/null || true; } | dd of="$_tmp" bs=512 count=1 iflag=fullblock 2>/dev/null
+    _tam="$(wc -c <"$_tmp" 2>/dev/null | tr -d ' ')"
+    if [ "$_tam" != "512" ]; then
+        rm -f "$_tmp" 2>/dev/null || true
+        return 1
+    fi
+    mbr_campos "$_tmp"
+    _rc=$?
+    rm -f "$_tmp" 2>/dev/null || true
+    return "$_rc"
+}
+
+descobrir_disco() {
+    _mm="$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)"
+    [ -n "$_mm" ] || return 1
+    _alvo="$(readlink -f "/sys/dev/block/$_mm" 2>/dev/null)"
+    _nome="$(basename "$_alvo")"
+    case "$_nome" in
+        mmcblk*p[0-9]*) printf '/dev/%s\n' "${_nome%p*}" ;;
+        mmcblk[0-9]*)   printf '/dev/%s\n' "$_nome" ;;
+        sd[a-z][0-9]*)  printf '/dev/%s\n' "${_nome%[0-9]}" ;;
+        vd[a-z][0-9]*)  printf '/dev/%s\n' "${_nome%[0-9]}" ;;
+        nvme*n*p[0-9]*) printf '/dev/%s\n' "${_nome%p*}" ;;
+        *) return 1 ;;
+    esac
+}
+
+aplicar_imagem() {
+    _img="$1"
+    if [ "$(estado_get baixado)" != "1" ] || [ ! -f "$_img" ]; then
+        erro "imagem baixada ausente: $_img"
+        return 1
+    fi
+
+    _disco="$DISCO_TESTE"
+    if [ -z "$_disco" ]; then
+        _disco="$(descobrir_disco)" || {
+            erro "não consegui descobrir o cartão do sistema por /proc/self/mountinfo"
+            return 1
+        }
+        [ -b "$_disco" ] || { erro "destino não é um dispositivo de bloco: $_disco"; return 1; }
+    else
+        [ -b "$_disco" ] || [ -f "$_disco" ] || { erro "disco de teste inexistente: $_disco"; return 1; }
+    fi
+
+    _mbr="$(mbr_campos "$_disco")" || {
+        erro "$_disco não tem MBR legível (não é o cartão deste sistema?) — nada foi gravado"
+        return 1
+    }
+    set -- $_mbr
+    _did="$1"; _p1s="$2"; _p1n="$3"; _p2s="$4"; _p2n="$5"; _p3s="$6"; _p3n="$7"
+
+    if [ "$_p1n" -le 0 ] || [ "$_p2n" -le 0 ] || [ "$_p3n" -le 0 ] || \
+       [ "$_p1s" -lt 64 ] || [ $((_p1s % 64)) -ne 0 ] || [ $((_p3s % 64)) -ne 0 ] || \
+       [ "$_p2s" -ne $((_p1s + _p1n)) ] || [ "$_p3s" -ne $((_p2s + _p2n)) ]; then
+        erro "layout de partições inesperado em $_disco ($_mbr) — nada foi gravado"
+        return 1
+    fi
+
+    _imbr="$(mbr_da_imagem "$_img")" || {
+        erro "a imagem não tem MBR válido (arquivo corrompido ou não é imagem de cartão?)"
+        return 1
+    }
+    set -- $_imbr
+    _iid="$1"; _ip1s="$2"; _ip1n="$3"; _ip2s="$4"; _ip2n="$5"; _ip3s="$6"; _ip3n="$7"
+    if [ "$_iid" != "$_did" ] || [ "$_ip1s" != "$_p1s" ] || [ "$_ip1n" != "$_p1n" ] || \
+       [ "$_ip2s" != "$_p2s" ] || [ "$_ip2n" != "$_p2n" ] || [ "$_ip3s" != "$_p3s" ]; then
+        erro "o layout da imagem não é o do cartão — atualizar destruiria a partição de dados."
+        erro "  cartão: $_mbr"
+        erro "  imagem: $_imbr"
+        erro "Grave a imagem nova pelo PC (o conteúdo de /user precisa ser salvo antes)."
+        return 1
+    fi
+
+    # Região contínua copiada: do setor 64 (32 KiB) até o início da p3.
+    # O primeiro bloco de 32 KiB (MBR + tabela) fica intacto: preserva p3
+    # crescido. O bloco é 32 KiB porque 64 setores = 64 * 512 = 32768.
+    _bloco=32768
+    _inicio=32768
+    _count=$(( (_p3s * 512 - _inicio) / _bloco ))
+    if [ "$_count" -le 0 ]; then
+        erro "geometria inválida (nada a gravar)"
+        return 1
+    fi
+
+    sync 2>/dev/null || true
+    if mountpoint -q /boot 2>/dev/null; then
+        if ! umount /boot 2>/dev/null; then
+            erro "não consegui desmontar /boot — feche o que usa /boot e tente de novo (nada foi gravado)"
+            return 1
+        fi
+    fi
+    if ! mount -o remount,ro / 2>/dev/null; then
+        erro "não consegui remontar / em somente leitura — nada foi gravado"
+        return 1
+    fi
+
+    _status="$CAIXA/.desc.$$"
+    _err="$CAIXA/.dd.$$"
+    rm -f "$_status" "$_err" 2>/dev/null || true
+    {
+        descomprimir_cat "$_img" 2>/dev/null
+        echo "$?" >"$_status"
+    } | dd of="$_disco" bs="$_bloco" skip=1 seek=1 count="$_count" iflag=fullblock conv=notrunc 2>"$_err"
+    _rc_dd=$?
+    _rc_desc="$(cat "$_status" 2>/dev/null)"
+    if [ "$_rc_dd" != "0" ] || [ "$_rc_desc" != "0" ]; then
+        erro "falha ao gravar a imagem (dd=$_rc_dd, descompressão=${_rc_desc:-?}): $(head -n 2 "$_err" 2>/dev/null | tr '\n' ' ')"
+        erro "o cartão pode estar inconsistente — regrave pelo PC"
+        rm -f "$_status" "$_err" 2>/dev/null || true
+        return 1
+    fi
+    rm -f "$_status" "$_err" 2>/dev/null || true
+    sync 2>/dev/null || true
+
+    _canal="$(estado_get canal)"
+    _nova="$(estado_get versao)"
+    estado_set disponivel 0
+    estado_set baixado 0
+    estado_set arquivo ""
+    estado_set instalado_em "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)"
+    if [ "$_canal" = "giochi-os" ] && [ -n "$_nova" ]; then
+        estado_set versao_instalada "$_nova"
+    fi
+    rm -f "$_img" "$_img.parcial" 2>/dev/null || true
+    echo "giochi-update: imagem gravada em $_disco — reiniciando para o sistema novo"
+    reboot -f 2>/dev/null || reboot 2>/dev/null || {
+        erro "gravação concluída, mas o reboot falhou — desligue e ligue o aparelho"
+        return 1
+    }
+    return 0
+}
+
+instalar_cmd() {
+    _arq="$(estado_get arquivo)"
+    if [ "$(estado_get baixado)" != "1" ] || [ -z "$_arq" ] || [ ! -f "$_arq" ]; then
+        aviso "nenhuma imagem baixada — consultando o canal e baixando..."
+        BAIXAR_AUTO=1
+        fazer_check || return 1
+        _arq="$(estado_get arquivo)"
+    fi
+    if [ "$(estado_get disponivel)" != "1" ] || [ -z "$_arq" ] || [ ! -f "$_arq" ]; then
+        aviso "nada para instalar"
+        return 1
+    fi
+
+    # Confere o hash de novo: o arquivo pode ter sido alterado desde o download.
+    _tipo="$(estado_get hash_tipo)"
+    _sha="$(estado_get image_sha256)"
+    case "$_tipo" in
+        comprimido)
+            _obs="$(sha256sum "$_arq" 2>/dev/null | awk '{ print $1 }' | tr 'A-F' 'a-f')"
+            ;;
+        descomprimido)
+            _obs="$(descomprimir_cat "$_arq" 2>/dev/null | sha256sum 2>/dev/null | awk '{ print $1 }' | tr 'A-F' 'a-f')"
+            ;;
+        *)
+            erro "hash_tipo desconhecido no estado ('$_tipo')"
+            return 1
+            ;;
+    esac
+    if [ "$_obs" != "$_sha" ]; then
+        erro "sha256 da imagem baixada não confere — rode --baixar de novo"
+        return 1
+    fi
+
+    aplicar_imagem "$_arq"
+}
+
+# ── comandos ─────────────────────────────────────────────────────────────────
+mostrar_status() {
+    _canal="$(canal_atual)"
+    case "$_canal" in
+        giochi-os)
+            _inst="$(versao_instalada_os)"
+            [ -n "$_inst" ] || _inst="desconhecida"
+            ;;
+        giochi-system)
+            _inst="$(ler_campo "$BUILD_INFO" commit | tr -d ' \r\n' | cut -c1-8)"
+            [ -n "$_inst" ] || _inst="desconhecida"
+            ;;
+        *)
+            _inst="desconhecida"
+            ;;
+    esac
+    _disp="$(estado_get disponivel)"
+    _versao="$(estado_get versao)"
+    _verif="$(estado_get ultima_verificacao)"
+    _baixado="$(estado_get baixado)"
+    _arq="$(estado_get arquivo)"
+    _baixada=0
+    if [ "$_baixado" = "1" ] && [ -n "$_arq" ] && [ -f "$_arq" ]; then
+        _baixada=1
+    fi
+    if [ "$JSON" = "1" ]; then
+        _d=false; [ "$_disp" = "1" ] && _d=true
+        _b=false; [ "$_baixada" = "1" ] && _b=true
+        printf '{"ok":true,"canal":"%s","instalada":"%s","disponivel":%s,"versao":"%s","baixado":%s,"arquivo":"%s","ultima_verificacao":"%s"}\n' \
+            "$(_json_str "$_canal")" "$(_json_str "$_inst")" "$_d" "$(_json_str "$_versao")" \
+            "$_b" "$(_json_str "$_arq")" "$(_json_str "$_verif")"
+        return 0
+    fi
+    echo "canal:       $_canal"
+    echo "instalada:   $_inst"
+    if [ "$_disp" = "1" ]; then
+        echo "disponivel:  $_versao"
+    elif [ -n "$_verif" ]; then
+        echo "disponivel:  nao (ultima consulta: $_verif)"
+    else
+        echo "disponivel:  nao consultado ainda"
+    fi
+    if [ "$_baixada" = "1" ]; then
+        echo "baixada:     $_arq"
+        echo "instalar:    giochi-update --instalar   (confirme: reinicia o aparelho)"
+    fi
+    if [ -n "$_verif" ]; then
+        echo "consulta:    $_verif"
+    fi
+}
+
+limpar_cmd() {
+    esquecer_download
+    estado_set disponivel ""
+    estado_set versao ""
+    estado_set commit ""
+    estado_set tamanho ""
+    estado_set image_nome ""
+    estado_set image_sha256 ""
+    estado_set hash_tipo ""
+    echo "imagem baixada e estado pendente removidos (versao instalada preservada)"
+}
+
+auto_cmd() {
+    mkdir -p "$CAIXA" 2>/dev/null || return 0
+    _lock="$CAIXA/.lock"
+    if ! mkdir "$_lock" 2>/dev/null; then
+        _dono="$(cat "$_lock/pid" 2>/dev/null)"
+        if [ -n "$_dono" ] && kill -0 "$_dono" 2>/dev/null; then
+            return 0
+        fi
+        rm -rf "$_lock" 2>/dev/null || true
+        mkdir "$_lock" 2>/dev/null || return 0
+    fi
+    echo $$ >"$_lock/pid" 2>/dev/null || true
+
+    {
+        echo "== $(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) =="
+        garantir_relogio || true
+        if tem_internet; then
+            BAIXAR_AUTO=1
+            if fazer_check; then
+                echo "resultado: disponivel=$(estado_get disponivel) baixado=$(estado_get baixado) versao=$(estado_get versao)"
+            else
+                echo "verificação falhou"
+            fi
+        else
+            echo "sem internet — nada a fazer (use giochi-net --wifi ou --usb)"
+        fi
+    } >"$CAIXA/auto.log" 2>&1
+    rm -rf "$_lock" 2>/dev/null || true
+    return 0
+}
+
+# ── argumentos ───────────────────────────────────────────────────────────────
+ACAO=""
+ACAO_EXPLICITA=0
+CANAL_OPCAO=""
+PEDIU_CANAL=0
+JSON=0
+BAIXAR_AUTO=0
+FAZ_CHECK=0
+FAZ_BAIXAR=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --check)     ACAO=check; ACAO_EXPLICITA=1; FAZ_CHECK=1 ;;
+        --baixar)    FAZ_BAIXAR=1; ACAO_EXPLICITA=1 ;;
+        --instalar)  ACAO=instalar; ACAO_EXPLICITA=1 ;;
+        --auto)      ACAO=auto; ACAO_EXPLICITA=1 ;;
+        --status)    ACAO=status; ACAO_EXPLICITA=1 ;;
+        --limpar)    ACAO=limpar; ACAO_EXPLICITA=1 ;;
+        --canal)
+            shift
+            if [ $# -eq 0 ]; then
+                erro "--canal precisa de valor (giochi-os ou giochi-system)"
+                exit 2
+            fi
+            case "$1" in
+                giochi-os|giochi-system) CANAL_OPCAO="$1"; PEDIU_CANAL=1 ;;
+                *) erro "canal inválido: $1 (use giochi-os ou giochi-system)"; exit 2 ;;
+            esac
+            ;;
+        --json)      JSON=1 ;;
+        --help|-h)
+            awk '/^# giochi-system:help:begin$/ { dentro = 1; next }
+                 /^# giochi-system:help:end$/   { exit }
+                 dentro                         { sub(/^# ?/, ""); print }' "$0"
+            exit 0
+            ;;
+        *)
+            erro "opção desconhecida: $1 (use --help)"
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [ "$PEDIU_CANAL" = "1" ]; then
+    mkdir -p "$CAIXA" 2>/dev/null || { erro "não consigo criar $CAIXA"; exit 1; }
+    printf '%s\n' "$CANAL_OPCAO" >"$CANAL_USUARIO" 2>/dev/null || {
+        erro "não consegui gravar $CANAL_USUARIO"
+        exit 1
+    }
+    if [ "$ACAO_EXPLICITA" = "0" ]; then
+        echo "canal de atualização: $CANAL_OPCAO"
+        exit 0
+    fi
+fi
+
+if [ -z "$ACAO" ]; then
+    if [ "$FAZ_BAIXAR" = "1" ]; then
+        ACAO=baixar
+    elif [ "$FAZ_CHECK" = "1" ]; then
+        ACAO=check
+    else
+        ACAO=status
+    fi
+fi
+
+case "$ACAO" in
+    check)
+        if [ "$FAZ_BAIXAR" = "1" ]; then BAIXAR_AUTO=1; fi
+        fazer_check
+        exit $?
+        ;;
+    baixar)
+        if [ "$(estado_get disponivel)" != "1" ]; then
+            aviso "nenhuma atualização conhecida — rode --check primeiro"
+            exit 1
+        fi
+        if [ "$(estado_get baixado)" = "1" ] && [ -n "$(estado_get arquivo)" ] && [ -f "$(estado_get arquivo)" ]; then
+            echo "já baixada: $(estado_get arquivo)"
+            exit 0
+        fi
+        baixar_imagem
+        exit $?
+        ;;
+    instalar)
+        instalar_cmd
+        exit $?
+        ;;
+    auto)
+        auto_cmd
+        exit $?
+        ;;
+    limpar)
+        limpar_cmd
+        exit $?
+        ;;
+    status)
+        mostrar_status
+        exit $?
+        ;;
+esac

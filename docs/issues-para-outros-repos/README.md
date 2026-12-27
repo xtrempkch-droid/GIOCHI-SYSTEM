@@ -46,6 +46,8 @@ porque é o que se usa para responder lá.
 
 | `GIOCHI-APP` | Compat X11/Wayland: o empacotador `.giochi` insere o wrapper `giochi-compat` | [`APP-compat-x11-wayland.md`](APP-compat-x11-wayland.md) | **`#15` aberta** — 26/12/2026, corpo conferido (3802 B, zero HTML) |
 | `GIOCHI-OS` | Pilha gráfica em dois níveis: o build estável continua na busca do Giochi os, o ALFA tem workflow próprio — e o `build-info` diz qual é qual | [`OS-imagens-alfa-e-build.md`](OS-imagens-alfa-e-build.md) | **`#7` aberta** — 27/12/2026, corpo conferido (5574 B, zero HTML) |
+| `GIOCHI-APP` | Atualização pelo aparelho: o `giochi-update` existe; o launcher chama `--check` e `--instalar` | [`APP-atualizacao-pelo-launcher.md`](APP-atualizacao-pelo-launcher.md) | **`#16` aberta** — 27/12/2026, corpo conferido (5938 chars, zero HTML) |
+| `GIOCHI-OS` | Gravar `/etc/giochi/os-version` na imagem para o `giochi-update` comparar `system.version` | [`OS-versao-na-imagem.md`](OS-versao-na-imagem.md) | **`#8` aberta** — 27/12/2026, corpo conferido (4275 chars, zero HTML) |
 
 ### As regras de engenharia (26/11/2026)
 

@@ -104,3 +104,4 @@ import "./openxcloud.test.mjs";
 import "./libmali.test.mjs";
 import "./opengl-probe.test.mjs";
 import "./compat.test.mjs";
+import "./update.test.mjs";

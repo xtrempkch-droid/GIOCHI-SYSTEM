@@ -56,12 +56,31 @@ Use **Settings → Secrets and variables → Actions**.
 
 ## Atualizações
 
-O Giochi System não possui um mecanismo de atualização OTA. Atualizações exigem reconstruir a imagem ou implementar um sistema de pacotes/atualização. Para produção, planeje:
+Desde 27/12/2026 o aparelho tem atualização (OTA) pelo próprio sistema —
+`giochi-update`, documentado em [`atualizacao.md`](atualizacao.md):
 
-- versionamento de imagens;
-- canais de release;
-- verificação de integridade;
-- processo de rollback;
+- o sistema verifica e baixa a imagem nova sozinho (no boot, pelo
+  `S55update`, e quando a internet sobe pelo `giochi-net`), sempre em segundo
+  plano e sem instalar;
+- **instalar só com confirmação** — `giochi-update --instalar` ou o launcher
+  (`GIOCHI-APP#16`);
+- a integridade é o `sha256` publicado no **mesmo release**, por HTTPS. **Não
+  há assinatura criptográfica do manifesto**: quem comprometer o repositório de
+  releases publica imagem e hash juntos (o verificador Ed25519 da loja é outra
+  chave, outra finalidade);
+- a gravação copia `[32 KiB, início da p3)` da imagem para o mesmo offset do
+  cartão: a tabela de partições (MBR) e `/user` são preservadas, e um layout
+  divergente é recusado antes de qualquer escrita;
+- **não há A/B nem rollback**: queda de energia durante a gravação (~1–2 min)
+  deixa o cartão para regravar pelo PC;
+- o canal é configurável; o padrão é a release do Giochi os (tag `vX.Y.Z`), e
+  `giochi-system` (página `imagens`, estável) é a alternativa. O ALFA
+  (`imagens-alfa`) não é um canal.
+
+Para produção, além do que já existe, planeje:
+
+- assinatura do manifesto/imagem (a decisão sobre a chave é do projeto);
+- atualização A/B com rollback (mudaria o layout de partições);
 - política de CVEs e rebuild periódico.
 
 ## Serviços de rede

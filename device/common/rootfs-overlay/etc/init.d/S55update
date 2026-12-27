@@ -1,0 +1,45 @@
+#!/bin/sh
+# giochi-system:help:begin
+# S55update — verifica se há atualização do sistema, em segundo plano
+#
+# Roda no boot, depois do relógio (S50hwclock) e da rede (S30usbnet/S40wifi).
+# O trabalho é do `giochi-update --auto`, em segundo plano para não atrasar o
+# boot: sem internet ele sai em silêncio; com internet consulta o canal e
+# baixa a imagem nova.
+#
+# A instalação NÃO acontece aqui: o sistema só grava no cartão quando o
+# usuário confirma (pelo launcher ou por `giochi-update --instalar`).
+# giochi-system:help:end
+
+set -u
+
+UPDATE_BIN="${GIOCHI_UPDATE_BIN:-/usr/bin/giochi-update}"
+ATRASO="${GIOCHI_UPDATE_ATRASO:-20}"
+
+case "${1:-start}" in
+    start)
+        if [ ! -x "$UPDATE_BIN" ]; then
+            echo "S55update: giochi-update ausente — nada a verificar"
+            exit 0
+        fi
+        (
+            sleep "$ATRASO" 2>/dev/null || true
+            "$UPDATE_BIN" --auto >/dev/null 2>&1 || true
+        ) >/dev/null 2>&1 &
+        echo "S55update: verificacao de atualizacao agendada (segundo plano, atraso ${ATRASO}s)"
+        ;;
+    stop)
+        ;;
+    status)
+        if [ -x "$UPDATE_BIN" ]; then
+            "$UPDATE_BIN" --status
+        else
+            echo "S55update: giochi-update ausente"
+        fi
+        ;;
+    *)
+        echo "uso: $0 {start|stop|status}" >&2
+        exit 2
+        ;;
+esac
+exit 0

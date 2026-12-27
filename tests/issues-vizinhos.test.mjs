@@ -156,6 +156,11 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         // lê (build-info, mesa_alpha) e do workflow separado —
         // trocar pelo texto do APP/GAMES reprova aqui.
         "OS-imagens-alfa-e-build.md": /mesa_alpha|build-info|build-linux-arm64-alfa/i,
+        // Atualização pelo aparelho (27/12/2026): o recorte do APP tem de falar
+        // do comando que ele chama (`giochi-update`) e do esqueleto dele; o do
+        // OS tem de pedir o arquivo de versão que o updater compara.
+        "APP-atualizacao-pelo-launcher.md": /giochi-update|--check|atualizacao\.rs/i,
+        "OS-versao-na-imagem.md": /os-version|system\.version|release\.json/i,
     };
     for (const e of arquivosDaTabela()) {
         const re = esperado[e.arquivo];

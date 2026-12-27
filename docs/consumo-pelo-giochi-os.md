@@ -147,6 +147,39 @@ A release do Giochi os é outra, com o recorte dele. O texto das duas páginas
 o alfa na tag `imagens` (e vice-versa) quando o `mesa_alpha` dos artefatos não
 casa com a tag.
 
+## 5-A. A atualização pelo aparelho e o que o Giochi os precisa entregar
+
+Desde 27/12/2026 o aparelho tem o `giochi-update` (ver
+[`atualizacao.md`](atualizacao.md)). O **canal padrão** é a release do
+Giochi os, e o atualizador lê exatamente:
+
+- `https://github.com/xtrempkch-droid/GIOCHI-OS/releases/latest/download/<aparelho>-release.json`
+- `system.version` (versão do OS), `system.image` (**só o nome** do arquivo),
+  `system.imageSha256` (sha256 do `.img.xz` **comprimido**) e `system.sizeBytes`;
+- a imagem em `releases/latest/download/<system.image>`.
+
+O `release.json` atual (schemaVersion 2) já tem todos esses campos. O que falta
+é a **versão instalada dentro da imagem**:
+
+- [ ] Gravar `/etc/giochi/os-version` no rootfs de cada imagem, com uma linha
+      só (`0.1.6`; `version=0.1.6` também serve) — o mesmo valor de
+      `system.version`. Sem isso, uma imagem recém-gravada aparece como
+      `instalada: "desconhecida"` e o aparelho oferece a própria versão como
+      atualização. Pedido registrado em `GIOCHI-OS#8`.
+- [ ] Manter os campos `system.version`, `system.image`, `system.imageSha256` e
+      `system.sizeBytes` nesse formato (JSON indentado; `image` sem `/`).
+- [ ] Manter o layout do MBR gerado pelo `make-sd-image.sh` do Giochi System
+      (`DISK_ID=0x47494f43`, p1 em 64 MiB com 256 MiB, p2 de 1024 MiB, p3 em
+      seguida): a atualização preserva o MBR e a p3, e recusa a imagem se o
+      layout divergir (pediria regravar pelo PC).
+- [ ] Marcar em `release.json#notes`/`README.txt` quando a versão tiver a
+      pilha ALFA? **Não** é necessário para o atualizador: ele só olha a tag
+      `latest` do Giochi os, e um alfa do sistema não é publicado lá pelo
+      fluxo normal.
+
+O canal alternativo (`giochi-system`) lê `imagens` do **GIOCHI-SYSTEM** e
+compara o `commit` do `build-info.txt`; ele não é usado pelo Giochi os.
+
 ## 6. Checklist para o lado do GIOCHI-OS
 
 - [ ] Ler `mesa`, `mesa_alpha` e `panvk` do `build-info.txt` do artefato e
@@ -156,6 +189,7 @@ casa com a tag.
       que a busca "último run bem-sucedido de `build-linux-arm64.yml`" continua
       correta; o alfa é outro workflow e só entra via `system_run_id`.
 - [ ] Tratar `mesa_alpha` ausente como `false` (artefato anterior a 27/12/2026).
+- [ ] Gravar `/etc/giochi/os-version` na imagem (ver §5-A e `GIOCHI-OS#8`).
 
 ## 7. Como conferir (sem rodar nada)
 
