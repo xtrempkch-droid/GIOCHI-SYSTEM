@@ -27,6 +27,11 @@ não muda e sempre aponta para o build mais recente. O download **não exige
 login** (repositório público) e **não expira** — diferente do artefato de
 Actions, que some em 14 dias e pede conta.
 
+> **Há duas páginas.** A `imagens` é a **padrão** (pilha gráfica Mesa 24.0.9) —
+> é a que se usa e a que o Giochi os pega. A `imagens-alfa` é o **driver de
+> teste** (Mesa 26.3.3 + PanVK). Quem não veio testar o driver alfa baixa da
+> `imagens`. A diferença está em [§1-A — `imagens` × `imagens-alfa`](#imagens--imagens-alfa).
+
 ### O que baixar
 
 | Arquivo | Serve para |
@@ -93,24 +98,36 @@ download não é preciso recompilar:
 4. **Run workflow**. Leva ~2 minutos: baixa o artefato, comprime a `.img`,
    normaliza os nomes e sobe na release.
 
+É o mesmo resultado do `publicar_release: true` no build — a diferença é que
+aquele exige recompilar tudo (1–2 h).
+
 ### `imagens` × `imagens-alfa`
 
-A tag `imagens` é a **estável padrão** (Mesa 24.0.9). O build de teste do
-Mesa 26.3.3 sai do dispatch com `mesa_alpha: true` (§11 de
-[`docs/gpu-drivers.md`](gpu-drivers.md)) e se publica na tag **`imagens-alfa`** —
-o workflow põe título e aviso de ALFA na página, porque o download é anônimo e
-não diz de onde veio:
+Há **duas páginas de imagens**, e a diferença é a pilha gráfica (§11 de
+[`docs/gpu-drivers.md`](gpu-drivers.md)):
+
+| Página | Pilha | Build que a alimenta |
+| --- | --- | --- |
+| `imagens` (padrão) | **Mesa 24.0.9** — estável | `Build Giochi System ARM64` (push em `main`, ou dispatch) |
+| `imagens-alfa` | **Mesa 26.3.3 + PanVK** — ALFA, opt-in | `Build Giochi System ARM64 (ALFA)` (só dispatch) |
+
+O alfa tem **workflow próprio** porque o Giochi os pega o "último run
+bem-sucedido" do workflow estável para montar e publicar o sistema — e a
+consulta dele não filtra por evento. Com o alfa num workflow separado, um teste
+do driver novo não pode virar a imagem padrão ([`consumo-pelo-giochi-os.md`](consumo-pelo-giochi-os.md)).
+
+Para publicar o alfa com este workflow:
 
 ```text
-run_id: 52069961535   (o dispatch com mesa_alpha=true)
+run_id: 52069961535   (run do workflow Build Giochi System ARM64 (ALFA))
 tag:    imagens-alfa
 ```
 
 Quem publica em `imagens` está entregando a imagem padrão; o alfa nunca
-substitui `imagens`.
-
-É o mesmo resultado do `publicar_release: true` no build — a diferença é que
-aquele exige recompilar tudo (1–2 h).
+substitui `imagens`. O texto das duas páginas (título e corpo) sai de
+`scripts/notas-release.sh`, e ele **recusa** quando a tag e o `mesa_alpha` do
+`build-info.txt` dos artefatos não casam — publicar o alfa na página padrão (ou
+o estável na página do alfa) sai com erro em vez de sair bonito e errado.
 
 ### Se o build e a publicação puderem esperar
 

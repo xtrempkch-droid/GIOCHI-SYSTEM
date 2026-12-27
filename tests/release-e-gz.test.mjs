@@ -63,7 +63,11 @@ test("o job de release só roda em dispatch, com a caixa marcada", () => {
         "sem `needs: [build]` a release publicaria antes de as imagens existirem");
     assert.match(bloco, /github\.event_name == 'workflow_dispatch'/,
         "push não pode publicar release: todo commit em device/ viraria página nova");
-    assert.match(bloco, /github\.event\.inputs\.publicar_release == 'true'/);
+    // `inputs.` e não `github.event.inputs.`: o job de release também roda no
+    // workflow ALFA (`build-linux-arm64-alfa.yml`), que CHAMA este via
+    // `workflow_call` — e ali o `github.event.inputs` é do chamador, não os
+    // inputs do workflow chamado (§12.111).
+    assert.match(bloco, /inputs\.publicar_release == 'true'/);
 });
 
 test("a permissão de escrita fica no job, não no topo", () => {
@@ -586,16 +590,99 @@ test("a tag que não é `imagens` se identifica como ALFA na página", () => {
     // título e as notas forem os mesmos da página estável, quem baixa de lá não
     // tem como saber que pegou o build de teste — e o download é anônimo. Achado
     // em 27/12/2026: o workflow criava qualquer tag com "Imagens mais recentes".
-    const bloco = soCodigo(WORKFLOW_PUBLICAR);
-    assert.match(bloco, /\[ "\$TAG" = "imagens" \]/,
-        "o título/aviso tem de depender da tag, não ser fixo");
-    assert.match(bloco, /ALFA/,
-        "a página do alfa precisa dizer ALFA");
-    assert.match(bloco, /--title "\$TITULO"/,
-        "o título tem de sair da variável, senão a distinção some de novo");
-    assert.doesNotMatch(bloco, /--title "Imagens mais recentes"/,
-        "não pode voltar o título fixo: ele mente em `imagens-alfa`");
+    const nota = (args) => execFileSync("bash", [join(RAIZ, "scripts/notas-release.sh"), ...args], {
+        encoding: "utf8",
+    });
+    const tituloEstavel = nota(["--tag", "imagens", "--title"]).trim();
+    const tituloAlfa = nota(["--tag", "imagens-alfa", "--title"]).trim();
+    assert.notEqual(tituloEstavel, tituloAlfa,
+        "as duas páginas têm de ter títulos diferentes — o mesmo título esconde qual é qual");
+    assert.match(tituloAlfa, /ALFA/, "a página do alfa precisa dizer ALFA no título");
+    assert.match(tituloEstavel, /ESTÁVEL|Mesa 24\.0\.9/, "o título do estável diz qual pilha é");
+
+    // O corpo da página tem de se explicar sozinho: qual das duas o leitor está
+    // lendo, que a outra existe, e qual delas o Giochi os usa.
+    const notasEstavel = nota(["--tag", "imagens", "--commit", "449077c4f67d", "--run-id", "1"]);
+    const notasAlfa = nota(["--tag", "imagens-alfa", "--commit", "449077c4f67d", "--run-id", "1"]);
+    for (const [nome, texto] of [["imagens", notasEstavel], ["imagens-alfa", notasAlfa]]) {
+        assert.match(texto, /imagens-alfa/, `${nome}: a página não diz que a outra página existe`);
+        assert.match(texto, /Giochi os/, `${nome}: o leitor não sabe que o Giochi os monta a partir daqui`);
+        assert.match(texto, /build-linux-arm64-alfa\.yml/,
+            `${nome}: o texto não diz qual workflow do Actions é o estável e qual é o alfa`);
+    }
+    assert.match(notasAlfa, /não é a imagem padrão/i, "o alfa tem de dizer que não é o padrão");
+    assert.match(notasEstavel, /página PADRÃO/, "o estável tem de dizer que é a página padrão");
+
+    // O título sai do script (uma fonte só) nos DOIS workflows — e não volta a
+    // ser literal em nenhum deles.
+    for (const [nome, texto] of [
+        ["build-linux-arm64.yml", WORKFLOW],
+        ["publicar-release.yml", WORKFLOW_PUBLICAR],
+    ]) {
+        const bloco = soCodigo(texto);
+        assert.match(bloco, /notas-release\.sh .*--tag "\$TAG"/,
+            `${nome}: as notas têm de vir do script compartilhado`);
+        assert.match(bloco, /notas-release\.sh --tag "\$TAG" --title/,
+            `${nome}: o título também`);
+        assert.doesNotMatch(bloco, /--title "Imagens mais recentes"/,
+            `${nome}: não pode voltar o título fixo: ele mente em \`imagens-alfa\``);
+        assert.doesNotMatch(bloco, /Imagens do Giochi System, geradas pelo CI/,
+            `${nome}: voltou a escrever as notas inline — as duas cópias vão divergir`);
+    }
+    // No build normal a tag é escolhida pelo `mesa_alpha`, não à mão.
+    const blocoRelease = soCodigo(WORKFLOW.slice(WORKFLOW.indexOf("\n  release:")));
+    assert.match(blocoRelease, /inputs\.mesa_alpha/,
+        "o build alfa (workflow chamado) tem de publicar em imagens-alfa");
+    assert.match(blocoRelease, /imagens-alfa/, "o nome da tag do alfa sumiu do workflow de build");
+
     const guia = readFileSync(join(RAIZ, "docs/baixar-imagens.md"), "utf8");
-    assert.match(guia, /imagens-alfa/,
-        "o guia de download tem de explicar as duas tags");
+    assert.match(guia, /imagens-alfa/, "o guia de download tem de explicar as duas tags");
+    const consumo = readFileSync(join(RAIZ, "docs/consumo-pelo-giochi-os.md"), "utf8");
+    assert.match(consumo, /mesa_alpha/, "o doc do Giochi os tem de dizer de onde sai a pilha gráfica");
+});
+
+test("o script de notas recusa publicar o alfa na página padrão (e vice-versa)", () => {
+    // Publicar por engano é o caminho curto para o alfa virar o padrão do
+    // Giochi os: o texto da página diria "estável" e dentro estaria o Mesa
+    // 26.3.3. O build-info de cada aparelho diz `mesa_alpha=0|1` — o script
+    // confere contra a tag e sai ≠ 0 quando divergem.
+    const tmp = mkdtempSync(join(tmpdir(), "notas-tag-"));
+    try {
+        const scr = join(RAIZ, "scripts/notas-release.sh");
+        const estavel = join(tmp, "estavel");
+        const alfa = join(tmp, "alfa");
+        mkdirSync(estavel);
+        mkdirSync(alfa);
+        writeFileSync(join(estavel, "giochi-system-powkiddy-x55-build-info.txt"),
+            "device=powkiddy-x55\nmesa=24.0.9\nmesa_alpha=0\npanvk=0\n");
+        writeFileSync(join(alfa, "giochi-system-powkiddy-x55-build-info.txt"),
+            "device=powkiddy-x55\nmesa=26.3.3\nmesa_alpha=1\npanvk=1\n");
+
+        // Mesma tag do conteúdo: passa, e a tabela mostra a pilha da imagem.
+        const ok = execFileSync("bash", [scr, "--tag", "imagens", "--commit", "x", "--run-id", "1",
+            "--assets", estavel], { encoding: "utf8" });
+        assert.match(ok, /\| `powkiddy-x55` \| 24\.0\.9 \| 0 \| 0 \|/,
+            "a tabela de aparelhos tem de sair do build-info.txt dos assets");
+
+        for (const [tag, dir, motivo] of [
+            ["imagens", alfa, "alfa na página padrão"],
+            ["imagens-alfa", estavel, "estável na página do alfa"],
+        ]) {
+            let erro = null;
+            try {
+                execFileSync("bash", [scr, "--tag", tag, "--commit", "x", "--run-id", "1",
+                    "--assets", dir], { encoding: "utf8", stdio: "pipe" });
+            } catch (e) {
+                erro = e;
+            }
+            assert.ok(erro, `deveria recusar: ${motivo}`);
+            assert.match(String(erro.stderr), /mesa_alpha=/,
+                "a recusa tem de mostrar o valor que divergiu");
+        }
+        // Tag desconhecida: recusa, em vez de publicar uma página com texto errado.
+        assert.throws(() => execFileSync("bash", [scr, "--tag", "outra", "--commit", "x"],
+            { encoding: "utf8", stdio: "pipe" }));
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
 });

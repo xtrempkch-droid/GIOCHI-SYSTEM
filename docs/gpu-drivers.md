@@ -571,10 +571,23 @@ corre o risco.
 GIOCHI_WITH_MESA_ALPHA=1 bash scripts/build-device.sh powkiddy-x55
 ```
 
-- **No CI:** o workflow `build-linux-arm64.yml` tem o input `mesa_alpha`
-  (`choice`, padrão `false`). Dispatch com `mesa_alpha: true` constrói a
-  imagem de teste; o `qemu-aarch64` nunca recebe a flag (não tem Mesa). Push
-  comum continua produzindo a imagem estável.
+- **No CI:** o workflow **`build-linux-arm64-alfa.yml`** ("Build Giochi System
+  ARM64 (ALFA)"), só por dispatch. Ele chama o `build-linux-arm64.yml` com
+  `mesa_alpha: "true"` — o workflow estável **não tem** esse input no
+  `workflow_dispatch`, e por isso todo run dele é estável. O `qemu-aarch64`
+  nunca recebe a flag (não tem Mesa). Motivo da separação: o `discover` do
+  GIOCHI-OS pega o último run bem-sucedido de `build-linux-arm64.yml` em `main`
+  **sem filtrar por evento**, e um dispatch alfa aparecia lá como o build mais
+  recente — o driver de teste virava a imagem padrão do Giochi os. Ver
+  [`consumo-pelo-giochi-os.md`](consumo-pelo-giochi-os.md) §2.
+- **Publicação:** o build estável publica na tag `imagens`; o alfa, em
+  `imagens-alfa`. A tag é escolhida pelo `mesa_alpha` dentro do workflow
+  chamado (não é input manual), e o texto das duas páginas sai de
+  `scripts/notas-release.sh` — que recusa quando a tag e o `mesa_alpha` do
+  `build-info.txt` dos artefatos divergem.
+- **O que o artefato diz:** o `build-info.txt` (do artefato e o de dentro da
+  imagem) ganhou `mesa=`, `mesa_alpha=` (0/1) e `panvk=` (0/1). É o dado que o
+  Giochi os lê para rotular o que publica.
 - **Não é incremental:** troca a versão do `mesa3d`. O `build-device.sh` recusa
   `GIOCHI_SYSTEM_KEEP_WORK=1` junto com a flag (o `target/` estável tem
   `libgallium-24.0.9.so` e o Buildroot não apaga arquivo que sumiu da config,
@@ -706,6 +719,15 @@ sobra fora no `external.mk`); o símbolo está no `Config.in` com
 `config/mesa-alpha.fragment` liga o símbolo e não traz PanVK; os
 `device/*/mesa-alpha.fragment` existem só nos Bifrost v7; o `build-device.sh`
 entrega os fragmentos ao `prepare-config` **e** ao `assert-config` e recusa
-`KEEP_WORK` e aparelho sem Mesa (executado de verdade, exit 2); o workflow tem
-o input `mesa_alpha` em `type: choice` com `default: "false"` e nunca o liga no
-`qemu-aarch64`; e os docs declaram o alfa como opt-in.
+`KEEP_WORK` e aparelho sem Mesa (executado de verdade, exit 2); o workflow
+**estável** não tem `mesa_alpha` no dispatch (só em `workflow_call`, default
+`"false"`, `type: string`), o `build-linux-arm64-alfa.yml` chama o estável com
+`mesa_alpha: "true"` e não tem gatilho de push, e o `env` compara
+`inputs.mesa_alpha == 'true'` (nunca no `qemu-aarch64`); o `build-info.txt` grava
+`mesa=`, `mesa_alpha=` e `panvk=` lidos da receita/override; e os docs declaram
+o alfa como opt-in.
+
+`tests/release-e-gz.test.mjs` prende `scripts/notas-release.sh` (executado de
+verdade): os dois títulos diferem, o corpo explica qual página é qual e qual é a
+do Giochi os, o título não é literal em nenhum dos dois workflows, e o script
+recusa a combinação tag × `mesa_alpha` divergente.

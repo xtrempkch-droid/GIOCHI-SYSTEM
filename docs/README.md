@@ -70,6 +70,12 @@
   a regra de licença do `libmali`: **fora** da imagem base. §11: o **Mesa 26.3.3
   é ALFA (opt-in, `GIOCHI_WITH_MESA_ALPHA=1`)**; o padrão estável é o **Mesa
   24.0.9** do Buildroot.
+- [Como o Giochi os usa as imagens](consumo-pelo-giochi-os.md) — o que o
+  **Giochi os** lê deste repositório para montar e publicar (`device/devices.json`,
+  o artefato do run, o `build-info.txt`). Explica o que mudou em 27/12/2026 com
+  os dois níveis gráficos, por que o ALFA mora num workflow separado
+  (`build-linux-arm64-alfa.yml`), as duas páginas de imagens e como publicar um
+  alfa de propósito (`system_run_id`).
 - [panvk (Vulkan sobre panfrost): avaliado no 24.0.9 e habilitado no 26.3.3](avaliacao-panvk.md)
   — no Mesa 26.3.3 ALFA da Bifrost v7 (X55/X35H) o PanVK 1.3.363 abre a GPU sem
   override e executa pipeline 1.3 (`VK_KHR_dynamic_rendering` +

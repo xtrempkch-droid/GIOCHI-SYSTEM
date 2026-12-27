@@ -1234,6 +1234,31 @@ fi
 # o que se usa para saber de onde a imagem veio — ele não pode ser o que muda.
 BUILD_COMMIT="${GITHUB_SHA:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo local)}"
 BUILD_AT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# Qual pilha gráfica está nesta imagem — dado de BUILD, não dedução de quem lê
+# o artefato. O Giochi os monta e publica a partir do `build-info.txt` deste
+# repositório, e com dois níveis gráficos (Mesa 24.0.9 estável / 26.3.3 ALFA,
+# §12.111) a pergunta "é o estável ou o alfa?" tem de ser respondida por um
+# campo, não pelo tamanho do arquivo nem pelo nome do workflow.
+#
+# A versão sai da RECEITA (não de um literal aqui): no estável é a do Buildroot
+# (`package/mesa3d/mesa3d.mk`, 24.0.9 no 2025.02); no alfa é o `override` do
+# `config/package-overrides.mk` (26.3.3). Um literal no build-info envelhece
+# calado no dia em que o Buildroot ou o override mudar (§12.30).
+if ((WITH_MESA_ALPHA)); then
+  MESA_VERSION="$(sed -n 's/^override MESA3D_VERSION[[:space:]]*=[[:space:]]*//p' "$ROOT/config/package-overrides.mk" 2>/dev/null | head -1)"
+else
+  MESA_VERSION="$(sed -n 's/^MESA3D_VERSION[[:space:]]*=[[:space:]]*//p' "$BR2_DIR/package/mesa3d/mesa3d.mk" 2>/dev/null | head -1)"
+fi
+MESA_VERSION="${MESA_VERSION:-desconhecida}"
+# PanVK só existe no alfa e só nos aparelhos Bifrost v7 — quem o declara é o
+# `device/<pasta>/mesa-alpha.fragment` (o R35S não tem o arquivo).
+PANVK=0
+if ((WITH_MESA_ALPHA)) && grep -qs '^BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y' "$DEVICE_DIR/mesa-alpha.fragment"; then
+  PANVK=1
+fi
+echo "  build-info: mesa=$MESA_VERSION mesa_alpha=$WITH_MESA_ALPHA panvk=$PANVK"
+
 GIOCHI_BUILD_INFO_LINHAS="$(printf '%s\n' \
   "name=Giochi System" \
   "device=$DEVICE_ID" \
@@ -1242,7 +1267,10 @@ GIOCHI_BUILD_INFO_LINHAS="$(printf '%s\n' \
   "buildroot=$BUILDROOT_VERSION" \
   "version=${GIOCHI_SYSTEM_VERSION:-local}" \
   "commit=$BUILD_COMMIT" \
-  "built_at_utc=$BUILD_AT_UTC")"
+  "built_at_utc=$BUILD_AT_UTC" \
+  "mesa=$MESA_VERSION" \
+  "mesa_alpha=$WITH_MESA_ALPHA" \
+  "panvk=$PANVK")"
 export GIOCHI_BUILD_INFO_LINHAS
 
 # O post-build também confere a rotação declarada (`panel.rotation`) contra a
@@ -1747,6 +1775,12 @@ cp -a "$DEVICE_DOCS" "$OUT_DIR/DEVICE.md"
   echo "version=${GIOCHI_SYSTEM_VERSION:-local}"
   echo "commit=$BUILD_COMMIT"
   echo "built_at_utc=$BUILD_AT_UTC"
+  # Pilha gráfica — as mesmas três linhas que o `/etc/giochi/build-info.txt`
+  # da imagem (mesma fonte, `GIOCHI_BUILD_INFO_LINHAS`). É o que o Giochi os
+  # lê para saber se a imagem montada é o estável ou o alfa (§12.111).
+  echo "mesa=$MESA_VERSION"
+  echo "mesa_alpha=$WITH_MESA_ALPHA"
+  echo "panvk=$PANVK"
   echo "runner=$(uname -a)"
   echo "hostname=$HOSTNAME_VALUE"
   echo "root_password=definida no build (não registrada)"

@@ -14041,6 +14041,49 @@ recentes" — e o download é anônimo, quem caísse em `imagens-alfa` acharia q
 era a mesma coisa. Tamanhos do `.img.gz` do x55: 103,7 MB (estável) × 109,8 MB
 (alfa); r35s 96,4 × 97,6; x35h 99,7 × 105,7.
 
+#### O `discover` do GIOCHI-OS pegaria o ALFA como padrão — o alfa virou workflow separado
+
+Achado no mesmo dia, **depois** de as duas páginas estarem publicadas e lidas
+pela equipe. O `discover` do GIOCHI-OS (`.github/workflows/release.yml`) resolve
+o build do sistema assim:
+
+```text
+repos/<GIOCHI-SYSTEM>/actions/workflows/build-linux-arm64.yml/runs
+    ?branch=main&status=success&per_page=1
+```
+
+**A consulta não filtra por evento.** Medido: depois do dispatch alfa, ela
+devolvia o run `52069961535` (alfa) e **não** o `52057882266` (estável) — ou
+seja, a próxima publicação do Giochi os teria pegado o Mesa 26.3.3 como a
+imagem padrão, sem ninguém pedir. É o §12.30 no pipeline de entrega: a
+pergunta era "o último build?" e a resposta certa era "o último build ESTÁVEL".
+
+O que mudou (o "isso precisa ser melhor explicado" do dono do projeto, 27/12):
+
+| Peça | Antes | Depois |
+| --- | --- | --- |
+| `build-linux-arm64.yml` | `mesa_alpha` era input do `workflow_dispatch` | **não tem** `mesa_alpha` no dispatch; só em `workflow_call` (default `"false"`) → **todo run dele é o estável** |
+| workflow do alfa | era o mesmo, via input | **`build-linux-arm64-alfa.yml`** ("Build Giochi System ARM64 (ALFA)"), só dispatch, `uses:` o estável com `mesa_alpha: "true"` (mesma matriz, mesmo cache, mesmos artefatos) |
+| contexto dos inputs | `github.event.inputs.*` | `inputs.*` (o `github.event.inputs` num workflow chamado é o do **chamador**) |
+| grupo de concorrência | `giochi-system-build-${{ github.ref }}` | `giochi-system-build-${{ github.workflow }}-${{ github.ref }}` (o `github.workflow` no chamado é o nome do chamador) — um dispatch alfa não cancela o build estável (mesmo `ref`), nem um push cancela o alfa |
+| tag da release | sempre `imagens` no job de release | `imagens-alfa` quando `inputs.mesa_alpha == 'true'`, `imagens` no resto — **não** é input manual |
+| texto da página | inline nos dois workflows (e já divergindo) | **`scripts/notas-release.sh`** (uma fonte): título + corpo, explicando qual página é qual, o que é o alfa, e que o Giochi os usa o estável |
+| `build-info.txt` | 8 linhas | **+`mesa=`, `mesa_alpha=` (0/1), `panvk=` (0/1)** — a versão sai da receita (`package/mesa3d/mesa3d.mk`) no estável e do `override` no alfa; o `panvk` sai do `mesa-alpha.fragment` do aparelho |
+| guarda da publicação | nenhuma | `notas-release.sh` **recusa** (exit 1) quando a tag e o `mesa_alpha` dos artefatos divergem — publicar o alfa em `imagens` (ou o estável em `imagens-alfa`) sai com erro em vez de sair bonito e errado |
+
+O documento da entrega para a equipe do OS é
+[`docs/consumo-pelo-giochi-os.md`](docs/consumo-pelo-giochi-os.md) (o que o OS
+lê daqui, o que mudou, o que colocar no `release.json`, como publicar um alfa de
+propósito com `system_run_id`). A issue foi aberta no `GIOCHI-OS` com o corpo
+versionado em `docs/issues-para-outros-repos/OS-imagens-alfa-e-build.md`.
+
+Verificado: `tests/mesa-alpha.test.mjs` (10 casos — o workflow estável não tem
+`mesa_alpha` no dispatch, o alfa chama o estável com `mesa_alpha: "true"` e não
+tem gatilho de push, e o build-info grava os três campos);
+`tests/release-e-gz.test.mjs` (29 — roda o `notas-release.sh` de verdade: os
+dois títulos diferem, o corpo cita `imagens-alfa` e o Giochi os, o título não é
+literal em nenhum workflow, e a combinação tag × `mesa_alpha` divergente sai ≠ 0).
+
 ### 12.112 O CI do build ESTÁVEL (`compat`) morreu no `cage`: o `#if WLR_HAS_DRM_BACKEND` vinha antes do `<wlr/config.h>` — 27/12/2026
 
 O run `52053546389` (commit `113b419`, push = imagem **estável**: Mesa 24.0.9 +

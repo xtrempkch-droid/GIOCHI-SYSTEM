@@ -25,7 +25,19 @@ Entradas manuais:
 | `arch` | `arm64` | `arm64`, `x86_64` ou `arm`. |
 | `buildroot_version` | vazio | Sobrescreve `buildroot.version` para um teste pontual. |
 | `allow_draft` | `false` | Constrói um **rascunho** que já declare `buildrootDefconfig`. Só vale junto com `device=<id>`; `device=all` nunca puxa rascunho. |
-| `mesa_alpha` | `false` | Pilha gráfica ALFA: Mesa 26.3.3 do fork (GL 3.3 Core + PanVK na Bifrost v7). `false` = imagem estável com o Mesa 24.0.9. O `qemu-aarch64` nunca recebe a flag. |
+
+### Os dois workflows de build
+
+| Workflow | Arquivo | Pilha gráfica | Quando usar |
+| --- | --- | --- | --- |
+| **Build Giochi System ARM64** | `build-linux-arm64.yml` | **Mesa 24.0.9** (estável) | o padrão: push em `main` e dispatch manual. É o que o Giochi os busca ("último run bem-sucedido") |
+| **Build Giochi System ARM64 (ALFA)** | `build-linux-arm64-alfa.yml` | Mesa 26.3.3 + PanVK | só dispatch; chama o workflow estável com `mesa_alpha: "true"` (§11 de [`gpu-drivers.md`](gpu-drivers.md)) |
+
+`mesa_alpha` **não é input do dispatch do workflow estável** — é só um input do
+`workflow_call` (default `"false"`). É o que garante que todo run de
+`build-linux-arm64.yml` seja o estável, e que o `discover` do GIOCHI-OS não
+possa pegar um build de teste como a imagem padrão ([`consumo-pelo-giochi-os.md`](consumo-pelo-giochi-os.md)).
+A publicação do alfa vai para a tag `imagens-alfa`, nunca para `imagens`.
 
 ### Rascunhos: por que existe `allow_draft`
 

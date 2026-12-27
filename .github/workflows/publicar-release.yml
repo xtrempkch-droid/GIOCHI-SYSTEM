@@ -16,19 +16,26 @@ name: Publicar imagens na release
 # ## Como usar
 #
 # Actions → **Publicar imagens na release** → Run workflow.
-#   - `run_id` vazio: pega o build mais recente que terminou com sucesso.
-#   - `run_id` preenchido: aquele run específico (número da URL de Actions).
+#   - `run_id` vazio: pega o build ESTÁVEL mais recente que terminou com sucesso
+#     (a consulta é a do workflow `build-linux-arm64.yml` em `main` — que agora
+#     é sempre o estável; o alfa tem workflow próprio, §12.111 do AGENTS).
+#   - `run_id` preenchido: aquele run específico (número da URL de Actions) —
+#     inclusive um run do workflow ALFA, que vai para a tag `imagens-alfa`.
+#   - `tag`: `imagens` (estável, padrão) ou `imagens-alfa` (ALFA). O
+#     `scripts/notas-release.sh` RECUSA quando a tag e o `mesa_alpha` do
+#     `build-info.txt` dos artefatos divergem: publicar o alfa na página padrão
+#     o poria no lugar do estável para o Giochi os.
 
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "ID do run de Build (vazio = o mais recente com sucesso)"
+        description: "ID do run de Build (vazio = o mais recente com sucesso do build estável)"
         required: false
         default: ""
         type: string
       tag:
-        description: "Tag da release (padrão: imagens)"
+        description: "Tag da release: imagens (estável) ou imagens-alfa (ALFA)"
         required: false
         default: "imagens"
         type: string
@@ -106,53 +113,15 @@ jobs:
           run_id="${{ steps.origem.outputs.run_id }}"
           commit="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json headSha --jq '.headSha')"
 
-          # A tag `imagens` é a página ESTÁVEL. Qualquer outra (tipicamente
-          # `imagens-alfa`, publicada a partir do dispatch com `mesa_alpha=true`)
-          # precisa dizer no título e no começo das notas o que é: sem isso,
-          # quem baixa de lá acha que é a mesma coisa que a padrão, e a pilha
-          # alfa é opt-in de propósito (§12.111 do AGENTS).
-          if [ "$TAG" = "imagens" ]; then
-            TITULO="Imagens mais recentes"
-            AVISO=""
-          else
-            TITULO="Imagens ALFA (${TAG}) — NÃO é a imagem padrão"
-            AVISO="$(printf '%s\n' \
-              "> **ALFA — não é a imagem padrão.** Esta página é o build de teste" \
-              "> (Mesa 26.3.3 + PanVK). Para o uso normal, baixe da tag \`imagens\`." \
-              "")"
-          fi
-
-          {
-            echo "Imagens do Giochi System, geradas pelo CI a partir do commit \`${commit:0:12}\`."
-            echo
-            if [ -n "$AVISO" ]; then echo "$AVISO"; fi
-            echo "**Não expiram** e o download **não exige login** (repositório público)."
-            echo "A tag é móvel: a cada publicação o conteúdo desta página é substituído."
-            echo
-            echo "## Como gravar"
-            echo
-            echo '```bash'
-            echo '# 1. baixe o .img.gz do seu aparelho e confira o SHA256'
-            echo 'sha256sum giochi-system-<aparelho>-sd.img.gz'
-            echo
-            echo '# 2. grave (o script aceita .gz direto, sem descomprimir)'
-            echo 'sudo bash scripts/flash-sd.sh <arquivo>.img.gz /dev/sdX --expect-gib <N>'
-            echo '```'
-            echo
-            echo "O \`--expect-gib\` evita gravar no cartão errado quando há dois no PC"
-            echo "(§12.8 do AGENTS). O tamanho que vale é o que o aparelho reporta em \`mmc info\`."
-            echo
-            echo "## Conteúdo"
-            echo
-            echo "| Arquivo | O que é |"
-            echo "| --- | --- |"
-            echo "| \`*-sd.img.gz\` | **a imagem para gravar no cartão** |"
-            echo "| \`*SHA256SUMS\` | hashes, para conferir o download |"
-            echo "| \`*Image\`, \`*.dtb\`, \`*u-boot*\` | as peças soltas, para diagnóstico |"
-            echo "| \`*build-info.txt\` | commit e instante do build de cada aparelho |"
-            echo
-            echo "Build [#${run_id}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${run_id})."
-          } > notas.md
+          # O texto das notas (título + corpo) mora em `scripts/notas-release.sh`,
+          # que o `build-linux-arm64.yml` também usa: é a página que o leitor abre
+          # sem contexto, e ela tem de dizer qual das duas pilhas gráficas ele
+          # está lendo (§12.111 do AGENTS). O script RECUSA quando a tag e o
+          # `mesa_alpha` do build-info dos artefatos divergem — publicar o alfa na
+          # página padrão o colocaria no lugar do estável para o Giochi os.
+          TITULO="$(bash scripts/notas-release.sh --tag "$TAG" --title)"
+          bash scripts/notas-release.sh --tag "$TAG" \
+            --commit "$commit" --run-id "$run_id" --assets publicar > notas.md
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \

@@ -177,23 +177,85 @@ test("build-device.sh recusa GIOCHI_WITH_MESA_ALPHA com KEEP_WORK e com aparelho
   assert.match(r2.stderr, /GIOCHI_WITH_MESA_ALPHA=1 exige um aparelho com Mesa/);
 });
 
-test("o workflow só liga o Mesa ALFA por dispatch explícito, e nunca no qemu", () => {
+test("o workflow ESTÁVEL não tem como gerar um build ALFA — o alfa mora em workflow próprio", () => {
+  // O `discover` do GIOCHI-OS pega o último run bem-sucedido de
+  // `build-linux-arm64.yml` em `main` e NÃO filtra por evento. Medido em
+  // 27/12/2026: o dispatch alfa (run 52069961535) era exatamente a resposta
+  // dessa consulta — ou seja, o driver de teste virava a imagem PADRÃO do
+  // Giochi os. A correção foi separar o alfa em `build-linux-arm64-alfa.yml`,
+  // que chama este workflow; e o `mesa_alpha` deixou de ser input do
+  // `workflow_dispatch` para que nenhum run direto deste workflow seja alfa.
   const wf = ler(".github", "workflows", "build-linux-arm64.yml");
-  const iInput = wf.indexOf("mesa_alpha:");
-  assert.ok(iInput > 0, "falta o input mesa_alpha no workflow_dispatch");
-  const input = wf.slice(iInput, wf.indexOf("permissions:", iInput));
-  assert.match(input, /type: choice/, "boolean chegaria como string e a comparação com 'true' falharia (§12.5)");
-  assert.match(input, /default: "false"/, "o padrão do dispatch tem de ser o Mesa estável");
-  assert.deepEqual(input.match(/options:\s*\n\s*- "false"\s*\n\s*- "true"/) !== null, true,
-    "as opções têm de ser as strings 'false'/'true'");
+
+  // O bloco `workflow_dispatch:` termina no `workflow_call:` (que vem depois).
+  const iDisp = wf.indexOf("  workflow_dispatch:");
+  const iCall = wf.indexOf("  workflow_call:");
+  assert.ok(iDisp > 0, "o workflow_dispatch sumiu");
+  assert.ok(iCall > iDisp, "falta o `workflow_call:` (é o que permite o workflow do alfa chamar este)");
+  const semComentarios = (t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const dispatch = semComentarios(wf.slice(iDisp, iCall));
+  assert.doesNotMatch(dispatch, /mesa_alpha/,
+    "mesa_alpha como input do dispatch deixaria um dispatch manual virar o run mais recente " +
+    "deste workflow — e o Giochi os o pegaria como padrão");
+
+  const call = wf.slice(iCall, wf.indexOf("permissions:", iCall));
+  const iAlpha = call.indexOf("mesa_alpha:");
+  assert.ok(iAlpha > 0, "falta o input mesa_alpha no workflow_call");
+  const inputAlpha = call.slice(iAlpha);
+  assert.match(inputAlpha, /default: "false"/, "o padrão do workflow_call tem de ser o Mesa estável");
+  assert.match(inputAlpha, /type: string/,
+    "string e não boolean: o `inputs.*` chega como texto e é comparado com 'true' (§12.5)");
 
   const iEnv = wf.indexOf("GIOCHI_WITH_MESA_ALPHA:");
   assert.ok(iEnv > 0, "o job de build não exporta GIOCHI_WITH_MESA_ALPHA");
   const envLinha = wf.slice(iEnv, wf.indexOf("\n", iEnv));
-  assert.match(envLinha, /github\.event\.inputs\.mesa_alpha == 'true'/,
-    "o env tem de seguir o input do dispatch (push comum = estável)");
+  assert.match(envLinha, /inputs\.mesa_alpha == 'true'/,
+    "o env tem de seguir o input (push comum = estável) — `github.event.inputs` não existe em workflow_call");
   assert.match(envLinha, /matrix\.device != 'qemu-aarch64'/,
     "o qemu-aarch64 não tem Mesa: a flag nele mataria o job com exit 2");
+
+  // E o alfa: workflow separado, só por dispatch, chamando o MESMO workflow.
+  const alfa = ler(".github", "workflows", "build-linux-arm64-alfa.yml");
+  assert.match(alfa, /^name: Build Giochi System ARM64 \(ALFA\)$/m,
+    "o workflow do alfa precisa de nome próprio — é o que separa as duas páginas no Actions");
+  assert.match(alfa, /uses: \.\/\.github\/workflows\/build-linux-arm64\.yml/,
+    "o alfa tem de CHAMAR o workflow do estável, e não copiar as 400 linhas (§12.49)");
+  assert.match(alfa, /mesa_alpha: "true"/, "é esta linha que faz o workflow chamado ser o ALFA");
+  const iOn = alfa.indexOf("\non:");
+  const iJobs = alfa.indexOf("\njobs:");
+  const gatilhos = alfa.slice(iOn, iJobs);
+  assert.match(gatilhos, /workflow_dispatch:/, "o alfa é dispatch explícito");
+  assert.doesNotMatch(gatilhos, /\bpush:/,
+    "o alfa NÃO pode disparar em push — todo push em main é o estável");
+});
+
+test("o build-info.txt do artefato diz a pilha gráfica: mesa=, mesa_alpha=, panvk=", () => {
+  // O Giochi os monta e publica a partir do artefato deste repositório:
+  // `mesa_alpha` é 0 ou 1, `mesa` é a versão, `panvk` é 0 ou 1. Tem de estar
+  // no build-info que vai DENTRO da imagem (`GIOCHI_BUILD_INFO_LINHAS`) e no
+  // `out/<device>/build-info.txt` — o Giochi os lê o do artefato.
+  // A versão sai da receita (não de literal): no estável é a do Buildroot
+  // (package/mesa3d/mesa3d.mk), no alfa é o `override` do overrides.mk.
+  const build = ler("scripts", "build-device.sh");
+  for (const [campo, re] of [
+    ["mesa", /^  "mesa=\$MESA_VERSION" \\$/m],
+    ["mesa_alpha", /^  "mesa_alpha=\$WITH_MESA_ALPHA" \\$/m],
+    ["panvk", /^  "panvk=\$PANVK"\)"$/m],
+  ]) {
+    assert.match(build, re, `GIOCHI_BUILD_INFO_LINHAS (o build-info da IMAGEM) não tem ${campo}=`);
+  }
+  assert.match(build, /sed -n 's\/\^override MESA3D_VERSION/,
+    "a versão do alfa tem de sair do override (config/package-overrides.mk), não de um literal");
+  assert.match(build, /package\/mesa3d\/mesa3d\.mk/,
+    "a versão do estável tem de sair da receita do Buildroot, não de um literal");
+  // E no arquivo de `out/` (o que o Giochi os lê).
+  const iOut = build.indexOf('>"$OUT_DIR/build-info.txt"');
+  assert.ok(iOut > 0, "não achei a escrita do out/<device>/build-info.txt");
+  const blocoOut = build.slice(iOut - 1800, iOut);
+  for (const campo of ["mesa=", "mesa_alpha=", "panvk="]) {
+    assert.ok(blocoOut.includes(`echo "${campo}`),
+      `out/<device>/build-info.txt não grava ${campo} — o Giochi os só tem os artefatos`);
+  }
 });
 
 test("o wayland 1.25.0 do alfa tem hash no BR2_GLOBAL_PATCH_DIR e é >= 1.25", () => {

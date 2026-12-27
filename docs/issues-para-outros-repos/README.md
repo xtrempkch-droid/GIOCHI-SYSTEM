@@ -1,9 +1,11 @@
 # Issues para os repositórios vizinhos
 
 Corpo dos pedidos que vão para as equipes do `Giochi app`, do `Giochi os` e do
-`Giochi games`. Ficam aqui, versionados, porque **esta máquina não tem como
-escrever issue pela API** — `POST`/`PATCH` devolvem `401 Requires authentication`,
-não há `gh`, não há token e não há credential helper (medido em 17/11/2026).
+`Giochi games`. Ficam aqui, versionados, mesmo com o `gh` instalado (desde
+26/11/2026, ver "O caminho que funciona" abaixo): o corpo de uma issue não tem
+histórico, e um repo vizinho pode apagar a issue (aconteceu: `OS#1` sumiu).
+Até 26/11/2026 a máquina não tinha token nem `gh`, e a API devolvia
+`401 Requires authentication` — daí o material ser "pronto para colar".
 
 O conteúdo do **contrato** está em [`../contrato-de-entrada.md`](../contrato-de-entrada.md).
 O **guia de implementação** por stack (evdev, SDL, engine, launcher) está em
@@ -43,6 +45,7 @@ porque é o que se usa para responder lá.
 | `GIOCHI-APP` | Emuladores novos (Flycast, ScummVM, PS2, 3DS/Azahar): catálogo, release e RetroArch r5 | [`APP-emuladores-novos.md`](APP-emuladores-novos.md) | **`#14` aberta** — 22/12/2026 (corpo e título atualizados com o Azahar), corpo versionado aqui |
 
 | `GIOCHI-APP` | Compat X11/Wayland: o empacotador `.giochi` insere o wrapper `giochi-compat` | [`APP-compat-x11-wayland.md`](APP-compat-x11-wayland.md) | **`#15` aberta** — 26/12/2026, corpo conferido (3802 B, zero HTML) |
+| `GIOCHI-OS` | Pilha gráfica em dois níveis: o build estável continua na busca do Giochi os, o ALFA tem workflow próprio — e o `build-info` diz qual é qual | [`OS-imagens-alfa-e-build.md`](OS-imagens-alfa-e-build.md) | **`#7` aberta** — 27/12/2026, corpo conferido (5574 B, zero HTML) |
 
 ### As regras de engenharia (26/11/2026)
 

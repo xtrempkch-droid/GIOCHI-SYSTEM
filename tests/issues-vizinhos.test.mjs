@@ -152,6 +152,10 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         "APP-emuladores-novos.md": /flycast_gles|emuladores\.json|giochi-dc|pcsx2/i,
         // Compat X11/Wayland: o corpo tem de falar do wrapper e do empacotador.
         "APP-compat-x11-wayland.md": /giochi-compat|Xwayland|empacotador/i,
+        // Pilha gráfica em dois níveis: o corpo do OS tem de falar do que ELE
+        // lê (build-info, mesa_alpha) e do workflow separado —
+        // trocar pelo texto do APP/GAMES reprova aqui.
+        "OS-imagens-alfa-e-build.md": /mesa_alpha|build-info|build-linux-arm64-alfa/i,
     };
     for (const e of arquivosDaTabela()) {
         const re = esperado[e.arquivo];
