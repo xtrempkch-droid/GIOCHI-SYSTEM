@@ -593,6 +593,45 @@ test("o patch do cage aplica a orientação do painel no output do DRM", () => {
   assert.equal(/[^\x00-\x7f]/.test(cabecalho), false, "o cabeçalho do patch tem caractere não-ASCII");
 });
 
+test("o patch do cage põe o `#if WLR_HAS_DRM_BACKEND` DEPOIS de <wlr/config.h>", () => {
+  // Medido no CI em 27/12/2026 (run 52053546389, powkiddy-x55 e x35h): o macro
+  // WLR_HAS_DRM_BACKEND mora em <wlr/config.h>. A primeira versão do patch
+  // punha o `#if` depois de <wlr/backend.h> — ANTES do config.h — e o cage
+  // 0.2.0, que compila com `-Werror` e `-Wundef`, morreu em:
+  //
+  //   output.c:20:5: error: "WLR_HAS_DRM_BACKEND" is not defined, evaluates to 0
+  //   output.c:80:13: error: implicit declaration of function 'wlr_output_is_drm'
+  //   output.c:81:24: error: implicit declaration of function
+  //                        'wlr_drm_connector_get_panel_orientation'
+  //
+  // O `#if` valia 0 → <wlr/backend/drm.h> nunca era incluído; o segundo `#if`
+  // (já depois do config.h, dentro de rotacao_do_painel) entrava e chamava as
+  // duas funções não declaradas. Reproduzido com os headers reais do wlroots
+  // 0.18.2: a ordem errada dá os três erros; a ordem certa compila limpo.
+  const p = ler(CAGE_PATCH);
+  const iHunk = p.indexOf("@@ -13,");
+  assert.ok(iHunk > 0, "não achei o hunk dos includes do output.c");
+  const iFim = p.indexOf("\n@@ -", iHunk + 1);
+  const linhas = p
+    .slice(iHunk, iFim > 0 ? iFim : undefined)
+    .split("\n")
+    .slice(1)
+    .filter((l) => l.startsWith(" ") || l.startsWith("+"))
+    .map((l) => l.slice(1));
+
+  const iConfig = linhas.indexOf("#include <wlr/config.h>");
+  const iIf = linhas.indexOf("#if WLR_HAS_DRM_BACKEND");
+  const iDrm = linhas.indexOf("#include <wlr/backend/drm.h>");
+  assert.ok(iConfig >= 0, "o hunk não inclui <wlr/config.h> (o arquivo original tem)");
+  assert.ok(iIf >= 0, "o hunk não tem o `#if WLR_HAS_DRM_BACKEND`");
+  assert.ok(iDrm > iIf, "o <wlr/backend/drm.h> tem de estar dentro do `#if`");
+  assert.ok(
+    iIf > iConfig,
+    "o `#if WLR_HAS_DRM_BACKEND` tem de vir DEPOIS de `#include <wlr/config.h>` — " +
+      "antes dele o macro não está definido, o -Wundef do cage reprova e o drm.h não é incluído",
+  );
+});
+
 // ── selftest: o bloco do compat ─────────────────────────────────────────────
 
 test("o selftest trata o compat como SKIP sem cage e PASS/WARN com ele", () => {

@@ -12,9 +12,25 @@ propriedade (R35S e X35H, paineis 640x480 paisagem) continua em
 WL_OUTPUT_TRANSFORM_NORMAL - nao ha lista de aparelhos. GIOCHI_CAGE_ROTATE
 (0|90|180|270) forca um valor para A/B de bancada.
 
+ATENCAO a ordem do include (medido no CI em 27/12/2026, run 52053546389):
+o macro WLR_HAS_DRM_BACKEND mora em <wlr/config.h>, entao o
+`#if WLR_HAS_DRM_BACKEND` que inclui <wlr/backend/drm.h> tem de vir DEPOIS
+de `#include <wlr/config.h>`. A primeira versao deste patch o punha antes
+(depois de <wlr/backend.h>) e o cage 0.2.0, que compila com `-Werror` e
+`-Wundef`, morreu em:
+
+  output.c:20:5: error: "WLR_HAS_DRM_BACKEND" is not defined, evaluates to 0
+  output.c:80:13: error: implicit declaration of function 'wlr_output_is_drm'
+  output.c:81:24: error: implicit declaration of function
+                       'wlr_drm_connector_get_panel_orientation'
+
+O `#if` antes do config.h valia 0, o drm.h nunca era incluido, e as duas
+funcoes ficavam sem declaracao (o segundo `#if`, ja depois do config.h,
+entrava e chamava as funcoes nao declaradas).
+
 --- a/output.c
 +++ b/output.c
-@@ -13,9 +13,13 @@
+@@ -13,11 +13,15 @@
  
  #include <assert.h>
  #include <stdlib.h>
@@ -22,12 +38,14 @@ WL_OUTPUT_TRANSFORM_NORMAL - nao ha lista de aparelhos. GIOCHI_CAGE_ROTATE
  #include <unistd.h>
  #include <wayland-server-core.h>
  #include <wlr/backend.h>
+ #include <wlr/backend/wayland.h>
+ #include <wlr/config.h>
 +#if WLR_HAS_DRM_BACKEND
 +#include <wlr/backend/drm.h>
 +#endif
- #include <wlr/backend/wayland.h>
- #include <wlr/config.h>
  #if WLR_HAS_X11_BACKEND
+ #include <wlr/backend/x11.h>
+ #endif
 @@ -45,6 +49,40 @@
  	(WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM |      \
  	 WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)

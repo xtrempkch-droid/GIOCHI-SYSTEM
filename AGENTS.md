@@ -13870,8 +13870,9 @@ wrapper que decide pelo **ELF do jogo** e um pedido de integração ao empacotad
 **Verificado no host, sem aparelho:** replay do pipeline nos três handhelds com
 `common` + aparelho + `godot` + `compat` + `portmaster` → `assert-config` OK
 (x55 144, x35h 141, r35s 136 símbolos); os dois `.c` compilam com a toolchain
-aarch64 do build (`-Werror`); o patch aplica no `cage-0.2.0` (`patch --dry-run`);
-`tests/compat.test.mjs` (19 casos) executa o wrapper com ELF/cage/proc falsos,
+aarch64 do build (`-Werror`); o patch aplica no `cage-0.2.0` (`patch --dry-run -F0`);
+`tests/compat.test.mjs` (21 casos, incluindo a ordem do include do `drm.h` — ver
+§12.112) executa o wrapper com ELF/cage/proc falsos,
 o leitor ELF contra um ELF sintético e o `PR_SET_PDEATHSIG` de verdade.
 
 **NÃO medido:** build completo com `GIOCHI_WITH_COMPAT=1` (Xwayland/Mesa GLX
@@ -13992,3 +13993,53 @@ o R35S e o X35H com o alfa; o build de **target** do wayland 1.25.0 (só o
 `host-wayland` pelo Buildroot foi construído no replay local); e o CI verde do
 combo alfa + compat. O caminho padrão (24.0.9 + compat) também não tinha build
 completo até esta rodada — o CI do push seguinte é a validação.
+
+### 12.112 O CI do build ESTÁVEL (`compat`) morreu no `cage`: o `#if WLR_HAS_DRM_BACKEND` vinha antes do `<wlr/config.h>` — 27/12/2026
+
+O run `52053546389` (commit `113b419`, push = imagem **estável**: Mesa 24.0.9 +
+compat + portmaster) teve `Validate` OK, `qemu-aarch64` **verde**, e
+`powkiddy-x55`/`powkiddy-x35h` **vermelhos** no build do `cage` 0.2.0 (21 min
+depois de começar, no passo *Build image*):
+
+```text
+../output.c:20:5: error: "WLR_HAS_DRM_BACKEND" is not defined, evaluates to 0 [-Werror=undef]
+../output.c:80:13: error: implicit declaration of function ‘wlr_output_is_drm’; did you mean ‘wlr_output_is_wl’?
+../output.c:81:24: error: implicit declaration of function ‘wlr_drm_connector_get_panel_orientation’
+cc1: all warnings being treated as errors
+```
+
+**É o primeiro build em que o patch do cage foi COMPILADO** — até aqui ele só
+tinha passado por `patch -p1 --dry-run` (§12.110). A causa é a ordem dos
+includes no `buildroot-external/patches/cage/0001-respeitar-orientacao-do-painel.patch`:
+
+- o macro `WLR_HAS_DRM_BACKEND` mora em **`<wlr/config.h>`** (gerado pelo meson
+  do wlroots, `include/wlr/config.h.in`);
+- o patch punha `#if WLR_HAS_DRM_BACKEND / #include <wlr/backend/drm.h> / #endif`
+  depois de `<wlr/backend.h>` — **antes** do `#include <wlr/config.h>` que o
+  `output.c` do cage tem mais abaixo;
+- com o macro ainda não definido, o `#if` valia 0 → o `drm.h` nunca era incluído
+  (e o `-Wundef` do cage, que compila com `-Werror`, transforma o "não definido"
+  em erro);
+- o segundo `#if WLR_HAS_DRM_BACKEND`, dentro de `rotacao_do_painel` (já depois
+  do `config.h`), valia 1 → chamava `wlr_output_is_drm` e
+  `wlr_drm_connector_get_panel_orientation` sem declaração.
+
+**Reproduzido e corrigido com os headers reais do wlroots 0.18.2** (host):
+um `#if WLR_HAS_DRM_BACKEND` antes do `config.h` dá os três erros; depois do
+`#include <wlr/config.h>` compila limpo com `-Wall -Wextra -Wundef -Werror`
+(inclui `<wlr/backend/drm.h>`, que declara as duas funções — `include/wlr/backend/drm.h:43` e `:100`).
+
+A correção: mover o bloco `#if WLR_HAS_DRM_BACKEND / #include <wlr/backend/drm.h> / #endif`
+para **depois** de `#include <wlr/config.h>` (e antes do `#if WLR_HAS_X11_BACKEND`).
+O hunk foi regerado com `diff -u` (13,11 → 13,15) e aplica com `patch -p1
+--dry-run -F0` limpo (a versão anterior SEM os dois `#endif`/trailing context
+deu "fuzz 2" no GNU patch — por isso o hunk do diff).
+
+`tests/compat.test.mjs` ganhou o caso 21 (`o patch do cage põe o #if
+WLR_HAS_DRM_BACKEND DEPOIS de <wlr/config.h>`): reconstrói a ordem final a
+partir do hunk (contexto + `+`) e exige `config.h` antes do `#if`, e o `drm.h`
+entre `#if` e o `#endif`. A lição é a do §12.110: **`patch --dry-run` limpo não
+é build limpo** — patch de pacote com `#if` de macro do wlroots só se prova
+compilando contra os headers reais (ou pelo CI).
+
+`docs/compat-x11-wayland.md` atualizado com o incidente e a medição.

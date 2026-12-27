@@ -151,6 +151,23 @@ paisagem) fica `WL_OUTPUT_TRANSFORM_NORMAL` — **não há lista de aparelhos**.
 
 O `wlroots` 0.18 já tem a função; o patch é só o glue no cage.
 
+**A ordem do include importa** (medido no CI em 27/12/2026, run `52053546389`):
+o macro `WLR_HAS_DRM_BACKEND` mora em `<wlr/config.h>`, então o
+`#if WLR_HAS_DRM_BACKEND` que inclui `<wlr/backend/drm.h>` vem **depois** de
+`#include <wlr/config.h>`. A primeira versão do patch o punha depois de
+`<wlr/backend.h>` (antes do `config.h`), e o cage 0.2.0 — que compila com
+`-Werror` e `-Wundef` — morreu com:
+
+```text
+output.c:20:5: error: "WLR_HAS_DRM_BACKEND" is not defined, evaluates to 0
+output.c:80:13: error: implicit declaration of function 'wlr_output_is_drm'
+output.c:81:24: error: implicit declaration of function 'wlr_drm_connector_get_panel_orientation'
+```
+
+O `#if` valia 0 (o `drm.h` nunca era incluído), e o segundo `#if` — já depois
+do `config.h`, dentro de `rotacao_do_painel` — chamava as duas funções sem
+declaração. `tests/compat.test.mjs` prende a ordem.
+
 ### O `.giochi`
 
 O launcher do `Giochi app` executa o `entrypoint` do pacote diretamente
@@ -179,14 +196,16 @@ pacote no aparelho. O pedido formal à equipe do app está em
 | --- | --- |
 | Replay do pipeline (Buildroot 2025.02, `defconfig` → `prepare-config` → `olddefconfig` → `assert-config`) com `common` + aparelho + `godot` + `compat` + `portmaster` | **OK** nos três handhelds: `powkiddy-x55` 144 símbolos, `powkiddy-x35h` 141, `r35s` 136 |
 | `giochi-elf-needs.c` e `giochi-compat-filho.c` contra a toolchain aarch64 do build | compilam limpos (`-O2 -Wall -Wextra -Werror`) |
-| Patch do cage contra `cage-0.2.0/output.c` | `patch -p1 --dry-run` limpo |
-| `giochi-compat` (decisão, `--check`, DRM ocupado, `--forcar-*`, `SDL_VIDEODRIVER`) e `giochi-elf-needs` (ELF sintético com `DT_NEEDED`, estático, não-ELF) e `giochi-compat-filho` (morre com SIGKILL do pai) | `tests/compat.test.mjs` — 19 casos verdes |
+| Patch do cage contra `cage-0.2.0/output.c` | `patch -p1 --dry-run -F0` limpo; a ordem dos includes compila limpa contra os headers reais do wlroots 0.18.2 (`-Werror -Wundef`), e a ordem errada reproduz os três erros do CI |
+| `giochi-compat` (decisão, `--check`, DRM ocupado, `--forcar-*`, `SDL_VIDEODRIVER`) e `giochi-elf-needs` (ELF sintético com `DT_NEEDED`, estático, não-ELF) e `giochi-compat-filho` (morre com SIGKILL do pai) | `tests/compat.test.mjs` — 21 casos verdes |
 
 ## O que **não** foi medido ainda
 
-- **Nenhum build completo com `GIOCHI_WITH_COMPAT=1`.** Xwayland, Mesa GLX e as
-  libs X11 ainda não foram compilados nesta árvore; o tamanho real do artefato e
-  o tempo de build são desconhecidos.
+- **Nenhum build completo com `GIOCHI_WITH_COMPAT=1`.** O CI já foi até o
+  cage/lua: o run `52053546389` (estável, 27/12/2026) compilou wlroots/wayland
+  e morreu no `cage` por causa do include do `drm.h` (corrigido — ver "Rotação do
+  painel"); o que falta é a imagem inteira terminar (mesa/GLX, Xwayland, libs
+  X11) e o tamanho real do artefato.
 - **Nada rodou no aparelho pelo cage.** O satryn foi testado com um Xorg
   temporário (ver o relato da sessão), não com o Xwayland do cage.
 - **O tamanho da tela no Xwayland com o output girado (1280x720)** não foi
@@ -198,6 +217,6 @@ pacote no aparelho. O pedido formal à equipe do app está em
 - **Áudio e desempenho** sob Xwayland (o satryn sob Xorg mediu ~60 fps com
   `vblank_mode=0`; o GLX do Xwayland tem outro caminho).
 - **O workflow do CI já liga `GIOCHI_WITH_COMPAT=1` nos handhelds** (e `0` no
-  `qemu-aarch64`) — mas nenhum run com ele terminou ainda; o primeiro build é
-  que vai dizer se Xwayland/GLX/Mesa 26.3.3 compilam nesta árvore e qual o
-  tamanho real da imagem.
+  `qemu-aarch64`) — e o build estável (`113b419`) chegou até o `cage` antes de
+  parar no include do `drm.h`; com a correção, o próximo run é que vai dizer se
+  Xwayland/GLX/Mesa compilam até o fim e qual o tamanho real da imagem.
