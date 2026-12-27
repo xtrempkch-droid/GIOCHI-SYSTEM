@@ -1,0 +1,68 @@
+--- a/meson.build
++++ b/meson.build
+@@ -1035,17 +1035,21 @@
+   with_drivers_clc = false
+ endif
+ 
++# Panfrost's libpan shaders are shipped prebuilt as SPIR-V
++# (src/panfrost/libpan/prebuilt), so a Gallium/PanVK-only build does not need
++# mesa_clc (and therefore does not need LLVM) on the build machine.
+ with_driver_using_cl = [
+   with_gallium_iris, with_gallium_crocus, with_intel_vk, with_intel_hasvk,
+   with_gallium_asahi, with_asahi_vk, with_tools.contains('asahi'),
+-  with_gallium_panfrost, with_panfrost_vk,
+   with_gallium_rusticl,
+   with_nouveau_vk, with_imagination_vk,
+   with_kosmickrisp_vk,
+ ].contains(true)
+ 
+ if get_option('mesa-clc') == 'system'
+-  prog_mesa_clc = find_program('mesa_clc', native : true)
++  if with_driver_using_cl or with_gallium_rusticl
++    prog_mesa_clc = find_program('mesa_clc', native : true)
++  endif
+   prog_vtn_bindgen2 = find_program('vtn_bindgen2', native : true)
+   # Even with mesa-clc already built, rusticl still needs clc.
+   with_clc = with_gallium_rusticl
+--- a/src/compiler/spirv/meson.build
++++ b/src/compiler/spirv/meson.build
+@@ -80,7 +80,8 @@
+ )
+ 
+ if get_option('mesa-clc') != 'system' and (with_driver_using_cl or \
+-                                           get_option('install-mesa-clc'))
++                                           get_option('install-mesa-clc') or \
++                                           with_any_panfrost)
+    prog_vtn_bindgen2 = executable(
+      'vtn_bindgen2',
+      ['vtn_bindgen2.c'],
+--- a/src/panfrost/libpan/meson.build
++++ b/src/panfrost/libpan/meson.build
+@@ -12,23 +12,11 @@
+ idep_libpan_per_arch = {}
+ 
+ foreach ver : ['6', '7', '9', '10', '11', '12', '13', '14']
+-  libpan_spv = custom_target(
+-    input : libpan_shader_files,
++  # Prebuilt from the same .cl sources with mesa_clc; see prebuilt/README.
++  libpan_spv = configure_file(
++    input : 'prebuilt/libpan_v' + ver + '.spv',
+     output : 'libpan_v' + ver + '.spv',
+-    command : [
+-        prog_mesa_clc, '-o', '@OUTPUT@',  '--depfile', '@DEPFILE@',
+-        libpan_shader_files, '--',
+-        '-DPAN_ARCH=@0@'.format(ver),
+-        '-I' + join_paths(meson.project_source_root(), 'include'),
+-        '-I' + join_paths(meson.project_source_root(), 'src/compiler/libcl'),
+-        '-I' + join_paths(meson.current_source_dir(), '.'),
+-        '-I' + join_paths(meson.current_source_dir(), '../../'),
+-        '-I' + join_paths(meson.current_source_dir(), '../'),
+-        '-I' + join_paths(meson.current_build_dir(), '../'),
+-        cl_args,
+-        ],
+-    depends : [pan_packers],
+-    depfile : 'libpan_shaders_v' + ver + '.h.d',
++    copy : true,
+   )
+ 
+   libpan_nir_cur_ver = custom_target(

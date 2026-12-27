@@ -306,3 +306,31 @@ override FLAC_CONF_OPTS = \
 	--disable-stack-smash-protection \
 	--disable-programs \
 	$(if $(BR2_PACKAGE_LIBOGG),--with-ogg=$(STAGING_DIR)/usr,--disable-ogg)
+
+# ── mesa3d: sobe para 26.3.3 (Panfrost GL 3.3 + PanVK na Bifrost v7) ────────
+#
+# O Buildroot 2025.02 traz o mesa3d 24.0.9, que na Mali-G52 (Bifrost v7,
+# arch == 7) só expõe GLES 3.1/GL 3.1 e tem o PanVK travado atrás de
+# PAN_I_WANT_A_BROKEN_VULKAN_DRIVER. O Mesa 26.3.3 com os patches em
+# `buildroot-external/patches/mesa3d/26.3.3/` entrega OpenGL 3.3 Core e
+# PanVK 1.3 funcionais no aparelho (ver docs/avaliacao-panvk.md).
+#
+# `override` é obrigatório: `package/mesa3d/mesa3d.mk` faz
+# `MESA3D_VERSION = 24.0.9` (atribuição simples) DEPOIS deste arquivo ser
+# incluído (Makefile:528 vs :534). Sem `override`, a receita apaga o valor em
+# silêncio e o build volta para o 24.0.9 — que nem aceita os patches de
+# 26.3.3. `MESA3D_SOURCE` usa `$(MESA3D_VERSION)` de forma recursiva na
+# receita, então também vira mesa-26.3.3.tar.xz.
+#
+# O hash do tarball e do docs/license.rst está em
+# `buildroot-external/patches/mesa3d/26.3.3/mesa3d.hash` (BR2_GLOBAL_PATCH_DIR
+# é consultado por pkg-patch-hash-dirs, package/pkg-utils.mk:162).
+#
+# Opções de meson que o Mesa 26.3.3 não tem mais e ajustes de driver
+# (swrast -> softpipe, panvk) moram em `buildroot-external/external.mk`:
+# MESA3D_CONF_OPTS é montado pela receita com vários `+=` condicionais, que um
+# `override` aqui apagaria.
+#
+# Conferir com:
+#   make -p -n | grep '^MESA3D_VERSION'
+override MESA3D_VERSION = 26.3.3

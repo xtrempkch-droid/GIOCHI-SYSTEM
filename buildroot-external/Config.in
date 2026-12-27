@@ -1,5 +1,28 @@
 comment "Giochi System — árvore externa"
 
-comment "Nenhuma opção de configuração mora aqui: esta árvore existe só para o"
-comment "external.mk, que é incluído DEPOIS das receitas de pacote. O ajuste de"
-comment "pacote que precisa somar às opções da receita mora lá, não no Config.in."
+comment "Os ajustes de receita moram no external.mk (incluído DEPOIS das"
+comment "receitas). Aqui mora só o símbolo que o Buildroot 2025.02 não tem:"
+comment "o driver Vulkan PanVK do Mesa (o mesa3d do Buildroot só oferece"
+comment "broadcom/intel/swrast/virtio)."
+
+menu "Giochi System"
+
+config BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST
+	bool "Mesa PanVK (Vulkan sobre panfrost) — experimental"
+	depends on BR2_PACKAGE_MESA3D
+	select BR2_PACKAGE_MESA3D_VULKAN_DRIVER
+	select BR2_PACKAGE_VULKAN_LOADER
+	help
+	  Driver Vulkan panfrost (PanVK) do Mesa 26.3.3, habilitado para a
+	  Mali-G52 (Bifrost v7) do RK3566 neste fork. Habilita o loader
+	  Vulkan e os headers. (Na Bifrost v6 / Mali-G31 o patch deste fork
+	  ainda mantém o gate PAN_I_WANT_A_BROKEN_VULKAN_DRIVER; não ligue
+	  nos aparelhos com arch 6.)
+
+	  O Mesa 26.3.3 ainda imprime o aviso de "not a conformant Vulkan
+	  implementation" e o driver não passa 100% no CTS; é experimental.
+	  O pacote também constrói vtn_bindgen2 e panfrost_compile no host
+	  sem LLVM (buildroot-external/package/mesa3d-tools) e aplica os
+	  patches de buildroot-external/patches/mesa3d/26.3.3.
+
+endmenu

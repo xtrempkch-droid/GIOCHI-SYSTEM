@@ -13050,6 +13050,9 @@ e `BR2_PACKAGE_VULKAN_LOADER=y` no `.config` do work) — nada disso está em
 fragmento, defconfig ou `buildroot-external/`, e o próximo build volta ao que a
 árvore declara.
 
+> **Atualização (26/12/2026):** a decisão mudou com o Mesa 26.3.3 — ver §12.109.
+> O histórico acima é a medição do Mesa 24.0.9 e permanece válido para ele.
+
 ### 12.104 O PPSSPP nao tinha saida pelo controle — e o gesto do launcher morria com 139 (22/12/2026)
 
 Relato do dono do projeto: *"o ppsspp demostrou um bug interesante, nao ha
@@ -13709,5 +13712,84 @@ Era bug do teste, não do driver — mas era o teste (documentado como
 
 **Não medido**: o `libmali` (`GIOCHI_WITH_LIBMALI=1` ainda não bootou), o R35S
 (Mali-G31) e o X35H (Mali-G52, mesmo Mesa) — basta rodar `giochi-opengl --json`
-neles. Vulkan fica de fora por decisão (§12.103) e desempenho é do
-`gpu-bench`/`kmsdrm-flip-probe`.
+neles. Vulkan fica de fora por decisão da época (§12.103), hoje superada na Bifrost v7
+(§12.109); desempenho é do `gpu-bench`/`kmsdrm-flip-probe`.
+
+### 12.109 Mesa 26.3.3 no lugar do 24.0.9: OpenGL 3.3 Core e PanVK na Bifrost v7 (26/12/2026)
+
+Pedido do dono do projeto: *"resolva de vez as pendencias"* — o fork do Mesa
+para o RK3566 (Mali-G52, Bifrost **v7**, `dev->arch == 7`) com OpenGL 3.3 Core
+e as extensões Vulkan do PanVK que os emuladores pedem. O trabalho foi feito
+no aparelho `root@10.55.0.2` (X55) e trazido para a árvore:
+
+| Peça | O que faz |
+| --- | --- |
+| `config/package-overrides.mk`: `override MESA3D_VERSION = 26.3.3` | a receita `package/mesa3d/mesa3d.mk` do Buildroot 2025.02 fixa `24.0.9` com `=` e é incluída DEPOIS do override file (`Makefile:528` vs `:534`): sem `override` o valor é apagado em silêncio |
+| `buildroot-external/patches/mesa3d/26.3.3/0001-panfrost-enable-gl33-on-bifrost-v7.patch` | `is_gl3 = (dev->debug & PAN_DBG_GL3) || dev->arch == 7` em `pan_screen.c`: OpenGL 3.3 Core/GLSL 3.30 sem `PAN_MESA_DEBUG=gl3` |
+| `.../0002-panfrost-cpu-timestamp-fallback.patch` | o kernel 6.12 (panfrost UAPI 1.2.0) não fornece `SYSTEM_TIMESTAMP_FREQUENCY`; sem timestamps de GPU o `ARB_timer_query` some e com ele o `GL_VERSION_3_3`. Fallback de CPU (`os_time_get_nano()`, 1 GHz) em `PIPE_QUERY_TIMESTAMP`/`TIME_ELAPSED`/`TIMESTAMP_DISJOINT` (`pan_context.c`, `pan_screen.c`, `pan_device.h`) |
+| `.../0003-panvk-enable-v7-features.patch` | remove o gate `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER` **só para `arch == 7`** (`panvk_physical_device.c`); habilita em `panvk_vX_physical_device.c`: `VK_EXT_descriptor_indexing` + `descriptorIndexing`, `descriptorBindingUpdateAfterBind`/`UpdateUnusedWhilePending`/`PartiallyBound` + `max*UpdateAfterBind*`, `shaderFloat16`, `extendedDynamicState3ProvokingVertexMode`. Mantém fora `shader*ArrayNonUniformIndexing` (`PAN_ARCH >= 9`: na v7 o índice divergente por lane colapsa no lane 0 do quad — testado) e `customBorderColorWithoutFormat` (`PAN_ARCH != 7`) |
+| `.../0004-build-without-llvm-prebuilt-libpan.patch` | sem LLVM no host, o `mesa_clc` que compila os `.cl` do `libpan` não existe: o patch usa SPIR-V pré-compilados e só `vtn_bindgen2` + `panfrost_compile` |
+| `buildroot-external/mesa3d/prebuilt/libpan_v{6,7,9..14}.spv` | os SPIR-V do `src/panfrost/libpan/` (copiados antes dos patches pelo hook `GIOCHI_MESA3D_PREBUILT_LIBPAN`) |
+| `buildroot-external/package/mesa3d-tools/mesa3d-tools.mk` | `host-mesa3d-tools`: constrói `vtn_bindgen2` e `panfrost_compile` no host **sem LLVM** (`-Dgallium-drivers=panfrost -Dllvm=disabled`) e instala em `host/bin` |
+| `buildroot-external/package/libdrm-host/libdrm-host.mk` | `host-libdrm-host`: o Buildroot 2025.02 não tem `host-libdrm`, e `src/panfrost/lib/kmod/pan_kmod.c` inclui `xf86drm.h` sem condicional — sem isto o `host-mesa3d-tools` morre em `fatal error: xf86drm.h: No such file or directory`. Reusa o tarball `libdrm-2.4.124.tar.xz` do pacote de target (`DL_SUBDIR = libdrm`) |
+| `buildroot-external/Config.in`: `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST` | símbolo que o 2025.02 não tem; `select MESA3D_VULKAN_DRIVER` + `select VULKAN_LOADER` |
+| `buildroot-external/external.mk` | `override MESA3D_PKGDIR` para um diretório vazio (os 4 patches do 24.0.9 não aplicam no 26.3.3); `patsubst swrast,softpipe` (`src/gallium/drivers/swrast` virou `softpipe`); `filter-out` das opções de meson que o 26.3.3 não aceita (`-Ddri3`, `-Dgallium-omx`, `-Dgallium-xa`, `-Dgallium-vdpau`, `-Dgallium-vc4-neon`, `-Dgallium-opencl`, `-Dosmesa`); `-Dmicrosoft-clc=disabled -Ddisplay-info=disabled -Dpanfrost-rust=false`; `-Dmesa-clc=system -Dprecomp-compiler=system` + `host-mesa3d-tools`; `host-python-pyyaml` (o `meson.build` do 26 exige `import yaml`) |
+| `device/powkiddy x55/defconfig`, `device/powkiddy x35h/defconfig` | `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` (os dois RK3566/v7). O R35S (Mali-G31, `arch 6`) **não** liga |
+
+**Três armadilhas medidas no build de verdade** (todas corrigidas):
+
+1. `MESA3D_DEPENDENCIES += host-mesa3d-tools` em `external.mk` aparece no
+   `make -p` mas NÃO cria ordem de build — o
+   `$(2)_TARGET_CONFIGURE: | $(2)_FINAL_DEPENDENCIES` (`pkg-generic.mk:933`) já
+   foi expandido quando `mesa3d.mk` foi lido, antes do `external.mk`. Resultado:
+   `Program vtn_bindgen2 found: NO` no meson do mesa3d. A correção é declarar
+   também o pré-requisito explícito:
+   `$(MESA3D_DIR)/.stamp_configured: | host-mesa3d-tools host-python-pyyaml`.
+   (`MESA3D_PKGDIR` via `override` e o hook de pré-extract são lidos na
+   expansão, por isso esses já valiam.)
+2. `package/mesa3d` do Buildroot aplica os 4 patches do Mesa 24.0.9 (0001
+   LIBCLC_INCLUDEDIR, 0002 vc4, 0003 rand_xor, 0004 uClibc) e o `patch` falha
+   em "No file to patch" no 26.3.3. Solução: `override MESA3D_PKGDIR` para
+   `buildroot-external/mesa3d/pkgdir` (vazio), deixando só o
+   `BR2_GLOBAL_PATCH_DIR` (`patches/mesa3d/26.3.3`).
+3. `meson setup` do host-mesa3d-tools recebe `--buildtype=release` do
+   `host-meson-package`; passar `-Dbuildtype=release` de novo morre em
+   `Got argument buildtype as both -Dbuildtype and --buildtype`.
+
+**Medido no X55 (26/12/2026, sem variável de ambiente):**
+
+- Desktop GL: `3.3 (Core Profile) Mesa 26.3.3 | Mali-G52 r1 MC1 (Panfrost)`,
+  GLSL 3.30, 184 extensões; todas as 16 obrigatórias de 3.2/3.3 presentes.
+  `gl33_features`: `ARB_shader_bit_encoding`, `ARB_vertex_type_2_10_10_10_rev`,
+  `ARB_draw_elements_base_vertex`, `gl_ClipDistance`, `ARB_depth_clamp`,
+  `ARB_texture_rgb10_a2ui` (RT inteiro R10G10A2UI lido 1/1023/512/3) e
+  `ARB_timer_query` (GL_TIME_ELAPSED ~221 µs, GL_TIMESTAMP monotônico) — 0 falhas.
+- GLES (`giochi-opengl --resumo`): `OpenGL ES 3.1 Mesa 26.3.3 | Mali-G52 r1
+  MC1 (Panfrost) | 44 PASS, 0 FAIL, 2 SKIP` — o timer query passou a PASS e os
+  2 SKIP são só geometry e tessellation (o hardware não tem).
+- PanVK: `apiVersion=1.3.363`, 160 extensões; `vk_tri_test` (dynamic rendering +
+  synchronization2 + draw) PASS; `vk_v7_test` (runtime descriptor array via push
+  constant 0..3, `shaderFloat16`) PASS; `vk_prov_test` (provoking FIRST/LAST)
+  PASS; `vk_di_test` (update-after-bind + partially-bound com
+  `vkUpdateDescriptorSets` depois do `vkCmdBeginCommandBuffer`) PASS;
+  `vulkan-probe` (`--enum`, `--clear-img`, render pass `loadOp=CLEAR` sem draw)
+  PASS nos três — o clear por render pass **passou a funcionar** no 26.3.3.
+- `vk_info_probe`: `descriptorIndexing=1`, `runtimeDescriptorArray=1`,
+  `descriptorBindingVariableDescriptorCount=1`, `descriptorBindingPartiallyBound=1`,
+  `descriptorBindingUpdateUnusedWhilePending=1`, update-after-bind ligado,
+  `shaderFloat16=1`, `customBorderColors=1` / `customBorderColorWithoutFormat=0`,
+  `samplerFilterMinmax=0`, `transformFeedback=0`, `geometryStreams=0`,
+  `shader*ArrayNonUniformIndexing=0`, `drawIndirectCount=0`.
+- `dmesg`: sem `JS_FAULT`/`DATA_INVALID_FAULT` do panfrost após os testes.
+
+**Limitações arquiteturais da v7 (documentadas, não "pendências"):**
+`VK_EXT_transform_feedback` e GS/tessellation não existem no PanVK 26.3.3 (o
+caminho por compute `src/poly` + drirc `panvk_enable_gs_xfb` só vale em CSF,
+`PAN_ARCH >= 10`); `samplerFilterMinmax` só v10+ (o descritor SAMPLER da v7 não
+tem Reduction mode); `customBorderColorWithoutFormat` fica fora na v7 (reswizzle
+AFBC BGR do border color); `drawIndirectCount`/indirect draw nativo só v10+
+(`PAN_GPU_SUPPORTS_DRAW_INDIRECT`; na v7 o indirect é resolvido na CPU).
+
+**Não medido:** emulador/jogo Vulkan de verdade em tela (PS2, Switch, PSP,
+DXVK/Zink) com o PanVK novo; o desempenho do PanVK contra GLES/panfrost; o R35S
+(não liga PanVK); o X35H (mesma Bifrost v7, build validado, falta boot).

@@ -1,0 +1,119 @@
+--- a/src/gallium/drivers/panfrost/pan_device.h
++++ b/src/gallium/drivers/panfrost/pan_device.h
+@@ -222,6 +222,13 @@
+    return pan_kmod_timestamp_cycles_to_ns(dev->kmod.dev, gpu_time);
+ }
+ 
++static inline bool
++pan_has_gpu_timestamps(const struct panfrost_device *dev)
++{
++   return dev->kmod.dev->props.gpu_can_query_timestamp &&
++          dev->kmod.dev->props.timestamp_frequency != 0;
++}
++
+ static inline uint32_t
+ pan_get_max_texel_buffer_elements(unsigned arch)
+ {
+--- a/src/gallium/drivers/panfrost/pan_screen.c
++++ b/src/gallium/drivers/panfrost/pan_screen.c
+@@ -797,8 +800,7 @@
+    caps->texture_buffer_offset_alignment = 64;
+ 
+    caps->query_time_elapsed = caps->query_timestamp =
+-      dev->kmod.dev->props.gpu_can_query_timestamp &&
+-      dev->kmod.dev->props.timestamp_frequency != 0;
++      pan_has_gpu_timestamps(dev) || dev->arch == 7;
+ 
+    if (caps->query_timestamp)
+       caps->timer_resolution = pan_gpu_time_to_ns(dev, 1);
+@@ -997,6 +999,9 @@
+ {
+    struct panfrost_device *dev = pan_device(pscreen);
+ 
++   if (!pan_has_gpu_timestamps(dev))
++      return os_time_get_nano();
++
+    return pan_gpu_time_to_ns(dev, pan_kmod_query_timestamp(dev->kmod.dev));
+ }
+ 
+--- a/src/gallium/drivers/panfrost/pan_context.c
++++ b/src/gallium/drivers/panfrost/pan_context.c
+@@ -16,6 +16,7 @@
+ #include "util/format/u_format.h"
+ #include "util/half_float.h"
+ #include "util/libsync.h"
++#include "util/os_time.h"
+ #include "util/macros.h"
+ #include "util/u_debug_cb.h"
+ #include "util/u_helpers.h"
+@@ -746,6 +747,10 @@
+       break;
+ 
+    case PIPE_QUERY_TIME_ELAPSED: {
++      if (!pan_has_gpu_timestamps(dev)) {
++         query->start = os_time_get_nano();
++         break;
++      }
+       struct panfrost_resource *rsrc = pan_resource(query->rsrc);
+       panfrost_emit_write_timestamp(ctx, rsrc, 0, "TIME_ELAPSED begin_query");
+       break;
+@@ -776,6 +781,7 @@
+ panfrost_end_query(struct pipe_context *pipe, struct pipe_query *q)
+ {
+    struct panfrost_context *ctx = pan_context(pipe);
++   struct panfrost_device *dev = pan_device(ctx->base.screen);
+    struct panfrost_query *query = (struct panfrost_query *)q;
+ 
+    switch (query->type) {
+@@ -786,6 +792,10 @@
+       ctx->dirty |= PAN_DIRTY_OQ;
+       break;
+    case PIPE_QUERY_TIMESTAMP: {
++      if (!pan_has_gpu_timestamps(dev)) {
++         query->end = os_time_get_nano();
++         break;
++      }
+       struct panfrost_resource *rsrc = pan_resource(query->rsrc);
+       panfrost_emit_write_timestamp(ctx, rsrc, 0, "TIMESTAMP end_query");
+       break;
+@@ -794,6 +804,10 @@
+       /* This is a no op */
+       break;
+    case PIPE_QUERY_TIME_ELAPSED: {
++      if (!pan_has_gpu_timestamps(dev)) {
++         query->end = os_time_get_nano();
++         break;
++      }
+       struct panfrost_resource *rsrc = pan_resource(query->rsrc);
+       panfrost_emit_write_timestamp(ctx, rsrc, sizeof(uint64_t),
+                                     "TIME_ELAPSED end_query");
+@@ -848,6 +862,10 @@
+       break;
+ 
+    case PIPE_QUERY_TIMESTAMP: {
++      if (!pan_has_gpu_timestamps(dev)) {
++         vresult->u64 = query->end;
++         break;
++      }
+       panfrost_flush_writer(ctx, rsrc, "Timestamp query");
+       panfrost_resource_wait(rsrc, ctx, INT64_MAX, false);
+       uint64_t *timestamp = (uint64_t *)rsrc->bo->ptr.cpu;
+@@ -858,12 +876,17 @@
+ 
+    case PIPE_QUERY_TIMESTAMP_DISJOINT: {
+       vresult->timestamp_disjoint.frequency =
+-         dev->kmod.dev->props.timestamp_frequency;
++         pan_has_gpu_timestamps(dev) ? dev->kmod.dev->props.timestamp_frequency
++                                     : UINT64_C(1000000000);
+       vresult->timestamp_disjoint.disjoint = false;
+       break;
+    }
+ 
+    case PIPE_QUERY_TIME_ELAPSED: {
++      if (!pan_has_gpu_timestamps(dev)) {
++         vresult->u64 = query->end - query->start;
++         break;
++      }
+       panfrost_flush_writer(ctx, rsrc, "Time elapsed query");
+       panfrost_resource_wait(rsrc, ctx, INT64_MAX, false);
+       uint64_t *timestamp = (uint64_t *)rsrc->bo->ptr.cpu;

@@ -235,7 +235,7 @@ test("nenhuma config da imagem muda a rotação por conta própria", async () =>
   for (const d of ["config", "device"]) {
     const abs = path.join(ROOT, d);
     try {
-      for (const f of await readdir(abs, { recursive: true })) {
+      for (const f of await readdir(abs, { recursive: true, withFileTypes: true }).then((e) => e.filter((d) => d.isFile()).map((d) => path.relative(abs, path.join(d.parentPath, d.name))))) {
         if (path.extname(f) === ".json" || f.endsWith(".fragment")) arquivos.push(path.join(abs, f));
       }
     } catch {

@@ -12,13 +12,19 @@ nosso patch), e essa coisa já tem solução medida.
 ## 1. O que existe hoje, e o que cada opção entrega
 
 Medido no R35S em 06/11/2026 e conferido no fonte do Mesa 24.0.0 que está na
-nossa árvore (`build/build/mesa3d-24.0.0/docs/features.txt`).
+nossa árvore (`build/build/mesa3d-24.0.0/docs/features.txt`). **Atualização
+(26/12/2026):** a árvore passou a usar o **Mesa 26.3.3** com os patches de
+`buildroot-external/patches/mesa3d/26.3.3/`; o panfrost da Bifrost v7 (X55,
+X35H) agora expõe **OpenGL 3.3 Core** (GLSL 3.30, `ARB_timer_query` por
+fallback de CPU) e **PanVK 1.3** ([`avaliacao-panvk.md`](avaliacao-panvk.md)),
+mas **continua sem geometry shader e sem tessellation** — `GLES 3.1` em
+`giochi-opengl`, SKIP só nos dois. A decisão sobre o `libmali` não mudou.
 
 | Opção | Quem entrega | GLES | Geometry shader | Compute |
 | --- | --- | --- | --- | --- |
 | **Mesa/panfrost** (nossa escolha) | software livre | 3.1 | **não** | **sim** |
 | `libmali` da ARM | blob proprietário | 3.2 | **sim** | sim |
-| `panvk` (Vulkan sobre panfrost) | software livre, experimental — avaliado e **fora** no Mesa 24.0.9: [`avaliacao-panvk.md`](avaliacao-panvk.md) | — | improvável | parcial |
+| `panvk` (Vulkan sobre panfrost) | software livre, experimental — **fora** no Mesa 24.0.9; **habilitado no Mesa 26.3.3 na Bifrost v7** (X55/X35H): [`avaliacao-panvk.md`](avaliacao-panvk.md) | — | improvável | parcial |
 
 A linha que decide, copiada do `features.txt` real:
 
@@ -483,9 +489,10 @@ com as restrições de marcas da ARM e de engenharia reversa.
 - **Nada foi medido em hardware no modo libmali**: nem `kmscube`/`glGetString`
   com o blob, nem estabilidade do `mali_kbase` (o ROCKNIX usa esse mesmo
   driver, mas a comparação direta no X55/R35S ainda não foi feita).
-- O `libmali` também traz Vulkan/OpenCL no blob; **não** há loader Vulkan na
-  imagem e o `panvk` continua fora (§12.103). Não usar o blob para anunciar
-  Vulkan sem medir o stack inteiro.
+- O `libmali` também traz Vulkan/OpenCL no blob; **não** há loader para o
+  blob na imagem e o `panvk` do blob continua fora; o PanVK do Mesa 26.3.3
+  está habilitado só na Bifrost v7 (`docs/avaliacao-panvk.md`). Não usar o
+  blob para anunciar Vulkan sem medir o stack inteiro.
 - Outros aparelhos/soc — só `rk3566` e `rk3326` têm patches e blobs aqui.
   Quem quiser um aparelho novo adiciona entrada em `config/libmali.json` e os
   patches do SoC; sem entrada a flag recusa o build com o motivo.
@@ -517,4 +524,10 @@ Medido no host (Mesa 26.2.4, AMD RX 580, GLES 3.2): **46 PASS, 0 FAIL, 0 SKIP**.
 0 FAIL, 3 SKIP** — `GLES 3.1`, SKIP só em geometry shader, tessellation e
 `EXT_disjoint_timer_query`; tudo o resto do ES 3.1 é entrega funcional (compute,
 SSBO, atomics, indirect, image, texture buffer, MSAA, transform feedback,
-ASTC/S3TC/ETC, depth clamp). Falta medir no `libmali` (experimental) e no R35S.
+ASTC/S3TC/ETC, depth clamp). **Com o Mesa 26.3.3 (mesmo aparelho, 26/12/2026,
+depois da integração): 44 PASS, 0 FAIL, 2 SKIP** — o timer query passou (o
+fallback de CPU destrava `EXT_disjoint_timer_query`) e os 2 SKIP são só
+geometry e tessellation. Em desktop GL o mesmo driver reporta
+`3.3 (Core Profile) Mesa 26.3.3` com GLSL 3.30 (`giochi-opengl` continua sendo
+GLES). Falta medir no `libmali` (experimental), no R35S (Mali-G31, Mesa 26.3.3
+sem os patches de v7) e no X35H.

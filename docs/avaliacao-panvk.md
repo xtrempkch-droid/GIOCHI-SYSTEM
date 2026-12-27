@@ -1,20 +1,27 @@
-# panvk (Vulkan sobre panfrost): medido, e **não** entra agora
+# panvk (Vulkan sobre panfrost): avaliado no Mesa 24.0.9 e habilitado no Mesa 26.3.3 (Bifrost v7)
 
-Pergunta do dono do projeto (20/12/2026): *"aproveitando que estamos mexendo no
-driver, o panfrost tem Vulkan (panvk). No início eu resolvi não usar Vulkan por
-pensar que não havia suporte no driver padrão (panfrost), mas parece que está
-estável — se estiver estável vale pôr no projeto"*.
+Pergunta original do dono do projeto (20/12/2026): *"o panfrost tem Vulkan
+(panvk). No início eu resolvi não usar Vulkan por pensar que não havia suporte
+no driver padrão (panfrost), mas parece que está estável — se estiver estável
+vale pôr no projeto"*.
 
-**Resposta: não, não nesta versão do Mesa.** "Estável" aqui não é impressão de
-`libvulkan.so existe` — foi medido o caminho até a GPU executar, e o que separa
-"cria device" de "é um driver confiável" está abaixo, com número.
+**Resposta em 21/12/2026, com o Mesa 24.0.9 do Buildroot 2025.02: não.**
+O driver se recusava a abrir sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` e o
+caminho até a GPU executar tinha limitações medidas (§1).
 
-Medido no **X55** em 21/12/2026 (`commit=71fa755b`, kernel 6.12, Mesa 24.0.9 do
-Buildroot 2025.02, GPU `Mali-G52 r1 (Panfrost)`).
+**Resposta em 26/12/2026, com o Mesa 26.3.3 e os patches deste fork: sim, no
+RK3566 (Mali-G52, Bifrost v7).** O PanVK 1.3.363 compila, executa pipelines
+gráficos e está na imagem dos aparelhos com `arch == 7` (X55 e X35H) via
+`BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` (§2). O R35S (Mali-G31, `arch 6`)
+continua **fora**: o gate do v6 não foi removido e o PanVK não tem as features
+do v7.
 
 ---
 
-## 1. O que foi medido
+## 1. Histórico: a medição do Mesa 24.0.9 (21/12/2026) — fora
+
+Medido no **X55** (`commit=71fa755b`, kernel 6.12, Mesa 24.0.9 do Buildroot
+2025.02, GPU `Mali-G52 r1 (Panfrost)`).
 
 | Verificação | Resultado |
 | --- | --- |
@@ -30,11 +37,11 @@ Os NEEDED do `libvulkan_panfrost.so` — `libdrm.so.2`, `libz.so.1`,
 `libzstd.so.1`, `libexpat.so.1`, `libm`, `libc` — **todos presentes** na
 imagem. Não puxa LLVM.
 
-### O que os dois resultados de clear querem dizer
+### O que os dois resultados de clear queriam dizer
 
 O clear por `vkCmdClearColorImage` mostra que o driver **abre**, cria device,
 submete job e a GPU **executa** — não é um stub. O clear por **render pass**
-falhar é a limitação do panvk 24.0.9, lida no próprio fonte da árvore:
+falhava porque, no panvk 24.0.9:
 
 ```text
 src/panfrost/vulkan/panvk_vX_cmd_buffer.c
@@ -42,145 +49,165 @@ src/panfrost/vulkan/panvk_vX_cmd_buffer.c
   cmd_alloc_fb_desc(): chamado de panvk_cmd_draw(), não do Begin/EndRenderPass
 ```
 
-Ou seja: um render pass que só limpa (sem draw) não gera job nenhum. Numa cena
-real há draw, então isso não quebra um jogo — mas é a medida do quanto o driver
-está longe de "conformante", ao lado do aviso que ele mesmo imprime.
+### Os quatro bloqueios do 24.0.9, em ordem de peso
 
-## 2. Os quatro bloqueios, em ordem de peso
+1. **O driver se declarava não conformante e exigia override**
+   (`src/panfrost/vulkan/panvk_device.c`): sem
+   `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`, `VK_ERROR_INCOMPATIBLE_DRIVER`.
+   No Mesa 26.3.3 o gate continua para `arch != 7`; o patch
+   `0003-panvk-enable-v7-features.patch` o remove **só para `arch == 7`**
+   (`panvk_physical_device.c`).
+2. **O PPSSPP 2.0.1 não tem WSI Vulkan no KMSDRM**: `DetermineVulkanWindowSystem`
+   em `SDL/SDLUtil.cpp` só conhece **X11, Wayland e Metal** e termina em
+   `"Unable to determine Vulkan window system from SDL3 window properties"`.
+   Continua verdade — habilitar panvk não muda o PPSSPP.
+3. **O Buildroot 2025.02 não tem símbolo para o panvk** (`package/mesa3d/Config.in`
+   só oferece `VULKAN_DRIVER_BROADCOM`, `INTEL`, `SWRAST` e `VIRTIO`). Resolvido
+   neste fork com o símbolo `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST` em
+   `buildroot-external/Config.in`, mais `buildroot-external/external.mk` e o
+   pacote `host-mesa3d-tools` (§2.2).
+4. **O custo não era zero**: ~8,5 MB na imagem. Com o Mesa 26.3.3 o driver
+   `libvulkan_panfrost.so` fica em **17 154 768 B** (16,4 MiB, build sem strip
+   na medição) e o loader é o `libvulkan.so.1` do Buildroot (`vulkan-loader`).
+   Como os aparelhos com `arch == 7` agora têm um caminho Vulkan funcional, o
+   custo é aceito de forma explícita (o R35S, `arch 6`, não paga).
 
-### 2.1 O driver se declara não conformante — e exige um override para abrir
+### O que o Buildroot 2025.02 ainda não tem (e como este fork resolve)
 
-`src/panfrost/vulkan/panvk_device.c` (Mesa 24.0.9):
+O Mesa **26.3.3** não compila com a receita do Buildroot 2025.02 sem ajustes:
 
-```c
-if (!getenv("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER")) {
-    return vk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
-        "WARNING: panvk is not a conformant vulkan implementation, "
-        "pass PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 if you know what you're doing.");
-}
-```
+| Problema | Solução neste repositório |
+| --- | --- |
+| `package/mesa3d/mesa3d.mk` fixa `MESA3D_VERSION = 24.0.9` com `=` | `override MESA3D_VERSION = 26.3.3` em `config/package-overrides.mk` |
+| Opções de meson que não existem no 26.3.3 (`-Ddri3`, `-Dgallium-omx`, `-Dgallium-xa`, `-Dgallium-vdpau`, `-Dgallium-vc4-neon`, `-Dgallium-opencl`, `-Dosmesa`) | `filter-out` em `buildroot-external/external.mk` |
+| `GALLIUM_DRIVER_SWRAST` agora se chama `softpipe` em `src/gallium/drivers/` | `patsubst swrast,softpipe` em `MESA3D_GALLIUM_DRIVERS-y` |
+| `mesa_clc` (compila os `.cl` do libpan) exige LLVM/Clang no host; o build é `-Dllvm=disabled` | Patch `0004-build-without-llvm-prebuilt-libpan.patch` + `buildroot-external/mesa3d/prebuilt/libpan_v*.spv` + `host-mesa3d-tools` (só `vtn_bindgen2` e `panfrost_compile`, sem LLVM) |
+| O Buildroot 2025.02 não tem `host-libdrm`; `pan_kmod.c` inclui `xf86drm.h` sem condicional | `buildroot-external/package/libdrm-host` (reusa o tarball `libdrm-2.4.124`, drivers KMS desligados) |
+| `package/mesa3d` do 2025.02 aplica os 4 patches do Mesa 24.0.9 sobre o 26.3.3 | `override MESA3D_PKGDIR` para um diretório vazio (`buildroot-external/mesa3d/pkgdir`) — os patches vêm só do `BR2_GLOBAL_PATCH_DIR` |
+| `MESA3D_DEPENDENCIES += ...` no `external.mk` não cria ordem de build (`FINAL_DEPENDENCIES` já expandido) | pré-requisito explícito `$(MESA3D_DIR)/.stamp_configured: \| host-mesa3d-tools host-python-pyyaml` |
+| `Mesa 26` exige PyYAML no build (`u_format_parse.py`) | `MESA3D_DEPENDENCIES += host-python-pyyaml` |
+| PanVK sem símbolo de Kconfig | `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST` em `buildroot-external/Config.in` |
 
-Sem a variável, **nenhum** app Vulkan enxerga GPU. Com ela, todo app enxerga
-uma implementação declaradamente experimental. Nenhuma das duas é o que se quer
-numa imagem que vai para o cliente — e não é uma opinião: é o upstream dizendo.
+Os patches de código do Mesa ficam em
+`buildroot-external/patches/mesa3d/26.3.3/`:
 
-### 2.2 O PPSSPP 2.0.1 **não consegue** usar Vulkan no KMSDRM
+| Patch | O que faz |
+| --- | --- |
+| `0001-panfrost-enable-gl33-on-bifrost-v7.patch` | `is_gl3 = (dev->debug & PAN_DBG_GL3) || dev->arch == 7`: OpenGL 3.3 Core/GLSL 3.30 sem `PAN_MESA_DEBUG=gl3` |
+| `0002-panfrost-cpu-timestamp-fallback.patch` | kernel 6.12 (panfrost UAPI 1.2.0) não fornece `SYSTEM_TIMESTAMP_FREQUENCY`: fallback de CPU em `PIPE_QUERY_TIMESTAMP`/`TIME_ELAPSED`/`TIMESTAMP_DISJOINT`, destravando `ARB_timer_query` e GL 3.3 |
+| `0003-panvk-enable-v7-features.patch` | remove o gate do `arch == 7`; habilita `VK_EXT_descriptor_indexing` + `descriptorIndexing` (inclui `descriptorBindingUpdateAfterBind`/`UpdateUnusedWhilePending`/`PartiallyBound`), `shaderFloat16`, `extendedDynamicState3ProvokingVertexMode`; mantém `shader*ArrayNonUniformIndexing = PAN_ARCH >= 9` e `customBorderColorWithoutFormat = PAN_ARCH != 7` |
+| `0004-build-without-llvm-prebuilt-libpan.patch` | usa os SPIR-V pré-compilados do libpan e dispensa `mesa_clc`/LLVM; `vtn_bindgen2` continua sendo construído quando há panfrost |
 
-O PPSSPP é o motivo prático da pergunta (é o emulador desta rodada). Em Linux
-ele usa SDL3, e o `DetermineVulkanWindowSystem` (`SDL/SDLUtil.cpp`) só conhece
-**X11, Wayland e Metal**:
+---
 
-```cpp
-void *x11Display = SDL_GetPointerProperty(windowProps, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
-...
-*errorMessage = "Unable to determine Vulkan window system from SDL3 window properties";
-return false;
-```
+## 2. Mesa 26.3.3 + PanVK no Bifrost v7 — habilitado
 
-Medido no X55 com `--graphics=vulkan`: essa mensagem, e o PPSSPP cai no OpenGL
-(o caminho que já funciona a 60 fps em MHP3rd). Não existe `VK_KHR_display` no
-caminho dele — habilitar panvk não mudaria **nada** no PPSSPP.
+### 2.1 O que foi medido no X55 (26/12/2026)
 
-### 2.3 O Buildroot 2025.02 não tem símbolo para o panvk
+Ambiente: X55, kernel 6.12, Mesa **26.3.3** (compilado com os patches acima,
+sem LLVM), PanVK `libvulkan_panfrost.so`, loader Vulkan do Buildroot, **sem
+nenhuma variável de ambiente** (`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER` não é
+mais necessária na v7).
 
-`package/mesa3d/Config.in` só oferece `VULKAN_DRIVER_BROADCOM`, `INTEL`,
-`SWRAST` e `VIRTIO`; `mesa3d.mk` só passa `-Dvulkan-drivers=` quando
-`BR2_PACKAGE_MESA3D_VULKAN_DRIVER` está ligado. Para habilitar panvk seria
-preciso **patch de `mesa3d/Config.in` + `mesa3d.mk`** (em `buildroot-external/`,
-como o `sdl2` e o `sdl3`) mais `BR2_PACKAGE_VULKAN_LOADER=y` e um hook para
-instalar o ICD json + `libvulkan_panfrost.so`. Não é uma linha de fragmento.
+- `vkEnumeratePhysicalDevices`: `Mali-G52 r1 MC1 (Panfrost)`,
+  **apiVersion 1.3.363**, `driverVersion=0x6803003`, **160 extensões**.
+  O aviso *"WARNING: panvk is not a conformant Vulkan implementation, testing
+  use only"* ainda é impresso — é experimental.
+- `vulkan-probe --enum`: PASS (1 device).
+- `vk_tri_test`: triângulo Vulkan 1.3 com `VK_KHR_dynamic_rendering` +
+  `VK_KHR_synchronization2` + draw: pixel `64,128,191,255` — PASS.
+- `vk_v7_test`: array de descriptors runtime indexado por push constant
+  (`0..3`) e `shaderFloat16` — PASS.
+- `vk_prov_test`: provoking vertex dinâmico `FIRST`/`LAST` via
+  `VK_EXT_extended_dynamic_state3` — PASS.
+- `vk_info_probe` (features relevantes para `arch == 7`):
 
-### 2.4 O custo não é zero
+| Feature / propriedade | Valor na v7 |
+| --- | --- |
+| `apiVersion` | 1.3.363 |
+| extensões | 160 (inclui `VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_EXT_provoking_vertex`, `VK_EXT_descriptor_indexing`, `VK_EXT_extended_dynamic_state*`) |
+| `descriptorIndexing` / `runtimeDescriptorArray` / `descriptorBindingVariableDescriptorCount` | **1** |
+| `descriptorBindingPartiallyBound` / `descriptorBindingUpdateUnusedWhilePending` | **1** |
+| `descriptorBinding*UpdateAfterBind` (sampler, sampled image, uniform buffer, storage buffer, etc.) | **habilitados** (teste funcional `vk_di_test`: update-after-bind + descriptor array partially bound com `vkUpdateDescriptorSets` após `vkCmdBeginCommandBuffer` — PASS) |
+| `shaderFloat16` | **1** (teste funcional PASS) |
+| `extendedDynamicState3ProvokingVertexMode` / `provokingVertex` | **1** / **1** (FIRST/LAST PASS) |
+| `customBorderColors` / `customBorderColorWithoutFormat` | 1 / **0** (v7 usa reswizzle AFBC BGR no border color) |
+| `samplerFilterMinmax` | **0** (descritor SAMPLER da v7 não tem campo Reduction mode; só v10+) |
+| `transformFeedback` / `geometryStreams` | **0** (PanVK 26.3.3 não implementa XFB; GS/tess por compute só em CSF v10+ com `src/poly` + drirc `panvk_enable_gs_xfb`) |
+| `shader*ArrayNonUniformIndexing` | **0** (intencional: na v7 o índice não-uniforme divergente por lane colapsa para o primeiro lane do quad; indexação uniforme via push constant funciona — testada) |
+| `drawIndirectCount` | 0 (`PAN_GPU_SUPPORTS_DRAW_INDIRECT` só em v10+; indirect draw é resolvido na CPU na v7) |
 
-~8,5 MB na imagem (7,5 MiB do driver + 0,6 MiB do loader + json) para **zero**
-apps da imagem que usem Vulkan hoje:
-- o launcher e a engine são SDL2 + GLES3 (`graphics_api_min: vulkan` é
-  **recusado** pelo validador do `forge.json`, ver [`dependencies-manifest.md`](dependencies-manifest.md));
-- o RetroArch foi compilado com `--disable-vulkan`;
-- o PPSSPP não tem WSI no KMSDRM (§2.2).
+Nenhum `JS_FAULT`/`DATA_INVALID_FAULT` do panfrost no `dmesg` após os testes.
 
-## 3. Como foi medido (e como repetir)
+### 2.2 Como habilitar no build
 
-O probe está versionado: `scripts/vulkan-probe.c` + `scripts/vulkan-probe.sh`.
+- `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` no
+  `device/powkiddy x55/defconfig` e `device/powkiddy x35h/defconfig` (os dois
+  RK3566/Bifrost v7). O símbolo (em `buildroot-external/Config.in`) seleciona
+  `BR2_PACKAGE_MESA3D_VULKAN_DRIVER` e `BR2_PACKAGE_VULKAN_LOADER` (que puxa
+  `BR2_PACKAGE_VULKAN_HEADERS`).
+- `buildroot-external/external.mk` acrescenta `panfrost` a
+  `MESA3D_VULKAN_DRIVERS-y`, monta `host-mesa3d-tools` (sem LLVM) e copia os
+  SPIR-V pré-compilados para `src/panfrost/libpan/prebuilt/`.
+- Artefatos instalados na imagem: `/usr/lib/libvulkan_panfrost.so` (16,2 MB
+  no build do Buildroot), `/usr/lib/libvulkan.so.1.3.262` (loader),
+  `/usr/share/vulkan/icd.d/panfrost_icd.cortex-a55.json` (nome gerado pelo
+  Mesa 26.3.3 com a arquitetura; o loader lê todos os `*.json` do diretório),
+  `/usr/lib/libgallium-26.3.3.so`, `/usr/lib/libEGL.so.1.0.0`,
+  `/usr/lib/libGLESv2.so.2.0.0`, `/usr/lib/libGLESv1_CM.so.1.1.0`,
+  `/usr/lib/libgbm.so.1.0.0`, `/usr/lib/gbm/dri_gbm.so`,
+  `/usr/share/drirc.d/00-panvk-defaults.conf` e `00-panfrost-defaults.conf`.
+  (No Mesa 26 o EGL/GBM linkam direto `libgallium-26.3.3.so`; não há
+  `*_dri.so` em `/usr/lib/dri` — o megadriver antigo do 24.0.9 não é usado.)
+- **R35S (Mali-G31, `arch 6`): não liga.** O patch mantém o gate
+  `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER` para `arch == 6` e as features
+  `PAN_ARCH >= 7` não existem lá; ligar o símbolo na v6 só gastaria imagem.
 
-```bash
-# uma vez, no work local do aparelho (NÃO commitado — ver abaixo):
-#   BR2_PACKAGE_VULKAN_LOADER=y no .config do work && make vulkan-loader
-#   no build do mesa3d-24.0.9:
-#     meson configure . -Dvulkan-drivers=panfrost
-#     ninja src/panfrost/vulkan/libvulkan_panfrost.so
+### 2.2.1 Validado com os binários que o Buildroot gerou (26/12/2026)
 
-bash scripts/vulkan-probe.sh              # compila
-bash scripts/vulkan-probe.sh --run 10.55.0.2
-```
+O build completo de `powkiddy-x55` (`scripts/build-in-container.sh powkiddy-x55`,
+log em `work/powkiddy-x55/build.log`) passou com `rc=0` e gerou
+`out/powkiddy-x55/{rootfs.ext4,Image,dtb,...}`. Os binários de
+`target/usr/lib` foram copiados para o X55 e TODOS os testes repetiram:
 
-Saída medida no X55 em 21/12/2026:
+- `gl_ver_probe`: `3.3 (Core Profile) Mesa 26.3.3`, GLSL 3.30, 184 extensões
+- `gl33_test`: PASS · `gl33_features`: 0 falhas · `giochi-opengl --resumo`:
+  `OpenGL ES 3.1 Mesa 26.3.3 | 44 PASS, 0 FAIL, 2 SKIP`
+- `vk_info_probe`: api 1.3.363, 160 extensões; `vk_v7_test`, `vk_di_test`,
+  `vk_prov_test`, `vk_tri_test` e `vulkan-probe` (`--enum`, `--clear-img`,
+  render pass `loadOp=CLEAR`) todos PASS — sem variável de ambiente
+- `giochi-selftest`: **46 PASS, 0 FAIL, 3 WARN (rede/bateria/relógio,
+  pré-existentes), 1 SKIP** (kmscube); `dmesg` sem `JS_FAULT`/`DATA_INVALID_FAULT`
+- `node tests/run-all.mjs`: **1077 PASS, 0 FAIL, 1 SKIP**
 
-```text
---- 1. sem o override (esperado: devices: 0)
-devices: 0
---- 2. com PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 (esperado: Mali-G52 r1)
-WARNING: panvk is not a conformant Vulkan implementation, testing use only.
-devices: 1
-  [0] Mali-G52 r1 (Panfrost)  api=1.0.274  driver=0x6000009  type=1
-      queue[0] flags=0x7 count=1
-      heap[0] 983 MiB flags=0x1
---- 3. clear por vkCmdClearColorImage (esperado PASS 64,128,191,255)
-vkCmdClearColorImage: pixel[0] = 64,128,191,255  (esperado 64,128,191,255)
-RESULTADO clear-img: PASS
---- 4. render pass loadOp=CLEAR sem draw (esperado FALHOU no Mesa 24.0.9)
-submit+fence: OK
-pixel[0] = 0,0,0,0  (esperado 64,128,191,255)
-RESULTADO: FALHOU (clear nao chegou ao buffer)
-```
+### 2.3 O que NÃO foi medido
 
-O probe roda em `/tmp/vk` (tmpfs) e não toca em `/usr` nem no DRM: é 100%
-offscreen, sem surface. Nada do panvk foi instalado na imagem do X55.
+- **Um emulador ou jogo Vulkan de verdade desenhando em tela** (PS2, Switch,
+  PSP, DXVK/Zink). O que foi provado é: device criado, pipeline gráfico 1.3
+  com dynamic rendering/synchronization2, descriptor indexing (uniforme e
+  update-after-bind), `shaderFloat16` e provoking vertex dinâmico, com pixel
+  lido de volta.
+- **Desempenho** do PanVK 26.3.3 contra GLES/panfrost.
+- **O R35S** (`arch 6`, Mali-G31): o PanVK não está habilitado lá.
+- O PPSSPP continua sem WSI Vulkan no KMSDRM; para ele o caminho segue sendo
+  OpenGL/GLES.
 
-**Nota sobre o work local:** construir o panvk reconfigurou o build dir do
-`mesa3d` do work de teste (`-Dvulkan-drivers=panfrost`) e ligou
-`BR2_PACKAGE_VULKAN_LOADER=y` no `.config` **desse work** — não está em
-fragmento, defconfig nem `buildroot-external/`, e o próximo build (do zero, ou
-`prepare-config` + `olddefconfig`) volta ao que a árvore declara.
+---
 
-## 4. Quando reavaliar
+## 3. Os testes que prendem a decisão
 
-Três condições independentes — qualquer uma que mude reabre a pergunta:
-
-1. **Mesa com panvk conformante.** O Mesa 24.0.9 é da série 24.0 (2024), e é
-   o próprio driver que se recusa a abrir sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`
-   ("not a conformant vulkan implementation, testing use only"). Um upgrade do
-   Buildroot (ou de Mesa) em que essa recusa não exista mais é o sinal para
-   reavaliar. O gate de upgrade já existe (`tests/buildroot-upgrade.test.mjs`);
-   ao subir, conferir o `panvk_device.c`.
-2. **Um app concreto que peça Vulkan e rode no KMSDRM.** Nenhum dos da imagem
-   pede. O primeiro candidato natural é um jogo Godot 4 **Forward+** — e o
-   contrato atual o recusa (`graphics_api_min: vulkan`), o que também teria de
-   ser revisto.
-3. **o PPSSPP ganhar WSI Vulkan no KMSDRM** (Vulkan display) — hoje não tem.
-
-Enquanto as três forem "não", habilitar panvk adiciona ~8,5 MB, exige patch de
-Mesa/Buildroot e um override de ambiente que diz ao driver que ele está quebrado
-— para nada.
-
-## 5. O que NÃO foi medido
-
-- **Um app Vulkan de verdade desenhando** (pipeline gráfico, triangle, swap).
-  O que foi provado é: device criado, job submetido, fence sinalizado e o
-  resultado do clear de uma imagem (via `vkCmdClearColorImage`) chegando ao
-  host.
-- **Desempenho** do panvk contra GLES/panfrost.
-- **Drivers de kernel** de outros aparelhos (R35S = Mali-G31, `pan_arch` 6,
-  também aceito pelo `panvk_device.c`; X35H = G52 como a X55). O probe foi
-  rodado só na X55.
-
-## 6. Os testes que prendem a decisão
-
-`tests/panvk.test.mjs` falha se alguém:
-- ligar `BR2_PACKAGE_VULKAN_LOADER=y` em fragmento/defconfig/`buildroot-external/`
-  ou pedir `vulkan-drivers=...panfrost` / `libvulkan_panfrost` na imagem;
-- tirar do documento a recusa do driver (`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`),
-  a limitação do render pass, o limite do PPSSPP ou os números medidos.
-
-Quem decidir habilitar tem de rever o doc **e** este teste — a decisão fica
-visível no diff, que é o mesmo desenho do gate do `gpu-drivers`.
+`tests/panvk.test.mjs` agora:
+- exige `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` nos defconfigs dos
+  aparelhos com panfrost **v7** (X55 e X35H) e proíbe nos aparelhos com
+  panfrost v6 (R35S) — a decisão fica visível no diff;
+- exige o símbolo em `buildroot-external/Config.in`, os patches do Mesa em
+  `buildroot-external/patches/mesa3d/26.3.3/` e o `host-mesa3d-tools` em
+  `buildroot-external/package/mesa3d-tools/`;
+- lê `docs/avaliacao-panvk.md` e falha se alguém apagar o histórico do
+  24.0.9 (o gate `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`, o
+  `VK_ERROR_INCOMPATIBLE_DRIVER`, `0 devices`, os tamanhos `7 916 744` /
+  `661 064`, o PPSSPP/KMSDRM) ou os números/limites medidos no 26.3.3
+  (`apiVersion 1.3.363`, `160 extensões`, `samplerFilterMinmax`,
+  `transformFeedback`, `descriptorBindingPartiallyBound`, etc.);
+- continua rodando o probe (`scripts/vulkan-probe.sh --help`) e conferindo o
+  `scripts/vulkan-probe.c`.

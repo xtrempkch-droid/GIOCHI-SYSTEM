@@ -1,0 +1,158 @@
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -452,8 +452,13 @@
+    }
+ 
+    switch (arch) {
+-   case 6:
+    case 7:
++      /* Mali-G52 (Bifrost v7): enabled in this fork; was gated behind
++       * PAN_I_WANT_A_BROKEN_VULKAN_DRIVER upstream.
++       */
++      break;
++
++   case 6:
+    case 11:
+    case 14:
+       if (!os_get_option("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER")) {
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -161,7 +161,7 @@
+ #ifdef VK_USE_PLATFORM_DISPLAY_KHR
+       .EXT_display_control = true,
+ #endif
+-      .EXT_descriptor_indexing = PAN_ARCH >= 9,
++      .EXT_descriptor_indexing = PAN_ARCH >= 7,
+       .EXT_dynamic_rendering_unused_attachments = true,
+       .EXT_extended_dynamic_state = true,
+       .EXT_extended_dynamic_state2 = true,
+@@ -388,30 +388,39 @@
+       .storagePushConstant8 = true,
+       .shaderBufferInt64Atomics = PAN_ARCH >= 9,
+       .shaderSharedInt64Atomics = PAN_ARCH >= 9,
+-      .shaderFloat16 = PAN_ARCH >= 10,
++      .shaderFloat16 = PAN_ARCH >= 7,
+       .shaderInt8 = true,
+       /* In theory, update-after-bind is supported on bifrost, but the
+        * descriptor limits would be too low for the descriptorIndexing feature.
+        */
+-      .descriptorIndexing = PAN_ARCH >= 9,
++      .descriptorIndexing = PAN_ARCH >= 7,
+       .shaderInputAttachmentArrayDynamicIndexing = true,
+       .shaderUniformTexelBufferArrayDynamicIndexing = true,
+       .shaderStorageTexelBufferArrayDynamicIndexing = true,
+-      .shaderUniformBufferArrayNonUniformIndexing = true,
+-      .shaderSampledImageArrayNonUniformIndexing = true,
+-      .shaderStorageBufferArrayNonUniformIndexing = true,
+-      .shaderStorageImageArrayNonUniformIndexing = true,
+-      .shaderInputAttachmentArrayNonUniformIndexing = true,
+-      .shaderUniformTexelBufferArrayNonUniformIndexing = true,
+-      .shaderStorageTexelBufferArrayNonUniformIndexing = true,
+-      .descriptorBindingUniformBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingSampledImageUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingStorageImageUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingStorageBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingUniformTexelBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingStorageTexelBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingUpdateUnusedWhilePending = PAN_ARCH >= 9,
+-      .descriptorBindingPartiallyBound = PAN_ARCH >= 9,
++      /* Bifrost v7 (Mali-G52) can index descriptor arrays dynamically when
++       * the index is uniform/quasi-uniform, but per-lane divergent non-uniform
++       * indexing collapses to the first lane of each fragment quad. Only
++       * expose the non-uniform bits from Valhall (v9) onwards.
++       */
++      .shaderUniformBufferArrayNonUniformIndexing = PAN_ARCH >= 9,
++      .shaderSampledImageArrayNonUniformIndexing = PAN_ARCH >= 9,
++      .shaderStorageBufferArrayNonUniformIndexing = PAN_ARCH >= 9,
++      .shaderStorageImageArrayNonUniformIndexing = PAN_ARCH >= 9,
++      .shaderInputAttachmentArrayNonUniformIndexing = PAN_ARCH >= 9,
++      .shaderUniformTexelBufferArrayNonUniformIndexing = PAN_ARCH >= 9,
++      .shaderStorageTexelBufferArrayNonUniformIndexing = PAN_ARCH >= 9,
++      /* Bifrost descriptor sets live in a GPU-visible BO and are flushed on
++       * write, and descriptor copies happen per draw on the GPU, so update
++       * after bind and partially bound sets are functional on v7 too.
++       */
++      .descriptorBindingUniformBufferUpdateAfterBind = PAN_ARCH >= 7,
++      .descriptorBindingSampledImageUpdateAfterBind = PAN_ARCH >= 7,
++      .descriptorBindingStorageImageUpdateAfterBind = PAN_ARCH >= 7,
++      .descriptorBindingStorageBufferUpdateAfterBind = PAN_ARCH >= 7,
++      .descriptorBindingUniformTexelBufferUpdateAfterBind = PAN_ARCH >= 7,
++      .descriptorBindingStorageTexelBufferUpdateAfterBind = PAN_ARCH >= 7,
++      .descriptorBindingUpdateUnusedWhilePending = PAN_ARCH >= 7,
++      .descriptorBindingPartiallyBound = PAN_ARCH >= 7,
+       .descriptorBindingVariableDescriptorCount = true,
+       .runtimeDescriptorArray = true,
+       .samplerFilterMinmax = PAN_ARCH >= 10,
+@@ -557,7 +566,7 @@
+       .extendedDynamicState3DepthClipEnable = true,
+       .extendedDynamicState3SampleLocationsEnable = false,
+       .extendedDynamicState3ColorBlendAdvanced = false,
+-      .extendedDynamicState3ProvokingVertexMode = false,
++      .extendedDynamicState3ProvokingVertexMode = true,
+       .extendedDynamicState3LineRasterizationMode = true,
+       .extendedDynamicState3LineStippleEnable = false,
+       .extendedDynamicState3DepthClipNegativeOneToOne = false,
+@@ -1100,10 +1109,9 @@
+       .shaderRoundingModeRTZFloat16 = true,
+       .shaderRoundingModeRTZFloat32 = true,
+       .shaderRoundingModeRTZFloat64 = false,
+-      .maxUpdateAfterBindDescriptorsInAllPools =
+-         PAN_ARCH >= 9 ? UINT32_MAX : 0,
+       /* VK_EXT_descriptor_indexing */
+-      .maxUpdateAfterBindDescriptorsInAllPools = PAN_ARCH >= 9 ? UINT32_MAX : 0,
++      .maxUpdateAfterBindDescriptorsInAllPools =
++         PAN_ARCH >= 7 ? UINT32_MAX : 0,
+       .shaderUniformBufferArrayNonUniformIndexingNative = false,
+       .shaderSampledImageArrayNonUniformIndexingNative = false,
+       .shaderStorageBufferArrayNonUniformIndexingNative = false,
+@@ -1112,35 +1120,35 @@
+       .robustBufferAccessUpdateAfterBind = PAN_ARCH >= 9,
+       .quadDivergentImplicitLod = false,
+       .maxPerStageDescriptorUpdateAfterBindSamplers =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_SAMPLERS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_SAMPLERS : 0,
+       .maxPerStageDescriptorUpdateAfterBindUniformBuffers =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_UNIFORM_BUFFERS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_UNIFORM_BUFFERS : 0,
+       .maxPerStageDescriptorUpdateAfterBindStorageBuffers =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_STORAGE_BUFFERS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_STORAGE_BUFFERS : 0,
+       .maxPerStageDescriptorUpdateAfterBindSampledImages =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_SAMPLED_IMAGES : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_SAMPLED_IMAGES : 0,
+       .maxPerStageDescriptorUpdateAfterBindStorageImages =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_STORAGE_IMAGES : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_STORAGE_IMAGES : 0,
+       .maxPerStageDescriptorUpdateAfterBindInputAttachments =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_INPUT_ATTACHMENTS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_INPUT_ATTACHMENTS : 0,
+       .maxPerStageUpdateAfterBindResources =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_RESOURCES : 0,
++         PAN_ARCH >= 7 ? MAX_PER_STAGE_RESOURCES : 0,
+       .maxDescriptorSetUpdateAfterBindSamplers =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_SAMPLERS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_SET_SAMPLERS : 0,
+       .maxDescriptorSetUpdateAfterBindUniformBuffers =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_UNIFORM_BUFFERS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_SET_UNIFORM_BUFFERS : 0,
+       .maxDescriptorSetUpdateAfterBindUniformBuffersDynamic =
+-         PAN_ARCH >= 9 ? MAX_DYNAMIC_UNIFORM_BUFFERS : 0,
++         PAN_ARCH >= 7 ? MAX_DYNAMIC_UNIFORM_BUFFERS : 0,
+       .maxDescriptorSetUpdateAfterBindStorageBuffers =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_STORAGE_BUFFERS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_SET_STORAGE_BUFFERS : 0,
+       .maxDescriptorSetUpdateAfterBindStorageBuffersDynamic =
+-         PAN_ARCH >= 9 ? MAX_DYNAMIC_STORAGE_BUFFERS : 0,
++         PAN_ARCH >= 7 ? MAX_DYNAMIC_STORAGE_BUFFERS : 0,
+       .maxDescriptorSetUpdateAfterBindSampledImages =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_SAMPLED_IMAGES : 0,
++         PAN_ARCH >= 7 ? MAX_PER_SET_SAMPLED_IMAGES : 0,
+       .maxDescriptorSetUpdateAfterBindStorageImages =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_STORAGE_IMAGES : 0,
++         PAN_ARCH >= 7 ? MAX_PER_SET_STORAGE_IMAGES : 0,
+       .maxDescriptorSetUpdateAfterBindInputAttachments =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_INPUT_ATTACHMENTS : 0,
++         PAN_ARCH >= 7 ? MAX_PER_SET_INPUT_ATTACHMENTS : 0,
+       .supportedDepthResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT |
+                                     VK_RESOLVE_MODE_AVERAGE_BIT |
+                                     VK_RESOLVE_MODE_MIN_BIT |

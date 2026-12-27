@@ -68,11 +68,14 @@
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e
   a regra de licença do `libmali`: **fora** da imagem base.
-- [panvk (Vulkan sobre panfrost): avaliado](avaliacao-panvk.md) — **não entra**
-  no Mesa 24.0.9: o driver exige `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` e se
-  declara não conformante, o clear por render pass sem draw não executa, o
-  PPSSPP 2.0.1 não tem WSI Vulkan no KMSDRM e o Buildroot 2025.02 não tem
-  símbolo para ele. Medido com `scripts/vulkan-probe.sh --run`.
+- [panvk (Vulkan sobre panfrost): avaliado no 24.0.9 e habilitado no 26.3.3](avaliacao-panvk.md)
+  — no Mesa 26.3.3 da Bifrost v7 (X55/X35H) o PanVK 1.3.363 abre a GPU sem
+  override e executa pipeline 1.3 (`VK_KHR_dynamic_rendering` +
+  `synchronization2`), descriptor indexing (com update-after-bind), `float16`
+  e provoking vertex dinâmico; o R35S (v6) fica fora. O histórico do 24.0.9
+  (o driver exigia `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, o clear por render
+  pass sem draw falhava, o PPSSPP 2.0.1 não tem WSI Vulkan no KMSDRM)
+  continua no mesmo doc. Medido com `scripts/vulkan-probe.sh --run`.
 - [OpenXCloud (Xbox Cloud Gaming): avaliado](avaliacao-openxcloud.md) —
   promissor como app de loja (GPL-3.0, `/user`), sobre imagem com
   `GIOCHI_WITH_GODOT=1` (cage + eudev). Medido no host: release só amd64,

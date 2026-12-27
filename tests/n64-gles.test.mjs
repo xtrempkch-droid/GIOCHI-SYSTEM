@@ -104,7 +104,7 @@ test("o core N64 não entra na imagem: é app de terceiros em /user (GPL)", asyn
   for (const d of dirs) {
     const abs = path.join(ROOT, d);
     try {
-      for (const f of await readdir(abs, { recursive: true })) {
+      for (const f of await readdir(abs, { recursive: true, withFileTypes: true }).then((e) => e.filter((d) => d.isFile()).map((d) => path.relative(abs, path.join(d.parentPath, d.name))))) {
         // `recursive: true` devolve diretórios também; ler um deles dá EISDIR.
         if (path.extname(f)) arquivos.push(path.join(abs, f));
       }

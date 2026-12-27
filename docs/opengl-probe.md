@@ -148,9 +148,10 @@ em 2 min.
   aparelho ainda desenha, mas o suporte não é o anunciado — `FAIL` falso ou
   severo demais ensina a ignorar o bloco, §12.34); exit 2 vira `WARN` com a
   causa ("sem contexto EGL/GLES"); binário ausente vira `SKIP`.
-- **Vulkan não é testado**: o `panvk` está fora da imagem (§12.103) e o
-  `libmali` traz Vulkan/OpenCL no blob, mas não há loader Vulkan nem decisão de
-  produto para isso. A sonda mede EGL + GLES apenas.
+- **Vulkan não é testado**: o PanVK do Mesa 26.3.3 está habilitado na Bifrost
+  v7 (X55/X35H) desde 26/12/2026 (`docs/avaliacao-panvk.md`), mas a sonda mede
+  EGL + GLES apenas — para Vulkan existe `scripts/vulkan-probe.sh`. O `libmali`
+  traz Vulkan/OpenCL no blob, sem loader/ICD na imagem.
 - **Desempenho não é testado** — isto é suporte funcional. Para fps/throughput
   use `scripts/gpu-bench.sh` e `scripts/kmsdrm-flip-probe.sh`.
 

@@ -693,11 +693,13 @@ listagem e `--rodar 1` resolvia para `/user/ppsspp/jogos/Monster`. Trocado por
 - **RetroArch** (`glcore` do pacote não usa o SDL2; `gl` + `gl_sdl` usa e gira):
   medido no menu RGUI, 1280×720 na vista girada — ver
   [`retroarch.md`](retroarch.md) §5-A ("Contraprova").
-- **panvk (Vulkan sobre panfrost)**: medido e **não** habilitado — o Mesa 24.0.9
-  se recusa a abrir sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, o clear por
-  render pass sem draw não executa, o PPSSPP não tem WSI Vulkan no KMSDRM e o
-  Buildroot 2025.02 não tem símbolo para ele. Ver
-  [`avaliacao-panvk.md`](avaliacao-panvk.md) e `AGENTS §12.103`.
+- **panvk (Vulkan sobre panfrost)**: no Mesa 24.0.9 ficou **fora** (o driver se
+  recusava a abrir sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, o clear por render
+  pass sem draw não executava e o Buildroot 2025.02 não tinha símbolo para ele).
+  Com o **Mesa 26.3.3** (26/12/2026) o PanVK 1.3.363 está **habilitado na Bifrost
+  v7** (X55/X35H) e executa pipeline 1.3; o PPSSPP continua sem WSI Vulkan no
+  KMSDRM (`DetermineVulkanWindowSystem`), então para ele o caminho segue sendo
+  OpenGL. Ver [`avaliacao-panvk.md`](avaliacao-panvk.md) e `AGENTS §12.103`/`§12.109`.
 
 ---
 

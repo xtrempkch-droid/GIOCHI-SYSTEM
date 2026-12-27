@@ -23,7 +23,7 @@ test("PPSSPP não está em nenhuma configuração da árvore (GPL fora da imagem
   for (const d of dirs) {
     const abs = path.join(ROOT, d);
     try {
-      for (const f of await readdir(abs, { recursive: true })) arquivos.push(path.join(abs, f));
+      for (const f of await readdir(abs, { recursive: true, withFileTypes: true }).then((e) => e.filter((d) => d.isFile()).map((d) => path.relative(abs, path.join(d.parentPath, d.name))))) arquivos.push(path.join(abs, f));
     } catch {
       /* pasta pode não existir */
     }
@@ -32,7 +32,7 @@ test("PPSSPP não está em nenhuma configuração da árvore (GPL fora da imagem
   for (const d of devices) {
     const abs = path.join(ROOT, "device", d);
     try {
-      for (const f of await readdir(abs, { recursive: true })) {
+      for (const f of await readdir(abs, { recursive: true, withFileTypes: true }).then((e) => e.filter((d) => d.isFile()).map((d) => path.relative(abs, path.join(d.parentPath, d.name))))) {
         const p = path.join(abs, f);
         if (/\.(fragment|defconfig|txt|mk)$/.test(f) || f === "device.json") arquivos.push(p);
       }

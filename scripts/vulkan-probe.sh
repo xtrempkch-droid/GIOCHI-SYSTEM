@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# vulkan-probe.sh — o panvk do Mesa 24.0.9 abre a GPU, e executa?
+# vulkan-probe.sh — o panvk do Mesa 26.3.3 abre a GPU, e executa?
 # ============================================================
 #
 # giochi-system:help:begin
@@ -17,32 +17,26 @@
 #   "a biblioteca existe"  ×  "cria device"  ×  "a GPU executa e o resultado
 #   chega ao host"
 #
-# O `docs/avaliacao-panvk.md` registra a medição de 21/12/2026 no X55. Este
-# script é o que permite refazê-la:
+# O `docs/avaliacao-panvk.md` registra as duas medições no X55: a do Mesa
+# 24.0.9 (21/12/2026, driver recusado sem override e clear por render pass
+# falhando) e a do Mesa 26.3.3 (26/12/2026, PanVK 1.3.363 habilitado na
+# Bifrost v7). Este script é o que permite refazê-las:
 #
-#   sem o override   -> o panvk responde VK_ERROR_INCOMPATIBLE_DRIVER e o
-#                       enumerador vê **zero** devices ("panvk is not a
-#                       conformant vulkan implementation, testing use only");
-#   --enum           -> com `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`:
-#                       `Mali-G52 r1 (Panfrost)`, api 1.0.274;
-#   --clear-img      -> `vkCmdClearColorImage` + copy + fence + leitura do
-#                       staging: `64,128,191,255` (PASS — a GPU executa);
-#   (sem modo)       -> render pass com `loadOp = CLEAR` e NENHUM draw:
-#                       `0,0,0,0` (FAIL no panvk 24.0.9 — o clear só sai no
-#                       job de fragmento, que só nasce depois de um draw).
+#   --enum       -> 26.3.3: `Mali-G52 r1 MC1`, api 1.3.363, 1 device, SEM
+#                   variável de ambiente (24.0.9: zero devices sem
+#                   `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`);
+#   --clear-img  -> `vkCmdClearColorImage` + copy + fence + leitura do
+#                   staging: `64,128,191,255` (PASS desde o 24.0.9);
+#   (sem modo)   -> render pass com `loadOp = CLEAR` e NENHUM draw:
+#                   `64,128,191,255` (PASS no 26.3.3; FALHAVA no 24.0.9, onde
+#                   o clear só saía junto do job de fragmento de um draw).
 #
-# ## O que ele precisa no work (e NÃO entra na imagem)
+# ## O que ele lê do work
 #
-# O Buildroot 2025.02 não tem símbolo para o panvk (`package/mesa3d/Config.in`
-# só tem broadcom/intel/swrast/virtio). Para medir foi preciso, no work local:
-#
-#   BR2_PACKAGE_VULKAN_LOADER=y no .config do work e `make vulkan-loader`
-#       -> $WORK/target/usr/lib/libvulkan.so.1.3.262 + vulkan-headers
-#   no build dir do mesa3d-24.0.9:
-#       meson configure . -Dvulkan-drivers=panfrost
-#       ninja src/panfrost/vulkan/libvulkan_panfrost.so
-#
-# Nada disso é commitado: o probe só LÊ os artefatos que já estão no work.
+# Com a integração do Mesa 26.3.3 (`BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y`),
+# o próprio build do aparelho constrói tudo: vulkan-loader, vulkan-headers e o
+# `libvulkan_panfrost.so` dentro de `$WORK/build/mesa3d-26.3.3/build`. O probe
+# só LÊ esses artefatos e o ICD json gerado pelo Mesa.
 #
 # ## Onde ele mexe no aparelho
 #
@@ -115,11 +109,15 @@ for p in "$WORK"/build/mesa3d-*/build/src/panfrost/vulkan/libvulkan_panfrost.so;
 done
 [ -n "$PANVK" ] || {
     echo "ERRO: libvulkan_panfrost.so não foi construído no build do mesa3d." >&2
-    echo "      No build dir do mesa3d-24.0.9:" >&2
-    echo "        meson configure . -Dvulkan-drivers=panfrost" >&2
-    echo "        ninja src/panfrost/vulkan/libvulkan_panfrost.so" >&2
+    echo "      Confira BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y no aparelho" >&2
+    echo "      (buildroot-external/Config.in) e refaça o build do mesa3d 26.3.3." >&2
     exit 1
 }
+
+ICD_SRC=""
+for j in "$WORK"/build/mesa3d-*/build/src/panfrost/vulkan/panfrost_icd.*.json; do
+    [ -f "$j" ] && ICD_SRC="$j" && break
+done
 
 mkdir -p "$OUT_DIR"
 echo "CC      = $CC"
@@ -147,15 +145,21 @@ mkdir -p "$STAGE"
 cp "$OUT" "$STAGE/vulkan-probe"
 cp "$LOADER" "$STAGE/libvulkan.so.1"
 cp "$PANVK" "$STAGE/libvulkan_panfrost.so"
-cat > "$STAGE/panfrost_icd.json" <<'JSON'
+if [ -n "$ICD_SRC" ]; then
+    sed 's#"library_path": "[^"]*"#"library_path": "/tmp/vk/libvulkan_panfrost.so"#' \
+        "$ICD_SRC" > "$STAGE/panfrost_icd.json"
+else
+    cat > "$STAGE/panfrost_icd.json" <<'JSON'
 {
     "ICD": {
-        "api_version": "1.0.274",
+        "api_version": "1.3.363",
+        "library_arch": "64",
         "library_path": "/tmp/vk/libvulkan_panfrost.so"
     },
-    "file_format_version": "1.0.0"
+    "file_format_version": "1.0.1"
 }
 JSON
+fi
 
 echo
 echo "=== enviando para root@$HOST:/tmp/vk ==="
@@ -176,15 +180,12 @@ ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     export LD_LIBRARY_PATH=/tmp/vk
     export VK_ICD_FILENAMES=/tmp/vk/panfrost_icd.json
 
-    echo "--- 1. sem o override (esperado: devices: 0)"
+    echo "--- 1. device sem override (esperado: 1 device, Mali-G52, api 1.3.363)"
     ./vulkan-probe --enum || true
 
-    echo "--- 2. com PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 (esperado: Mali-G52 r1)"
-    PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 ./vulkan-probe --enum || true
+    echo "--- 2. clear por vkCmdClearColorImage (esperado PASS 64,128,191,255)"
+    ./vulkan-probe --clear-img || true
 
-    echo "--- 3. clear por vkCmdClearColorImage (esperado PASS 64,128,191,255)"
-    PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 ./vulkan-probe --clear-img || true
-
-    echo "--- 4. render pass loadOp=CLEAR sem draw (esperado FALHOU no Mesa 24.0.9)"
-    PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 ./vulkan-probe || true
+    echo "--- 3. render pass loadOp=CLEAR sem draw (esperado PASS no Mesa 26.3.3)"
+    ./vulkan-probe || true
 '

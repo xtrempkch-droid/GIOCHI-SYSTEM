@@ -87,7 +87,7 @@ test("o Azahar NÃO entra na imagem: GPL-3.0 em /user (§15)", async () => {
   for (const d of dirs) {
     const abs = path.join(ROOT, d);
     try {
-      for (const f of await readdir(abs, { recursive: true })) {
+      for (const f of await readdir(abs, { recursive: true, withFileTypes: true }).then((e) => e.filter((d) => d.isFile()).map((d) => path.relative(abs, path.join(d.parentPath, d.name))))) {
         if (!path.extname(f)) continue;
         const texto = await readFile(path.join(abs, f), "utf8");
         assert.doesNotMatch(texto, /BR2_PACKAGE_(AZAHAR|CITRA)/i,

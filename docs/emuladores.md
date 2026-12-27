@@ -136,7 +136,7 @@ no `.opt` (`ParaLLEl PS2/ParaLLEl PS2.opt`).
 
 | Emulador | O que o core pede | O que a imagem/RetroArch tem | Conclusão |
 | --- | --- | --- | --- |
-| **Vita3K** | Vulkan (1.1) ou OpenGL Core 4.4; firmware `psvita-*.PUP` | GLES 3.1; RetroArch `--disable-vulkan`; panvk experimental e desligado (§12.103) | **bloqueado** |
+| **Vita3K** | Vulkan (1.1) ou OpenGL Core 4.4; firmware `psvita-*.PUP` | GLES 3.1; RetroArch da imagem é `--disable-vulkan`; PanVK 1.3 habilitado na Bifrost v7 desde 26/12/2026 (`docs/avaliacao-panvk.md`), mas ainda sem app que o use | **bloqueado** |
 | **Citra** (buildbot) | OpenGL Core 4.3 | GLES 3.1 | **bloqueado** |
 | **Azahar** (sucessor do Citra) | com `USING_GLES`: `RETRO_HW_CONTEXT_OPENGLES3` **3.2** (`src/citra_libretro/citra_libretro.cpp:579-581`); sem: OpenGL 4.3; Vulkan opcional; **tem renderizador de SOFTWARE** | panfrost Mesa 24.0.9 reporta **OpenGL ES 3.1**; não há build Linux aarch64 do Azahar (releases `2128.0-alpha1`: linux-x86_64, android-arm64, macos, windows, ios, tvos — **sem** linux-aarch64); `USING_GLES` só é ligado no CMake para Android (`src/citra_libretro/CMakeLists.txt:72-73`) | **bloqueado em GL; RODA em software** (§1.5) |
 | **Cemu** | Vulkan ou OpenGL 4.5; `libudev.so.1`; não há release aarch64 oficial | `libudev` ausente; RetroArch sem Vulkan; GLES 3.1 | **bloqueado** |

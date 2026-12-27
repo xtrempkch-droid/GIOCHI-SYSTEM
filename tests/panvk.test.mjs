@@ -1,80 +1,133 @@
 #!/usr/bin/env node
-// O panvk do Mesa 24.0.9 não é conformante e **não** entra na imagem.
+// O panvk saiu de "fora" (Mesa 24.0.9) para "habilitado no Bifrost v7"
+// (Mesa 26.3.3). Este teste prende as duas metades da decisão:
 //
-// Medido no X55 em 21/12/2026 (ver `docs/avaliacao-panvk.md`): sem
-// `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` o driver responde
-// VK_ERROR_INCOMPATIBLE_DRIVER e o enumerador vê zero devices; com a variável
-// ele mesmo imprime "not a conformant Vulkan implementation, testing use only".
-// Além disso o PPSSPP 2.0.1 não tem WSI Vulkan no KMSDRM, e o Buildroot 2025.02
-// não oferece símbolo de Kconfig para o panvk.
-//
-// Este teste existe para que habilitar o panvk seja uma decisão explícita
-// (rever o doc e este teste), não uma linha de fragmento que ninguém viu.
+//   - no Mesa 26.3.3, X55 e X35H (Mali-G52, arch 7) ligam
+//     BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y; o R35S (Mali-G31, arch 6)
+//     NÃO liga (o gate do v6 continua e as features são PAN_ARCH >= 7);
+//   - o histórico do Mesa 24.0.9 (driver recusado sem override, clear por
+//     render pass falhando, PPSSPP sem WSI no KMSDRM, tamanhos medidos)
+//     continua registrado em docs/avaliacao-panvk.md — não se apaga história
+//     ao mudar a decisão.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const DOC = readFileSync(new URL("../docs/avaliacao-panvk.md", import.meta.url), "utf8");
 const PROBE_C = readFileSync(new URL("../scripts/vulkan-probe.c", import.meta.url), "utf8");
 const PROBE_SH = fileURLToPath(new URL("../scripts/vulkan-probe.sh", import.meta.url));
+const EXTERNAL_MK = readFileSync(new URL("../buildroot-external/external.mk", import.meta.url), "utf8");
+const CONFIG_IN = readFileSync(new URL("../buildroot-external/Config.in", import.meta.url), "utf8");
+const OVERRIDES_MK = readFileSync(new URL("../config/package-overrides.mk", import.meta.url), "utf8");
 
-function listFiles(dir) {
-  const out = [];
-  const walk = (path) => {
-    for (const entry of readdirSync(path, { withFileTypes: true })) {
-      const full = `${path}/${entry.name}`;
-      if (entry.isDirectory()) walk(full);
-      else out.push(full);
-    }
-  };
-  walk(dir);
-  return out;
-}
+const defconfig = (device) =>
+  readFileSync(new URL(`../device/${device}/defconfig`, import.meta.url), "utf8");
 
-function arquivosDeImagem() {
-  const out = [];
-  for (const sub of ["config", "device", "buildroot-external"]) {
-    const root = fileURLToPath(new URL(`../${sub}/`, import.meta.url));
-    for (const file of listFiles(root)) {
-      const nome = file.split("/").pop();
-      if (/\.(fragment|mk|json|sh|conf)$/.test(file) || nome === "defconfig") out.push(file);
-    }
+test("X55 e X35H (Bifrost v7) ligam o PanVK; R35S (v6) nao", () => {
+  for (const device of ["powkiddy x55", "powkiddy x35h"]) {
+    assert.match(
+      defconfig(device),
+      /^BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y$/m,
+      `${device}: sem BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y`,
+    );
   }
-  for (const file of listFiles(fileURLToPath(new URL("../scripts/", import.meta.url)))) {
-    if (!file.endsWith(".sh")) continue;
-    // O próprio probe cita os passos que constroem o panvk no work — ele não
-    // faz parte da imagem.
-    if (file.endsWith("/vulkan-probe.sh")) continue;
-    out.push(file);
-  }
-  return out;
-}
-
-test("nenhuma configuracao da imagem liga o panvk (nem o loader vulkan)", () => {
-  const ofensores = [];
-  for (const file of arquivosDeImagem()) {
-    const texto = readFileSync(file, "utf8");
-    const rel = file.split("/GIOCHI-SYSTEM/").pop() || file;
-    if (/^\s*BR2_PACKAGE_VULKAN_(LOADER|HEADERS|TOOLS)\s*=\s*y/m.test(texto)) {
-      ofensores.push(`${rel}: liga pacote vulkan (BR2_PACKAGE_VULKAN_*)`);
-    }
-    if (/vulkan-drivers\s*=\s*[^\n]*panfrost/i.test(texto)) {
-      ofensores.push(`${rel}: pede vulkan-drivers=panfrost`);
-    }
-    if (/\blibvulkan_panfrost\b|\bpanfrost_icd\b/.test(texto)) {
-      ofensores.push(`${rel}: cita o ICD panvk`);
-    }
-  }
-  assert.deepEqual(
-    ofensores,
-    [],
-    "o panvk não entra na imagem (docs/avaliacao-panvk.md):\n  " + ofensores.join("\n  "),
+  const r35s = defconfig("r35s");
+  assert.doesNotMatch(
+    r35s,
+    /^BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y$/m,
+    "R35S é Mali-G31 (arch 6): o gate do v6 continua e as features são PAN_ARCH >= 7",
+  );
+  assert.doesNotMatch(
+    r35s,
+    /^\s*BR2_PACKAGE_VULKAN_(LOADER|HEADERS)\s*=\s*y/m,
+    "R35S sem panvk não deve pagar o loader Vulkan",
   );
 });
 
-test("o documento registra a recusa do driver e o override", () => {
+test("o simbolo do PanVK e a receita do Mesa 26.3.3 estao no buildroot-external", () => {
+  assert.match(CONFIG_IN, /config BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST/);
+  assert.match(CONFIG_IN, /select BR2_PACKAGE_MESA3D_VULKAN_DRIVER/);
+  assert.match(CONFIG_IN, /select BR2_PACKAGE_VULKAN_LOADER/);
+  assert.match(EXTERNAL_MK, /MESA3D_VULKAN_DRIVERS-\$\(BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST\)\s*\+= panfrost/);
+  assert.match(EXTERNAL_MK, /MESA3D_GALLIUM_DRIVERS-y\s*:=\s*\$\(patsubst swrast,softpipe/);
+  assert.match(EXTERNAL_MK, /host-python-pyyaml/);
+  assert.match(EXTERNAL_MK, /-Dpanfrost-rust=false/);
+  assert.match(EXTERNAL_MK, /-Dmicrosoft-clc=disabled/);
+  assert.match(EXTERNAL_MK, /-Dmesa-clc=system -Dprecomp-compiler=system/);
+  assert.match(EXTERNAL_MK, /HOST_MESA3D_TOOLS_POST_EXTRACT_HOOKS/);
+  assert.match(OVERRIDES_MK, /^override MESA3D_VERSION\s*=\s*26\.3\.3\s*$/m);
+
+  const toolsMk = readFileSync(
+    new URL("../buildroot-external/package/mesa3d-tools/mesa3d-tools.mk", import.meta.url),
+    "utf8",
+  );
+  assert.match(toolsMk, /HOST_MESA3D_TOOLS_INSTALL_CMDS/);
+  assert.match(toolsMk, /vtn_bindgen2/);
+  assert.match(toolsMk, /panfrost_compile/);
+  assert.match(toolsMk, /-Dllvm=disabled/);
+  assert.match(toolsMk, /-Dgallium-drivers=panfrost/);
+  assert.match(toolsMk, /host-libdrm-host/);
+
+  // O Buildroot 2025.02 não tem host-libdrm: sem xf86drm.h o host-mesa3d-tools
+  // morre em `fatal error: xf86drm.h: No such file or directory` (pan_kmod.c).
+  const libdrmMk = readFileSync(
+    new URL("../buildroot-external/package/libdrm-host/libdrm-host.mk", import.meta.url),
+    "utf8",
+  );
+  assert.match(libdrmMk, /host-meson-package/);
+  assert.match(libdrmMk, /HOST_LIBDRM_HOST_DL_SUBDIR\s*=\s*libdrm/);
+  assert.match(libdrmMk, /-Dtests=false/);
+  assert.ok(
+    existsSync(new URL("../buildroot-external/package/libdrm-host/libdrm-host.hash", import.meta.url)),
+    "falta o hash do libdrm-host",
+  );
+
+  // A ordem de build: as dependências acrescentadas no external.mk não entram
+  // no FINAL_DEPENDENCIES (já expandido pela receita), então precisam do
+  // pré-requisito explícito do stamp — senão o meson do mesa3d diz
+  // "Program vtn_bindgen2 found: NO" e o build morre.
+  assert.match(EXTERNAL_MK, /\$\(MESA3D_DIR\)\/\.stamp_configured:\s*\|\s*host-mesa3d-tools/);
+  assert.match(EXTERNAL_MK, /\$\(MESA3D_DIR\)\/\.stamp_configured:\s*\|\s*host-python-pyyaml/);
+  assert.match(EXTERNAL_MK, /override MESA3D_PKGDIR\s*=/);
+  assert.match(EXTERNAL_MK, /MESA3D_CONF_OPTS\s*:=\s*\$\(filter-out/);
+});
+
+test("os patches do Mesa 26.3.3, o hash e os SPIR-V pre-compilados existem", () => {
+  const patchDir = new URL("../buildroot-external/patches/mesa3d/26.3.3/", import.meta.url);
+  for (const name of [
+    "0001-panfrost-enable-gl33-on-bifrost-v7.patch",
+    "0002-panfrost-cpu-timestamp-fallback.patch",
+    "0003-panvk-enable-v7-features.patch",
+    "0004-build-without-llvm-prebuilt-libpan.patch",
+    "mesa3d.hash",
+  ]) {
+    assert.ok(existsSync(new URL(name, patchDir)), `falta ${name}`);
+  }
+  const hash = readFileSync(new URL("mesa3d.hash", patchDir), "utf8");
+  assert.match(hash, /sha256\s+36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025\s+mesa-26\.3\.3\.tar\.xz/);
+
+  // 0003: o gate só cai no v7; descriptor indexing/UAB e float16 na v7;
+  // non-uniform array indexing continua fora (colapsa no lane 0 do quad).
+  const p3 = readFileSync(new URL("0003-panvk-enable-v7-features.patch", patchDir), "utf8");
+  assert.match(p3, /case 7:/);
+  assert.match(p3, /PAN_ARCH >= 7/);
+  assert.match(p3, /ArrayNonUniformIndexing/);
+
+  const p4 = readFileSync(new URL("0004-build-without-llvm-prebuilt-libpan.patch", patchDir), "utf8");
+  assert.match(p4, /prebuilt\/libpan_v/);
+  assert.match(p4, /with_any_panfrost/);
+
+  for (const ver of ["6", "7", "9", "10", "11", "12", "13", "14"]) {
+    assert.ok(
+      existsSync(new URL(`../buildroot-external/mesa3d/prebuilt/libpan_v${ver}.spv`, import.meta.url)),
+      `falta o SPIR-V pré-compilado libpan_v${ver}.spv`,
+    );
+  }
+});
+
+test("o documento registra o historico do 24.0.9 (recusa do driver e override)", () => {
   assert.match(DOC, /PAN_I_WANT_A_BROKEN_VULKAN_DRIVER/);
   assert.match(DOC, /not a conformant/i);
   assert.match(DOC, /VK_ERROR_INCOMPATIBLE_DRIVER/);
@@ -83,9 +136,7 @@ test("o documento registra a recusa do driver e o override", () => {
   assert.match(DOC, /0 devices|devices: 0/i);
 });
 
-test("o documento registra o que funciona e o que NAO funciona no clear", () => {
-  // A separação é o ponto: a GPU executa (clear-img PASS) e o render pass sem
-  // draw não gera job (FAIL). Sem as duas metades o doc vira panfleto.
+test("o documento registra o que funcionava e o que NAO funcionava no clear (24.0.9)", () => {
   assert.match(DOC, /vkCmdClearColorImage/);
   assert.match(DOC, /64,128,191,255/);
   assert.match(DOC, /loadOp = CLEAR/);
@@ -94,24 +145,42 @@ test("o documento registra o que funciona e o que NAO funciona no clear", () => 
 });
 
 test("o documento registra o limite do PPSSPP no KMSDRM", () => {
-  // Era o motivo prático da pergunta: habilitar panvk não ajuda o PPSSPP se
-  // ele não tem caminho Vulkan ate' o KMS.
   assert.match(DOC, /DetermineVulkanWindowSystem/);
   assert.match(DOC, /X11, Wayland e Metal|X11.*Wayland.*Metal/);
   assert.match(DOC, /Unable to determine Vulkan window system/);
 });
 
-test("o documento registra que o Buildroot 2025.02 nao tem simbolo para o panvk", () => {
+test("o documento registra a falta de simbolo no Buildroot 2025.02 e a solucao", () => {
   assert.match(DOC, /BR2_PACKAGE_MESA3D_VULKAN_DRIVER/);
   assert.match(DOC, /broadcom.*intel.*swrast.*virtio/is);
   assert.match(DOC, /BR2_PACKAGE_VULKAN_LOADER/);
+  assert.match(DOC, /BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST/);
+  assert.match(DOC, /host-mesa3d-tools/);
 });
 
-test("o documento traz os tamanhos e o que nao foi medido", () => {
+test("o documento traz os tamanhos do 24.0.9 e o que nao foi medido", () => {
   assert.match(DOC, /7 916 744/);
   assert.match(DOC, /661 064/);
   assert.match(DOC, /NÃO foi medido|não foi medido/);
-  assert.match(DOC, /app Vulkan de verdade/i);
+  assert.match(DOC, /emulador ou jogo Vulkan de verdade/i);
+});
+
+test("o documento registra a medicao do Mesa 26.3.3 na v7 (features e limites)", () => {
+  assert.match(DOC, /apiVersion 1\.3\.363/);
+  assert.match(DOC, /160 extensões/);
+  assert.match(DOC, /Mali-G52 r1 MC1/);
+  assert.match(DOC, /descriptorBindingPartiallyBound/);
+  assert.match(DOC, /UpdateAfterBind/);
+  assert.match(DOC, /shaderFloat16/);
+  assert.match(DOC, /samplerFilterMinmax/);
+  assert.match(DOC, /transformFeedback/);
+  assert.match(DOC, /customBorderColorWithoutFormat/);
+  assert.match(DOC, /ArrayNonUniformIndexing/);
+  assert.match(DOC, /JS_FAULT|DATA_INVALID_FAULT/);
+  // O histórico precisa apontar para o Mesa 26.3.3 e para o fork.
+  assert.match(DOC, /Mesa 26\.3\.3/);
+  assert.match(DOC, /arch == 7/);
+  assert.match(DOC, /R35S/);
 });
 
 test("o probe cobre os tres modos e o --help funciona", () => {

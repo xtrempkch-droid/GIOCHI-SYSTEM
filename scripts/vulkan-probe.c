@@ -1,22 +1,24 @@
-/* vulkan-probe.c — o panvk do Mesa 24.0.9 abre a GPU e executa?
+/* vulkan-probe.c — o panvk abre a GPU e executa?
  *
- * Medido no X55 em 21/12/2026 (ver docs/avaliacao-panvk.md). Tres respostas,
- * e e' a diferenca entre elas que decide se o driver esta "estavel":
+ * Medido no X55 em 21/12/2026 com o Mesa 24.0.9 e em 26/12/2026 com o Mesa
+ * 26.3.3 (ver docs/avaliacao-panvk.md). Tres respostas:
  *
- *   1. `--enum`: sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` o panvk responde
- *      VK_ERROR_INCOMPATIBLE_DRIVER ("panvk is not a conformant vulkan
- *      implementation, testing use only") e o enumerador ve **zero** devices.
- *      Com a variavel: `Mali-G52 r1 (Panfrost)`, api 1.0.274, heap 983 MiB.
+ *   1. `--enum`:
+ *      - Mesa 24.0.9: sem `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` o panvk
+ *        responde VK_ERROR_INCOMPATIBLE_DRIVER ("panvk is not a conformant
+ *        vulkan implementation, testing use only") e o enumerador ve ZERO
+ *        devices; com a variavel: `Mali-G52 r1 (Panfrost)`, api 1.0.274.
+ *      - Mesa 26.3.3 na Bifrost v7 (arch 7): sem variavel nenhuma,
+ *        `Mali-G52 r1 MC1 (Panfrost)`, api 1.3.363, 1 device (o gate foi
+ *        removido SO para arch == 7 pelo patch 0003 do fork).
  *
  *   2. `--clear-img`: `vkCmdClearColorImage` + `vkCmdCopyImageToBuffer` +
- *      fence + leitura do staging -> `64,128,191,255` (PASS). A GPU executa o
- *      job e o resultado chega ao host.
+ *      fence + leitura do staging -> `64,128,191,255` (PASS nos dois).
  *
  *   3. sem argumento: o mesmo alvo limpo por render pass (`loadOp = CLEAR`),
- *      sem draw nenhum -> `0,0,0,0` (FALHOU). Limitacao do panvk 24.0.9: o
- *      clear do render pass so e' emitido junto do job de fragmento, que so
- *      nasce depois de um draw (panvk_vX_cmd_buffer.c, cmd_close_batch /
- *      cmd_alloc_fb_desc).
+ *      sem draw nenhum. No 24.0.9 dava `0,0,0,0` (o clear so saia no job de
+ *      fragmento, que so nasce depois de um draw); no 26.3.3 da PASS
+ *      (`64,128,191,255`) — o render pass sem draw passou a emitir o clear.
  *
  * Sem X11/Wayland nao ha surface: tudo offscreen. Compilado contra os
  * vulkan-headers do Buildroot e ligado no libvulkan (loader) do alvo.

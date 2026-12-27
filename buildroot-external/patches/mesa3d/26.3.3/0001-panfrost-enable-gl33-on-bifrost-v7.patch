@@ -1,0 +1,16 @@
+--- a/src/gallium/drivers/panfrost/pan_screen.c
++++ b/src/gallium/drivers/panfrost/pan_screen.c
+@@ -682,8 +682,11 @@
+ 
+    struct panfrost_device *dev = &screen->dev;
+ 
+-   /* Our GL 3.x implementation is WIP */
+-   bool is_gl3 = dev->debug & PAN_DBG_GL3;
++   /* Our GL 3.x implementation is WIP upstream, but on Bifrost v7 (Mali-G52)
++    * the GL 3.3 Core profile path is functional. Enable it by default on v7
++    * so OpenGL 3.2/3.3 is available without PAN_MESA_DEBUG=gl3.
++    */
++   bool is_gl3 = (dev->debug & PAN_DBG_GL3) || dev->arch == 7;
+ 
+    unsigned max_tib_size =
+       pan_query_tib_size(dev->model);
