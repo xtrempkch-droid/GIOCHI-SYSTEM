@@ -19,6 +19,10 @@
 #                                 Xwayland + Mesa GLX; inclui o godot.fragment)
 #   GIOCHI_WITH_LIBMALI=1         driver de GPU EXPERIMENTAL libmali (GLES 3.2;
 #                                 desliga panfrost neste build — só RK3566/RK3326)
+#   GIOCHI_WITH_MESA_ALPHA=1      pilha gráfica ALFA: Mesa 26.3.3 do fork
+#                                 (GL 3.3 Core + PanVK na Bifrost v7). Sem a
+#                                 flag o build usa o Mesa 24.0.9 do Buildroot,
+#                                 que é o PADRÃO estável (não incremental)
 #   GIOCHI_SYSTEM_SDK=1           gera o tarball do SDK e o põe em out/<device>/
 #   GIOCHI_SYSTEM_EXTRA_OVERLAY   pasta acrescentada como último overlay (apps
 #                                 do Giochi os); relativa ao repo ou absoluta
@@ -476,6 +480,39 @@ if ((WITH_PORTMASTER)); then
     PORTMASTER_DIRCLEAN=1
     echo "  portmaster: python3 já construído — sera limpo e reconfigurado (§12.29)"
   fi
+fi
+# Pilha gráfica ALFA: Mesa 26.3.3 com os patches do fork (GL 3.3 Core e PanVK
+# na Bifrost v7). NÃO é o padrão — o padrão é o Mesa 24.0.9 do Buildroot
+# 2025.02, o driver com mais tempo de uso neste hardware. Pedido do dono do
+# projeto em 27/12/2026: um driver novo com pouco uso pode travar o aparelho;
+# ter uma estável (padrão) e uma alfa (opt-in) deixa o sistema mais seguro.
+# O bloco do 26.3.3 em buildroot-external/external.mk e os overrides em
+# config/package-overrides.mk só agem com BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y,
+# que este fragmento (config/mesa-alpha.fragment) entrega.
+WITH_MESA_ALPHA="${GIOCHI_WITH_MESA_ALPHA:-0}"
+case "${WITH_MESA_ALPHA,,}" in
+  1|true|yes|on) WITH_MESA_ALPHA=1 ;;
+  *) WITH_MESA_ALPHA=0 ;;
+esac
+if ((WITH_MESA_ALPHA)); then
+  # Só aparelho com Mesa no defconfig: o qemu-aarch64 não tem Mesa, e o
+  # símbolo do alfa depende de BR2_PACKAGE_MESA3D (o olddefconfig o
+  # descartaria e o assert-config reprovaria depois).
+  if ! grep -qs '^BR2_PACKAGE_MESA3D=y' "$DEVICE_DIR/defconfig"; then
+    echo "ERRO: GIOCHI_WITH_MESA_ALPHA=1 exige um aparelho com Mesa (BR2_PACKAGE_MESA3D=y no defconfig)." >&2
+    echo "  '$DEVICE_ID' não tem Mesa. O padrão sem a flag é o Mesa 24.0.9 estável." >&2
+    exit 2
+  fi
+  # Troca a VERSÃO do mesa3d (24.0.9 -> 26.3.3): o `target/` de um build
+  # estável tem libgallium-24.0.9.so e o loader Vulkan antigo, e o Buildroot
+  # não apaga arquivo que sumiu da config (§12.27). Mesma família do eudev
+  # do GIOCHI_WITH_COMPAT/GODOT.
+  if ((KEEP_WORK)); then
+    echo "ERRO: GIOCHI_WITH_MESA_ALPHA=1 troca o Mesa 24.0.9 pelo 26.3.3 e NÃO é incremental." >&2
+    echo "  Rode sem GIOCHI_SYSTEM_KEEP_WORK=1 (build do zero)." >&2
+    exit 2
+  fi
+  echo "  mesa:      ALFA — Mesa 26.3.3 do fork (GL 3.3 Core; PanVK na Bifrost v7)"
 fi
 # SDK do Buildroot (sysroot + toolchain num tarball auto-contido). NÃO é o
 # padrão, de propósito: o tarball de um aparelho com mesa+SDL2 passa de ~400 MB,
@@ -972,6 +1009,27 @@ if ((WITH_PORTMASTER)); then
   PORTMASTER_FRAGMENT_ARGS=(--fragment "$WORK_DIR/portmaster.fragment")
 fi
 
+# O do Mesa ALFA troca a VERSÃO do mesa3d (24.0.9 -> 26.3.3); o tratamento do
+# 26.3.3 (external.mk + package-overrides.mk) está preso ao mesmo símbolo
+# (BR2_PACKAGE_MESA3D_GIOCHI_ALPHA), então um fragmento só não faz efeito
+# pela metade. O fragmento do APARELHO (opcional) é o que liga o PanVK: só a
+# Bifrost v7 o destrava (patch 0003), e por isso ele mora junto do aparelho e
+# não aqui — o R35S (arch 6) não tem o arquivo.
+MESA_ALPHA_FRAGMENT_ARGS=()
+if ((WITH_MESA_ALPHA)); then
+  if [[ ! -f "$ROOT/config/mesa-alpha.fragment" ]]; then
+    echo "ERRO: GIOCHI_WITH_MESA_ALPHA=1 mas config/mesa-alpha.fragment não existe." >&2
+    exit 2
+  fi
+  cp -a "$ROOT/config/mesa-alpha.fragment" "$WORK_DIR/mesa-alpha.fragment"
+  MESA_ALPHA_FRAGMENT_ARGS=(--fragment "$WORK_DIR/mesa-alpha.fragment")
+  if [[ -f "$DEVICE_DIR/mesa-alpha.fragment" ]]; then
+    cp -a "$DEVICE_DIR/mesa-alpha.fragment" "$WORK_DIR/mesa-alpha-device.fragment"
+    MESA_ALPHA_FRAGMENT_ARGS+=(--fragment "$WORK_DIR/mesa-alpha-device.fragment")
+    echo "  mesa:      PanVK do aparelho: $(basename "$DEVICE_DIR")/mesa-alpha.fragment"
+  fi
+fi
+
 node "$ROOT/scripts/prepare-config.mjs" \
   --config "$BUILD_DIR/.config" \
   --hostname "$HOSTNAME_VALUE" \
@@ -983,6 +1041,7 @@ node "$ROOT/scripts/prepare-config.mjs" \
   ${GODOT_FRAGMENT_ARGS[@]+"${GODOT_FRAGMENT_ARGS[@]}"} \
   ${COMPAT_FRAGMENT_ARGS[@]+"${COMPAT_FRAGMENT_ARGS[@]}"} \
   ${PORTMASTER_FRAGMENT_ARGS[@]+"${PORTMASTER_FRAGMENT_ARGS[@]}"} \
+  ${MESA_ALPHA_FRAGMENT_ARGS[@]+"${MESA_ALPHA_FRAGMENT_ARGS[@]}"} \
   ${EXTRA_FRAGMENT_ARGS[@]+"${EXTRA_FRAGMENT_ARGS[@]}"} \
   --ccache-dir "$CCACHE_ARG" \
   "${KERNEL_FRAGMENT_ARGS[@]+"${KERNEL_FRAGMENT_ARGS[@]}"}" \
@@ -1035,6 +1094,7 @@ ASSERT_FRAGMENTS+=(${EXTRA_FRAGMENT_ARGS[@]+"${EXTRA_FRAGMENT_ARGS[@]}"})
 ASSERT_FRAGMENTS+=(${GODOT_FRAGMENT_ARGS[@]+"${GODOT_FRAGMENT_ARGS[@]}"})
 ASSERT_FRAGMENTS+=(${COMPAT_FRAGMENT_ARGS[@]+"${COMPAT_FRAGMENT_ARGS[@]}"})
 ASSERT_FRAGMENTS+=(${PORTMASTER_FRAGMENT_ARGS[@]+"${PORTMASTER_FRAGMENT_ARGS[@]}"})
+ASSERT_FRAGMENTS+=(${MESA_ALPHA_FRAGMENT_ARGS[@]+"${MESA_ALPHA_FRAGMENT_ARGS[@]}"})
 if [[ -f "$DEVICE_DEFCONFIG" ]]; then
   ASSERT_FRAGMENTS+=(--fragment "$BR2_DIR/configs/$DEFCONFIG")
 fi

@@ -1,0 +1,11 @@
+# PanVK (Vulkan sobre panfrost) — SÓ com GIOCHI_WITH_MESA_ALPHA=1.
+#
+# A Mali-G52 desta placa é Bifrost v7 (arch == 7): é o que o patch 0003 do fork
+# destrava (`BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST` seleciona
+# BR2_PACKAGE_MESA3D_VULKAN_DRIVER e o loader Vulkan). Sem o Mesa ALFA o
+# símbolo nem existe (depends on BR2_PACKAGE_MESA3D_GIOCHI_ALPHA), e por isso
+# ele NÃO pode ficar no defconfig: o defconfig é lido antes dos fragmentos e o
+# olddefconfig o descartaria em silêncio (§12.60).
+#
+# Ver docs/avaliacao-panvk.md e config/mesa-alpha.fragment.
+BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y

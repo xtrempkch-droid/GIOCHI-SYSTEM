@@ -307,12 +307,23 @@ override FLAC_CONF_OPTS = \
 	--disable-programs \
 	$(if $(BR2_PACKAGE_LIBOGG),--with-ogg=$(STAGING_DIR)/usr,--disable-ogg)
 
-# ── mesa3d: sobe para 26.3.3 (Panfrost GL 3.3 + PanVK na Bifrost v7) ────────
+# ── mesa3d ALFA: 26.3.3 (Panfrost GL 3.3 + PanVK na Bifrost v7) ─────────────
 #
-# O Buildroot 2025.02 traz o mesa3d 24.0.9, que na Mali-G52 (Bifrost v7,
-# arch == 7) só expõe GLES 3.1/GL 3.1 e tem o PanVK travado atrás de
-# PAN_I_WANT_A_BROKEN_VULKAN_DRIVER. O Mesa 26.3.3 com os patches em
-# `buildroot-external/patches/mesa3d/26.3.3/` entrega OpenGL 3.3 Core e
+# É OPT-IN e NÃO é o padrão. O padrão da imagem é o mesa3d 24.0.9 do
+# Buildroot 2025.02 — o driver com mais tempo de uso neste hardware. Só um
+# build com GIOCHI_WITH_MESA_ALPHA=1 (que entrega config/mesa-alpha.fragment,
+# com BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y) cai no bloco abaixo; sem o símbolo,
+# o `override` nem é avaliado e a receita do Buildroot fica como está.
+#
+# Por que existe o modo alfa: pedido do dono do projeto (27/12/2026) — "um
+# driver novo com pouco uso pode travar o sistema e o tornar obsoleto; uma
+# versão estável (padrão) e uma versão alfa (estável mas em fase de teste)
+# deixa o sistema mais seguro."
+#
+# O que o 26.3.3 entrega, medido no X55 em 27/12/2026: na Mali-G52 (Bifrost
+# v7, arch == 7) o 24.0.9 só expõe GLES 3.1/GL 3.1 e tem o PanVK travado
+# atrás de PAN_I_WANT_A_BROKEN_VULKAN_DRIVER. O Mesa 26.3.3 com os patches
+# em `buildroot-external/patches/mesa3d/26.3.3/` entrega OpenGL 3.3 Core e
 # PanVK 1.3 funcionais no aparelho (ver docs/avaliacao-panvk.md).
 #
 # `override` é obrigatório: `package/mesa3d/mesa3d.mk` faz
@@ -332,7 +343,11 @@ override FLAC_CONF_OPTS = \
 # `override` aqui apagaria.
 #
 # Conferir com:
-#   make -p -n | grep '^MESA3D_VERSION'
+#   make -p -n | grep '^MESA3D_VERSION'     (26.3.3 só com o alfa; 24.0.9 sem)
+#
+# O símbolo vem do `.config`, que o Makefile já incluiu na linha 236 — por isso
+# o `ifeq` funciona aqui, mesmo este arquivo sendo lido antes das receitas.
+ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)
 override MESA3D_VERSION = 26.3.3
 
 # ── wayland-protocols: 1.49 (Mesa 26.3.3 com a plataforma wayland) ─────────
@@ -358,6 +373,11 @@ override MESA3D_VERSION = 26.3.3
 # `$BR2_GLOBAL_PATCH_DIR/wayland-protocols`, e o `check-hash` só confere as
 # linhas que casam com o nome do arquivo baixado).
 #
+# O `ifeq` do BR2_PACKAGE_MESA3D_GIOCHI_ALPHA fecha AQUI: o wayland-protocols
+# 1.49 só é exigido pelo Mesa 26.3.3. No build estável (24.0.9) o Buildroot
+# usa a 1.39 que ele já baixa — nada muda no caminho padrão.
+#
 # Conferir com:
 #   make -p -n | grep '^WAYLAND_PROTOCOLS_VERSION'
 override WAYLAND_PROTOCOLS_VERSION = 1.49
+endif # BR2_PACKAGE_MESA3D_GIOCHI_ALPHA

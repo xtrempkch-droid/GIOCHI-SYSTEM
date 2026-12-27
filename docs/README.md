@@ -67,9 +67,11 @@
 - [Driver de GPU: a decisão](gpu-drivers.md) — o que acontece se o panfrost
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e
-  a regra de licença do `libmali`: **fora** da imagem base.
+  a regra de licença do `libmali`: **fora** da imagem base. §11: o **Mesa 26.3.3
+  é ALFA (opt-in, `GIOCHI_WITH_MESA_ALPHA=1`)**; o padrão estável é o **Mesa
+  24.0.9** do Buildroot.
 - [panvk (Vulkan sobre panfrost): avaliado no 24.0.9 e habilitado no 26.3.3](avaliacao-panvk.md)
-  — no Mesa 26.3.3 da Bifrost v7 (X55/X35H) o PanVK 1.3.363 abre a GPU sem
+  — no Mesa 26.3.3 ALFA da Bifrost v7 (X55/X35H) o PanVK 1.3.363 abre a GPU sem
   override e executa pipeline 1.3 (`VK_KHR_dynamic_rendering` +
   `synchronization2`), descriptor indexing (com update-after-bind), `float16`
   e provoking vertex dinâmico; o R35S (v6) fica fora. O histórico do 24.0.9

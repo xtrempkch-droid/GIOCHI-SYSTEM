@@ -15,10 +15,22 @@ atualização para versões futuras do Mesa vivem no repositório próprio
 [`xtrempkch-droid/mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566)
 (aqui no GIOCHI-SYSTEM fica a integração no Buildroot e a validação da
 imagem). O PanVK 1.3.363 compila, executa pipelines
-gráficos e está na imagem dos aparelhos com `arch == 7` (X55 e X35H) via
-`BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` (§2). O R35S (Mali-G31, `arch 6`)
+gráficos e roda nos aparelhos com `arch == 7` (X55 e X35H), ligado por
+`BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` no
+`device/<aparelho>/mesa-alpha.fragment` (§2). O R35S (Mali-G31, `arch 6`)
 continua **fora**: o gate do v6 não foi removido e o PanVK não tem as features
 do v7.
+
+**Desde 27/12/2026 o Mesa 26.3.3 é ALFA (opt-in).** Por decisão do dono do
+projeto — *"um novo driver com pouco uso pode travar o sistema e o tornar
+obsoleto; uma versão estável (padrão) e uma versão alfa (estável mas em fase
+de teste) deixa o sistema mais seguro"* — o 26.3.3 mora atrás de
+`GIOCHI_WITH_MESA_ALPHA=1`: o `config/mesa-alpha.fragment` liga
+`BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y`, e é esse símbolo que destrava os
+overrides (`config/package-overrides.mk`) e o bloco de receita
+(`buildroot-external/external.mk`). **Sem a flag o build usa o Mesa 24.0.9 do
+Buildroot 2025.02**, o padrão estável; o PanVK só existe no modo alfa (o
+símbolo depende do alfa). Ver [`gpu-drivers.md`](gpu-drivers.md) §11.
 
 ---
 
@@ -82,7 +94,8 @@ O Mesa **26.3.3** não compila com a receita do Buildroot 2025.02 sem ajustes:
 
 | Problema | Solução neste repositório |
 | --- | --- |
-| `package/mesa3d/mesa3d.mk` fixa `MESA3D_VERSION = 24.0.9` com `=` | `override MESA3D_VERSION = 26.3.3` em `config/package-overrides.mk` |
+| `package/mesa3d/mesa3d.mk` fixa `MESA3D_VERSION = 24.0.9` com `=` | `override MESA3D_VERSION = 26.3.3` em `config/package-overrides.mk`, **dentro de `ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)`** — sem o símbolo alfa, o override nem é avaliado e a receita fica no 24.0.9 |
+| O alfa precisa ser opt-in (estável × alfa) | `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA` em `buildroot-external/Config.in` (`depends on BR2_PACKAGE_MESA3D`) + `config/mesa-alpha.fragment` (ligado por `GIOCHI_WITH_MESA_ALPHA=1`); o bloco de `external.mk` também está sob o mesmo `ifeq` |
 | Opções de meson que não existem no 26.3.3 (`-Ddri3`, `-Dgallium-omx`, `-Dgallium-xa`, `-Dgallium-vdpau`, `-Dgallium-vc4-neon`, `-Dgallium-opencl`, `-Dosmesa`) | `filter-out` em `buildroot-external/external.mk` |
 | `GALLIUM_DRIVER_SWRAST` agora se chama `softpipe` em `src/gallium/drivers/` | `patsubst swrast,softpipe` em `MESA3D_GALLIUM_DRIVERS-y` |
 | `mesa_clc` (compila os `.cl` do libpan) exige LLVM/Clang no host; o build é `-Dllvm=disabled` | Patch `0004-build-without-llvm-prebuilt-libpan.patch` + `buildroot-external/mesa3d/prebuilt/libpan_v*.spv` + `host-mesa3d-tools` (só `vtn_bindgen2` e `panfrost_compile`, sem LLVM) |
@@ -105,7 +118,7 @@ Os patches de código do Mesa ficam em
 
 ---
 
-## 2. Mesa 26.3.3 + PanVK no Bifrost v7 — habilitado
+## 2. Mesa 26.3.3 + PanVK no Bifrost v7 — habilitado no modo ALFA
 
 ### 2.1 O que foi medido no X55 (26/12/2026)
 
@@ -201,10 +214,17 @@ log em `work/powkiddy-x55/build.log`) passou com `rc=0` e gerou
 
 ## 3. Os testes que prendem a decisão
 
-`tests/panvk.test.mjs` agora:
-- exige `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` nos defconfigs dos
-  aparelhos com panfrost **v7** (X55 e X35H) e proíbe nos aparelhos com
-  panfrost v6 (R35S) — a decisão fica visível no diff;
+`tests/panvk.test.mjs` e `tests/mesa-alpha.test.mjs` agora:
+- exigem `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y` no
+  `device/<aparelho>/mesa-alpha.fragment` dos aparelhos com panfrost **v7**
+  (X55 e X35H), proíbem no aparelho com panfrost v6 (R35S, que não tem o
+  arquivo) e proíbem no defconfig — o símbolo depende do alfa, e o defconfig
+  é lido antes dos fragmentos (§12.60);
+- exigem o gate `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA` em volta do override do
+  26.3.3 (`package-overrides.mk`) e do bloco de receita (`external.mk`): o
+  padrão sem a flag volta a ser o Mesa 24.0.9;
+- executam `build-device.sh` para provar as duas recusas de
+  `GIOCHI_WITH_MESA_ALPHA=1` (com `KEEP_WORK=1`, e em aparelho sem Mesa);
 - exige o símbolo em `buildroot-external/Config.in`, os patches do Mesa em
   `buildroot-external/patches/mesa3d/26.3.3/` e o `host-mesa3d-tools` em
   `buildroot-external/package/mesa3d-tools/`;

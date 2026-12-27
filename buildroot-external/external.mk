@@ -121,7 +121,13 @@ SDL2_CONF_OPTS := $(filter-out --disable-video-dummy,$(SDL2_CONF_OPTS)) --enable
 # que o usuario ve correto. Ver AGENTS §12.95 e §12.108.
 
 
-# ── mesa3d 26.3.3: GL 3.3 Core no Panfrost v7 + PanVK na Mali-G52 (v7) ───────
+# ── mesa3d 26.3.3 (ALFA, opt-in): GL 3.3 Core no Panfrost v7 + PanVK na v7 ──
+#
+# SÓ vale com GIOCHI_WITH_MESA_ALPHA=1 (que entrega config/mesa-alpha.fragment,
+# com BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y). Sem o símbolo, TODO o bloco abaixo é
+# pulado e o build usa o mesa3d 24.0.9 do Buildroot 2025.02, exatamente como
+# antes de 26/12/2026 — o padrão estável. Ver config/mesa-alpha.fragment e
+# docs/gpu-drivers.md §11.
 #
 # A receita `package/mesa3d` do Buildroot 2025.02 foi escrita para o Mesa 24.0.9
 # e é incluída ANTES deste arquivo (Makefile:534 vs :548). Três coisas precisam
@@ -143,6 +149,11 @@ SDL2_CONF_OPTS := $(filter-out --disable-video-dummy,$(SDL2_CONF_OPTS)) --enable
 #
 # Conferir com:
 #   make -p -n | grep '^MESA3D_CONF_OPTS\|^MESA3D_GALLIUM_DRIVERS\|^MESA3D_VULKAN_DRIVERS'
+#   (sem o alfa: MESA3D_CONF_OPTS do Buildroot, sem `softpipe`, sem panvk)
+
+# O símbolo mora no `.config`, que o topo do Makefile já incluiu — o `ifeq`
+# funciona mesmo este arquivo sendo lido depois das receitas.
+ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)
 
 # Mesa 26 importa yaml nos scripts de build (`meson.build` pede PyYAML).
 #
@@ -224,3 +235,5 @@ HOST_MESA3D_TOOLS_POST_EXTRACT_HOOKS += GIOCHI_MESA3D_PREBUILT_LIBPAN
 
 include $(BR2_EXTERNAL_GIOCHI_SYSTEM_PATH)/package/libdrm-host/libdrm-host.mk
 include $(BR2_EXTERNAL_GIOCHI_SYSTEM_PATH)/package/mesa3d-tools/mesa3d-tools.mk
+
+endif # BR2_PACKAGE_MESA3D_GIOCHI_ALPHA

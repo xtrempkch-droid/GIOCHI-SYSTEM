@@ -1,0 +1,48 @@
+# ── pilha gráfica ALFA: Mesa 26.3.3 (fork GIOCHI) — OPT-IN ──────────────────
+#
+# O PADRÃO da imagem é o Mesa 24.0.9 do Buildroot 2025.02, que é o driver com
+# mais tempo de uso neste hardware. Este fragmento troca o mesa3d por uma
+# versão 26.3.3 com os patches do fork:
+#
+#   buildroot-external/patches/mesa3d/26.3.3/
+#   0001  GL 3.3 Core no Panfrost da Bifrost v7 (arch == 7, RK3566)
+#   0002  fallback de timestamp por CPU (destrava EXT_disjoint_timer_query)
+#   0003  PanVK 1.3 na Bifrost v7 (descriptor indexing/UAB, float16, ...)
+#   0004  build sem LLVM (SPIR-V pré-compilados em mesa3d/prebuilt/)
+#
+# Entra no build com:
+#
+#   GIOCHI_WITH_MESA_ALPHA=1 bash scripts/build-device.sh <device>
+#
+# ── por que é ALFA, e não o padrão ──────────────────────────────────────────
+#
+# Pedido do dono do projeto (27/12/2026): "um novo driver com pouco uso pode
+# travar o sistema e torná-lo obsoleto; uma versão estável (padrão) e uma
+# versão alfa (estável mas em fase de teste) deixa o sistema mais seguro."
+#
+# O driver alfa foi testado no X55 em 27/12/2026 (GL 3.3 Core, 44 PASS/0 FAIL
+# no giochi-opengl, PanVK 1.3.363 com vk_tri/vk_v7/vk_prov/vk_di todos PASS,
+# zero JS_FAULT/DATA_INVALID_FAULT no dmesg), mas:
+#
+#   - é um fork nosso do Mesa (ver https://github.com/xtrempkch-droid/mesa-panfrost-rk3566);
+#   - ainda não rodou em campo o suficiente para substituir o 24.0.9 em todas
+#     as imagens;
+#   - na Bifrost v6 (R35S, Mali-G31) o GL 3.3 e o PanVK continuam desligados
+#     pelo patch 0001/0003 (gate arch == 7).
+#
+# ── o que o símbolo liga ────────────────────────────────────────────────────
+#
+# BR2_PACKAGE_MESA3D_GIOCHI_ALPHA é lido por:
+#   - buildroot-external/external.mk (só com ele o blocão do Mesa 26.3.3
+#     existe: PKGDIR vazio, swrast→softpipe, filter-out das opções de meson
+#     antigas, host-mesa3d-tools, prebuilt do libpan);
+#   - config/package-overrides.mk (override MESA3D_VERSION = 26.3.3 e
+#     WAYLAND_PROTOCOLS_VERSION = 1.49 — o 26.3.3 com Wayland exige >= 1.49).
+#
+# Sem o símbolo, NENHUM deles age: o build usa o mesa3d 24.0.9 e o
+# wayland-protocols 1.39 do Buildroot 2025.02, como antes de 26/12/2026.
+#
+# O PanVK NÃO mora aqui: ele é do aparelho (só a Bifrost v7 o destrava), e está
+# em device/<aparelho>/mesa-alpha.fragment. O R35S não tem esse arquivo.
+
+BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y

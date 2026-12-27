@@ -13,20 +13,26 @@ nosso patch), e essa coisa já tem solução medida.
 
 Medido no R35S em 06/11/2026 e conferido no fonte do Mesa 24.0.0 que está na
 nossa árvore (`build/build/mesa3d-24.0.0/docs/features.txt`). **Atualização
-(26/12/2026):** a árvore passou a usar o **Mesa 26.3.3** com os patches de
+(26/12/2026):** a árvore passou a manter o **Mesa 26.3.3** com os patches de
 `buildroot-external/patches/mesa3d/26.3.3/`; o panfrost da Bifrost v7 (X55,
-X35H) agora expõe **OpenGL 3.3 Core** (GLSL 3.30, `ARB_timer_query` por
+X35H) expõe **OpenGL 3.3 Core** (GLSL 3.30, `ARB_timer_query` por
 fallback de CPU) e **PanVK 1.3** ([`avaliacao-panvk.md`](avaliacao-panvk.md)),
 mas **continua sem geometry shader e sem tessellation** — `GLES 3.1` em
 `giochi-opengl`, SKIP só nos dois. A decisão sobre o `libmali` não mudou.
 Os patches e o guia de atualização do driver para versões futuras do Mesa
 estão em [`mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566).
 
+**Atualização (27/12/2026): o Mesa 26.3.3 é ALFA (opt-in).** O padrão da
+imagem voltou a ser o **Mesa 24.0.9** do Buildroot 2025.02 — o driver com mais
+tempo de uso neste hardware. O 26.3.3 (e o PanVK) só entram com
+`GIOCHI_WITH_MESA_ALPHA=1`; ver §11.
+
 | Opção | Quem entrega | GLES | Geometry shader | Compute |
 | --- | --- | --- | --- | --- |
-| **Mesa/panfrost** (nossa escolha) | software livre | 3.1 | **não** | **sim** |
-| `libmali` da ARM | blob proprietário | 3.2 | **sim** | sim |
-| `panvk` (Vulkan sobre panfrost) | software livre, experimental — **fora** no Mesa 24.0.9; **habilitado no Mesa 26.3.3 na Bifrost v7** (X55/X35H): [`avaliacao-panvk.md`](avaliacao-panvk.md) | — | improvável | parcial |
+| **Mesa 24.0.9 / panfrost** (padrão estável) | software livre | 3.1 | **não** | **sim** |
+| **Mesa 26.3.3 / panfrost (ALFA, opt-in)** | software livre, fork nosso | 3.1 + GL 3.3 Core na v7 | **não** | **sim** |
+| `libmali` da ARM (experimental, opt-in) | blob proprietário | 3.2 | **sim** | sim |
+| `panvk` (Vulkan sobre panfrost) | software livre, experimental — **fora** no Mesa 24.0.9; **habilitado no Mesa 26.3.3 ALFA na Bifrost v7** (X55/X35H): [`avaliacao-panvk.md`](avaliacao-panvk.md) | — | improvável | parcial |
 
 A linha que decide, copiada do `features.txt` real:
 
@@ -492,7 +498,7 @@ com as restrições de marcas da ARM e de engenharia reversa.
   com o blob, nem estabilidade do `mali_kbase` (o ROCKNIX usa esse mesmo
   driver, mas a comparação direta no X55/R35S ainda não foi feita).
 - O `libmali` também traz Vulkan/OpenCL no blob; **não** há loader para o
-  blob na imagem e o `panvk` do blob continua fora; o PanVK do Mesa 26.3.3
+  blob na imagem e o `panvk` do blob continua fora; o PanVK do Mesa 26.3.3 ALFA
   está habilitado só na Bifrost v7 (`docs/avaliacao-panvk.md`). Não usar o
   blob para anunciar Vulkan sem medir o stack inteiro.
 - Outros aparelhos/soc — só `rk3566` e `rk3326` têm patches e blobs aqui.
@@ -533,3 +539,112 @@ geometry e tessellation. Em desktop GL o mesmo driver reporta
 `3.3 (Core Profile) Mesa 26.3.3` com GLSL 3.30 (`giochi-opengl` continua sendo
 GLES). Falta medir no `libmali` (experimental), no R35S (Mali-G31, Mesa 26.3.3
 sem os patches de v7) e no X35H.
+
+
+## 11. Mesa 26.3.3 ALFA (opt-in, 27/12/2026)
+
+O driver novo — o fork [`mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566)
+(Mesa 26.3.3: OpenGL 3.3 Core e PanVK 1.3 na Bifrost v7) — **não é o padrão**.
+O padrão continua o **Mesa 24.0.9 do Buildroot 2025.02**, que é o driver com
+mais tempo de uso neste hardware.
+
+Decisão do dono do projeto (27/12/2026): *"minha preocupação é que um novo
+driver com pouco uso possa travar o sistema e o tornar obsoleto. Então uma
+versão estável (padrão) e uma versão alfa (estável mas em fase de teste) deixa
+o sistema mais seguro."* É a mesma família do `GIOCHI_WITH_LIBMALI=1` (§9):
+quem testa o driver novo o liga de propósito; quem grava a imagem normal não
+corre o risco.
+
+| | Padrão (sem flag) | `GIOCHI_WITH_MESA_ALPHA=1` |
+| --- | --- | --- |
+| Mesa | **24.0.9** (Buildroot 2025.02) | **26.3.3** + patches `buildroot-external/patches/mesa3d/26.3.3/` |
+| GL desktop (Bifrost v7) | 3.1 | **3.3 Core** (GLSL 3.30) |
+| GLES | 3.1 | 3.1 |
+| PanVK | fora (o 24.0.9 exige `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER` e quebra no render pass) | **1.3.363** nos aparelhos `arch == 7` (X55, X35H) |
+| `wayland-protocols` | 1.39 (a do Buildroot) | **1.49** (`override`, exigida pelo 26.3.3 com Wayland) |
+| R35S (Bifrost v6) | igual a todo mundo | Mesa 26.3.3 **sem** GL 3.3 e **sem** PanVK (o patch 0001/0003 só destrava a v7) |
+
+### Como ligar
+
+```bash
+GIOCHI_WITH_MESA_ALPHA=1 bash scripts/build-device.sh powkiddy-x55
+```
+
+- **No CI:** o workflow `build-linux-arm64.yml` tem o input `mesa_alpha`
+  (`choice`, padrão `false`). Dispatch com `mesa_alpha: true` constrói a
+  imagem de teste; o `qemu-aarch64` nunca recebe a flag (não tem Mesa). Push
+  comum continua produzindo a imagem estável.
+- **Não é incremental:** troca a versão do `mesa3d`. O `build-device.sh` recusa
+  `GIOCHI_SYSTEM_KEEP_WORK=1` junto com a flag (o `target/` estável tem
+  `libgallium-24.0.9.so` e o Buildroot não apaga arquivo que sumiu da config,
+  §12.27) e recusa aparelho sem `BR2_PACKAGE_MESA3D=y` no defconfig.
+- **Como o gate funciona:** o `config/mesa-alpha.fragment` (staging no
+  `$WORK_DIR`, passado ao `prepare-config` **e** ao `assert-config`) liga
+  `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y`. É esse símbolo, e só ele, que avalia:
+  - `config/package-overrides.mk`: `override MESA3D_VERSION = 26.3.3` e
+    `override WAYLAND_PROTOCOLS_VERSION = 1.49` (dentro de
+    `ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)`);
+  - `buildroot-external/external.mk`: o bloco do 26.3.3 inteiro (PKGDIR
+    vazio, `swrast`→`softpipe`, `filter-out` das opções de meson antigas,
+    PanVK em `MESA3D_VULKAN_DRIVERS-y`, `host-python-pyyaml`,
+    `host-mesa3d-tools`, hook dos SPIR-V do libpan) — também sob o mesmo
+    `ifeq`;
+  - `buildroot-external/Config.in`: `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA`
+    (`depends on BR2_PACKAGE_MESA3D`) e
+    `BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST`, que agora **depende** do alfa.
+- **O PanVK é por aparelho:** `device/powkiddy x55/mesa-alpha.fragment` e
+  `device/powkiddy x35h/mesa-alpha.fragment` (só o `arch == 7`). O R35S não
+  tem esse arquivo. Ele **não pode** morar no defconfig: o defconfig é lido
+  antes dos fragmentos e o `olddefconfig` descartaria o símbolo em silêncio
+  (§12.60).
+
+### O que foi medido (X55, 27/12/2026, com o Mesa 26.3.3 instalado)
+
+- `gl_ver_probe`: `3.3 (Core Profile) Mesa 26.3.3`, GLSL 3.30, 184 extensões;
+  `gl33_test`: pixel `64,128,191,255`, `RESULTADO GL 3.3 Core: PASS`;
+  `gl33_features`: `RESUMO: 0 falhas`;
+- `giochi-opengl --resumo`: `OpenGL ES 3.1 Mesa 26.3.3 | Mali-G52 r1 MC1
+  (Panfrost) | 44 PASS, 0 FAIL, 2 SKIP` (timer query passou; SKIP só em
+  geometry e tessellation);
+- `vk_info_probe`: `Mali-G52 r1 MC1`, `apiVersion=1.3.363`, 160 extensões;
+  `vk_tri_test`/`vk_v7_test`/`vk_prov_test`/`vk_di_test` e `vulkan-probe`
+  todos PASS; `dmesg` sem `JS_FAULT`/`DATA_INVALID_FAULT`/`Unhandled Page
+  fault`;
+- **o build completo do CI com o alfa + compat ainda não terminou verde**: o
+  run `52042308040` morreu no configure do mesa3d por `wayland-protocols`
+  1.39 < 1.49 (corrigido no commit `3c5a839`); o replay de configuração
+  confirma o override, e o build é a próxima validação.
+
+### O que NÃO foi medido
+
+- **Não houve build de imagem completo com `GIOCHI_WITH_MESA_ALPHA=1`** (o que
+  existe é o build do 26/12 com o 26.3.3 ainda como padrão, no X55, e os
+  testes acima no aparelho). O caminho de fragmento/gate foi validado por
+  replay (`make <defconfig>` → `prepare-config` → `olddefconfig` →
+  `assert-config`) em quatro configurações: **estável** do x55 (com
+  `godot`+`compat`+`portmaster`: `assert-config` OK 143 símbolos,
+  `MESA3D_VERSION=24.0.9`, `WAYLAND_PROTOCOLS_VERSION=1.39`,
+  `MESA3D_PKGDIR=package/mesa3d`, `-Dgallium-drivers=panfrost,swrast`,
+  `-Dvulkan-drivers=`) e **alfa** do x55 (145 símbolos, `MESA3D_VERSION=26.3.3`,
+  `WAYLAND_PROTOCOLS_VERSION=1.49`, `MESA3D_PKGDIR=<externo>/mesa3d/pkgdir`,
+  `-Dgallium-drivers=panfrost,softpipe`, `-Dvulkan-drivers=panfrost`,
+  `host-mesa3d-tools` nas dependências), do x35h (142 símbolos, PanVK) e do
+  r35s (137 símbolos, `BR2_PACKAGE_MESA3D_GIOCHI_ALPHA=y` **sem** PanVK).
+- **Nada rodou no R35S com o alfa** (Mesa 26.3.3 sem os patches de v7).
+- **Nada rodou no X35H** (mesmo Mesa e mesmo patch do X55, mas não medido).
+- **Um emulador ou jogo Vulkan de verdade** — ver
+  [`avaliacao-panvk.md`](avaliacao-panvk.md) §2.3.
+
+### Invariantes dos testes
+
+`tests/mesa-alpha.test.mjs` prende: o `override MESA3D_VERSION = 26.3.3` e o
+`WAYLAND_PROTOCOLS_VERSION = 1.49` só existem DENTRO do
+`ifeq ($(BR2_PACKAGE_MESA3D_GIOCHI_ALPHA),y)` (e nada do bloco do 26.3.3
+sobra fora no `external.mk`); o símbolo está no `Config.in` com
+`depends on BR2_PACKAGE_MESA3D`; o PanVK depende do alfa; o
+`config/mesa-alpha.fragment` liga o símbolo e não traz PanVK; os
+`device/*/mesa-alpha.fragment` existem só nos Bifrost v7; o `build-device.sh`
+entrega os fragmentos ao `prepare-config` **e** ao `assert-config` e recusa
+`KEEP_WORK` e aparelho sem Mesa (executado de verdade, exit 2); o workflow tem
+o input `mesa_alpha` em `type: choice` com `default: "false"` e nunca o liga no
+`qemu-aarch64`; e os docs declaram o alfa como opt-in.

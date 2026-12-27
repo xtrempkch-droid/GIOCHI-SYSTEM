@@ -95,6 +95,7 @@ import "./bootpart-fixa.test.mjs";
 import "./portmaster-runtime.test.mjs";
 import "./retroarch-runtime.test.mjs";
 import "./panvk.test.mjs";
+import "./mesa-alpha.test.mjs";
 import "./giochi-net.test.mjs";
 import "./flycast-gles.test.mjs";
 import "./emuladores-libretro.test.mjs";

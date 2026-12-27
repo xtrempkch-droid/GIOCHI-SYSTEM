@@ -25,12 +25,27 @@ const OVERRIDES_MK = readFileSync(new URL("../config/package-overrides.mk", impo
 const defconfig = (device) =>
   readFileSync(new URL(`../device/${device}/defconfig`, import.meta.url), "utf8");
 
-test("X55 e X35H (Bifrost v7) ligam o PanVK; R35S (v6) nao", () => {
+test("X55 e X35H (Bifrost v7) ligam o PanVK pelo fragmento ALFA; R35S (v6) nao", () => {
+  // O PanVK só existe junto do Mesa ALFA: o símbolo depende de
+  // BR2_PACKAGE_MESA3D_GIOCHI_ALPHA (config/mesa-alpha.fragment), então ele
+  // NÃO pode morar no defconfig — o defconfig é lido antes dos fragmentos e o
+  // olddefconfig o descartaria em silêncio (§12.60). Quem o pede é o
+  // `device/<aparelho>/mesa-alpha.fragment`, entregue só com
+  // GIOCHI_WITH_MESA_ALPHA=1.
   for (const device of ["powkiddy x55", "powkiddy x35h"]) {
-    assert.match(
+    assert.doesNotMatch(
       defconfig(device),
       /^BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y$/m,
-      `${device}: sem BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y`,
+      `${device}: o PanVK depende do Mesa ALFA — no defconfig ele seria descartado`,
+    );
+    const frag = readFileSync(
+      new URL(`../device/${device}/mesa-alpha.fragment`, import.meta.url),
+      "utf8",
+    );
+    assert.match(
+      frag,
+      /^BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y$/m,
+      `${device}: sem BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y no mesa-alpha.fragment`,
     );
   }
   const r35s = defconfig("r35s");
@@ -43,6 +58,10 @@ test("X55 e X35H (Bifrost v7) ligam o PanVK; R35S (v6) nao", () => {
     r35s,
     /^\s*BR2_PACKAGE_VULKAN_(LOADER|HEADERS)\s*=\s*y/m,
     "R35S sem panvk não deve pagar o loader Vulkan",
+  );
+  assert.ok(
+    !existsSync(new URL("../device/r35s/mesa-alpha.fragment", import.meta.url)),
+    "R35S não pode ter mesa-alpha.fragment: o PanVK do fork não destrava a v6",
   );
 });
 

@@ -1,21 +1,42 @@
 comment "Giochi System — árvore externa"
 
 comment "Os ajustes de receita moram no external.mk (incluído DEPOIS das"
-comment "receitas). Aqui mora só o símbolo que o Buildroot 2025.02 não tem:"
-comment "o driver Vulkan PanVK do Mesa (o mesa3d do Buildroot só oferece"
-comment "broadcom/intel/swrast/virtio)."
+comment "receitas). Aqui moram os símbolos que o Buildroot 2025.02 não tem:"
+comment "o Mesa 26.3.3 ALFA (opt-in) e o driver Vulkan PanVK."
 
 menu "Giochi System"
 
+config BR2_PACKAGE_MESA3D_GIOCHI_ALPHA
+	bool "Mesa 26.3.3 ALFA — GL 3.3 Core na Bifrost v7 + PanVK (opt-in)"
+	depends on BR2_PACKAGE_MESA3D
+	help
+	  Troca o Mesa 24.0.9 do Buildroot 2025.02 pelo Mesa 26.3.3 com os
+	  patches do fork GIOCHI (buildroot-external/patches/mesa3d/26.3.3):
+	  OpenGL 3.3 Core no Panfrost da Bifrost v7 (Mali-G52, RK3566) e,
+	  com BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST, o PanVK 1.3.
+
+	  É ALFA, e NÃO é o padrão: sem este símbolo a imagem usa o Mesa
+	  24.0.9 do Buildroot, que é o driver com mais tempo de uso neste
+	  hardware. Um driver novo com pouco uso não pode ser a única opção
+	  de quem grava a imagem — se ele travar, o aparelho fica sem
+	  interface e sem volta.
+
+	  Quem liga é o config/mesa-alpha.fragment
+	  (GIOCHI_WITH_MESA_ALPHA=1 no scripts/build-device.sh), e os ajustes
+	  de receita do 26.3.3 em buildroot-external/external.mk e
+	  config/package-overrides.mk estão sob este mesmo símbolo.
+
 config BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST
 	bool "Mesa PanVK (Vulkan sobre panfrost) — experimental"
-	depends on BR2_PACKAGE_MESA3D
+	depends on BR2_PACKAGE_MESA3D_GIOCHI_ALPHA
 	select BR2_PACKAGE_MESA3D_VULKAN_DRIVER
 	select BR2_PACKAGE_VULKAN_LOADER
 	help
 	  Driver Vulkan panfrost (PanVK) do Mesa 26.3.3, habilitado para a
 	  Mali-G52 (Bifrost v7) do RK3566 neste fork. Habilita o loader
-	  Vulkan e os headers. (Na Bifrost v6 / Mali-G31 o patch deste fork
+	  Vulkan e os headers. Só existe junto do Mesa ALFA
+	  (BR2_PACKAGE_MESA3D_GIOCHI_ALPHA): o Mesa 24.0.9 do Buildroot não
+	  tem este driver. (Na Bifrost v6 / Mali-G31 o patch deste fork
 	  ainda mantém o gate PAN_I_WANT_A_BROKEN_VULKAN_DRIVER; não ligue
 	  nos aparelhos com arch 6.)
 

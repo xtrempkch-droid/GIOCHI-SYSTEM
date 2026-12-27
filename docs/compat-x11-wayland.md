@@ -22,10 +22,12 @@ libX11.so.6 libXi.so.6 libGL.so.1 libpthread.so.0 libdl.so.2 libm.so.6 libc.so.6
 Ele fala **X11 + GLX**. Na imagem original (só KMSDRM) não há `libX11`, `libGL`
 nem servidor X. Testado com um Xorg temporário no X55: rodou com
 `--video-driver GLES2` (a 60 fps com `vblank_mode=0`); com GLES3 pedia
-OpenGL 3.3 Core, que o Mesa 24.0.9 do aparelho não expõe. O Mesa 26.3.3 desta
-árvore tem o patch de GL 3.3 Core na Bifrost v7 (ver
-[`gpu-drivers.md`](gpu-drivers.md) e [`avaliacao-panvk.md`](avaliacao-panvk.md)),
-mas **ainda não foi medido com o satryn no aparelho**.
+OpenGL 3.3 Core, que o Mesa 24.0.9 do aparelho não expõe. O Mesa 26.3.3
+**ALFA** desta árvore (`GIOCHI_WITH_MESA_ALPHA=1`, ver
+[`gpu-drivers.md`](gpu-drivers.md) §11 e [`avaliacao-panvk.md`](avaliacao-panvk.md))
+tem o patch de GL 3.3 Core na Bifrost v7, mas **ainda não foi medido com o
+satryn no aparelho**; no build compat **estável** (Mesa 24.0.9) o caminho é o
+`--video-driver GLES2`, que rodou a 60 fps com Xorg temporário.
 
 ## Como funciona
 

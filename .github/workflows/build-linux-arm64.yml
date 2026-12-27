@@ -53,6 +53,17 @@ on:
         options:
           - "false"
           - "true"
+      mesa_alpha:
+        description: "Pilha gráfica ALFA (Mesa 26.3.3 do fork: GL 3.3 Core + PanVK). O padrão é o Mesa 24.0.9 estável."
+        required: false
+        default: "false"
+        # `choice` pelo mesmo motivo dos de cima (`github.event.inputs.*` é
+        # STRING). O padrão é a pilha ESTÁVEL: um driver novo com pouco uso
+        # não pode ser a única opção de quem grava a imagem.
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: read
@@ -145,6 +156,14 @@ jobs:
       # o alvo virtual fica de fora (sem Mesa/GLX o assert-config reprovaria o
       # build, e uma VM sem GPU não é o alvo de jogo de desktop).
       GIOCHI_WITH_COMPAT: ${{ matrix.device == 'qemu-aarch64' && '0' || '1' }}
+      # Pilha gráfica ALFA (Mesa 26.3.3 do fork: GL 3.3 Core + PanVK na Bifrost
+      # v7). Padrão: `false` — a imagem publicada usa o Mesa 24.0.9 do
+      # Buildroot 2025.02, o driver com mais tempo de uso. Ligar por dispatch
+      # (`mesa_alpha: true`) produz a imagem de teste do driver alfa; o
+      # `build-device.sh` recusa combinar com KEEP_WORK e com aparelho sem Mesa.
+      # O `qemu-aarch64` não tem Mesa e fica sempre em `0` — senão o job dele
+      # morreria na validação da flag, mesmo com a matriz pedindo alpha.
+      GIOCHI_WITH_MESA_ALPHA: ${{ matrix.device != 'qemu-aarch64' && github.event.inputs.mesa_alpha == 'true' && '1' || '0' }}
 
     steps:
       - name: Checkout
