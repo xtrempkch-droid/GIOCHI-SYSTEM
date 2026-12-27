@@ -14023,9 +14023,23 @@ sem PanVK).
 
 **NÃO medido:** **nada rodou no aparelho com essas imagens** — o X55 continua
 com a imagem de `d78628b` (20/12) e o Mesa 26.3.3 instalado à mão; o R35S e o
-X35H com o alfa; e um emulador ou jogo Vulkan de verdade. O caminho para o
-aparelho é gravar o `giochi-system-powkiddy-x55-sd.img` do run `52069961535`
-(ou disparar o dispatch com `publicar_release: true`).
+X35H com o alfa; e um emulador ou jogo Vulkan de verdade.
+
+**As duas páginas de download (27/12/2026, commit `449077c`, 51 assets cada):**
+
+| Tag | Origem | O que é |
+| --- | --- | --- |
+| `imagens` | run `52057882266` (push) | o **estável** padrão — Mesa 24.0.9 |
+| `imagens-alfa` | run `52069961535` (dispatch `mesa_alpha: true`) | o **alfa** — Mesa 26.3.3 + PanVK |
+
+O `publicar-release.yml` passou a distinguir as tags: qualquer tag que não
+seja `imagens` sai com o título *Imagens ALFA (imagens-alfa) — NÃO é a imagem
+padrão* e um aviso no topo das notas (`TITULO`/`AVISO` no passo *Publicar na
+release*; `tests/release-e-gz.test.mjs` reprova se o título voltar a ser
+literal). Antes disso o workflow criava qualquer tag com "Imagens mais
+recentes" — e o download é anônimo, quem caísse em `imagens-alfa` acharia que
+era a mesma coisa. Tamanhos do `.img.gz` do x55: 103,7 MB (estável) × 109,8 MB
+(alfa); r35s 96,4 × 97,6; x35h 99,7 × 105,7.
 
 ### 12.112 O CI do build ESTÁVEL (`compat`) morreu no `cage`: o `#if WLR_HAS_DRM_BACKEND` vinha antes do `<wlr/config.h>` — 27/12/2026
 

@@ -670,10 +670,15 @@ artefatos: alfa − estável = `+12,0 MiB` no x55, `+12,0 MiB` no x35h e
 
 - **Nada rodou no aparelho com essas imagens.** O build verde prova a
   compilação e o conteúdo do ext4; o X55 continua com a imagem de `d78628b`
-  (20/12) e o Mesa 26.3.3 instalado à mão. Para levar o alfa ao aparelho:
-  gravar o `giochi-system-powkiddy-x55-sd.img` do run `52069961535` —
-  ou disparar o dispatch com `publicar_release: true` para tê-lo na página
-  de download.
+  (20/12) e o Mesa 26.3.3 instalado à mão. As duas imagens estão publicadas
+  (27/12/2026, as duas de commit `449077c`, 51 assets cada):
+  - **estável** (run `52057882266`) → tag **`imagens`**, a página padrão;
+  - **alfa** (run `52069961535`) → tag **`imagens-alfa`**, que o workflow cria
+    com o título *Imagens ALFA (imagens-alfa) — NÃO é a imagem padrão* e um
+    aviso no topo das notas. `giochi-system-powkiddy-x55-sd.img.gz`: 103,7 MB
+    (estável) × 109,8 MB (alfa); r35s 96,4 × 97,6 MB; x35h 99,7 × 105,7 MB.
+  Para levar o alfa ao aparelho: baixar de `imagens-alfa` e gravar com o
+  `flash-sd.sh` (ou, sem tocar no cartão, seguir com o X55 como está).
 - **Nada rodou no R35S com o alfa** (Mesa 26.3.3 sem os patches de v7 — o
   build compila, o aparelho não foi testado).
 - **Nada rodou no X35H** (mesmo Mesa e mesmo patch do X55, mas não medido).
