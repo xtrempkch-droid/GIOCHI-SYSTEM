@@ -12,7 +12,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -174,9 +174,14 @@ function bancada(opcoes = {}) {
   const bin = path.join(raiz, "bin");
   const http = path.join(raiz, "http");
   const user = path.join(raiz, "user");
+  const proc = path.join(raiz, "proc");
+  const devFree = path.join(raiz, "run", "giochi", "dev-free-console");
+  const sysrq = path.join(raiz, "sysrq-trigger");
   mkdirSync(bin, { recursive: true });
   mkdirSync(http, { recursive: true });
   mkdirSync(user, { recursive: true });
+  mkdirSync(proc, { recursive: true });
+  writeFileSync(sysrq, "");
   const log = path.join(raiz, "chamadas.log");
   writeFileSync(log, "");
 
@@ -207,6 +212,9 @@ function bancada(opcoes = {}) {
   ]);
   escreverBin(bin, "mount", [
     'echo "mount $*" >> "$FAKE_LOG"',
+    // EBUSY simulado: enquanto o arquivo de "quem segura a raiz" existir, o
+    // remount ro falha como o kernel faz com mmap writable-shared (o launcher).
+    'if [ "$1" = "-o" ] && [ "$2" = "remount,ro" ] && [ -n "${FAKE_RAIZ_TRAVA:-}" ] && [ -e "$FAKE_RAIZ_TRAVA" ]; then exit 1; fi',
     'exit "${FAKE_MOUNT_RC:-0}"',
   ]);
   escreverBin(bin, "umount", [
@@ -218,7 +226,22 @@ function bancada(opcoes = {}) {
     'exit "${FAKE_MOUNTPOINT_RC:-1}"',
   ]);
   escreverBin(bin, "sync", ['echo "sync $*" >> "$FAKE_LOG"', "exit 0"]);
-  escreverBin(bin, "reboot", ['echo "reboot $*" >> "$FAKE_LOG"', "exit 0"]);
+  escreverBin(bin, "reboot", [
+    'echo "reboot $*" >> "$FAKE_LOG"',
+    // FAKE_REBOOT_SLEEP simula o `reboot -f` preso no kernel; FAKE_REBOOT_RC,
+    // o reboot que falha na hora (applet ausente/permissão).
+    'if [ -n "${FAKE_REBOOT_SLEEP:-}" ]; then sleep "$FAKE_REBOOT_SLEEP"; fi',
+    'exit "${FAKE_REBOOT_RC:-0}"',
+  ]);
+  if (opcoes.ddFalha) {
+    // dd que só falha na ESCRITA (tem `skip=1`); as leituras do MBR passam
+    // para o dd de verdade (/usr/bin/dd no host).
+    escreverBin(bin, "dd", [
+      'echo "dd $*" >> "$FAKE_LOG"',
+      'case " $* " in *" skip=1 "*) exit 1 ;; esac',
+      'exec /usr/bin/dd "$@"',
+    ]);
+  }
   escreverBin(bin, "df", [
     'echo "df $*" >> "$FAKE_LOG"',
     'echo "Filesystem 1K-blocks Used Available Use% Mounted on"',
@@ -247,6 +270,11 @@ function bancada(opcoes = {}) {
     GIOCHI_UPDATE_URL_OS: "https://example.test/GIOCHI-OS/latest",
     GIOCHI_UPDATE_URL_SYSTEM: "https://example.test/GIOCHI-SYSTEM/imagens",
     GIOCHI_UPDATE_DEVICE: "powkiddy-x55",
+    GIOCHI_PROC_ROOT: proc,
+    GIOCHI_DEV_FREE_FILE: devFree,
+    // Nunca aponta para o /proc/sysrq-trigger de verdade: o teste escreve num
+    // arquivo da bancada mesmo quando roda como root.
+    GIOCHI_UPDATE_SYSRQ: sysrq,
   };
 
   return {
@@ -254,11 +282,25 @@ function bancada(opcoes = {}) {
     bin,
     http,
     user,
+    proc,
+    devFree,
+    sysrq,
     log,
     env,
     buildInfoPath,
     osVersionPath,
     canalSistema,
+    /** Cria `<proc>/<pid>/maps` com um mmap writable-shared na raiz. */
+    escreverMaps(pid, caminho = "/.cache/mesa_shader_cache/index") {
+      const dir = path.join(proc, String(pid));
+      mkdirSync(dir, { recursive: true });
+      const p = path.join(dir, "maps");
+      writeFileSync(
+        p,
+        `ffff85bfe000-ffff85dff000 rw-s 00000000 b3:02 3160                       ${caminho}\n`,
+      );
+      return p;
+    },
     escreverHttp(nome, conteudo) {
       writeFileSync(path.join(http, nome), conteudo);
     },
@@ -295,6 +337,55 @@ function esperarArquivo(arquivo, ms = 3000) {
     execFileSync("sleep", ["0.05"]);
   }
   throw new Error(`timeout esperando ${arquivo}`);
+}
+
+/**
+ * Processo de verdade que "segura a raiz" como o launcher no X55: escreve o
+ * próprio `<proc>/<pid>/maps` com um mmap writable-shared e, ao receber
+ * SIGTERM, apaga o arquivo e sai — que é o que o kernel faz com o mmap do
+ * processo morto. O `kill` do giochi-update é builtin do shell (não dá para
+ * falsificar por PATH), então o teste observa o sinal de verdade.
+ */
+function processoQueSeguraRaiz(b, caminho = "/.cache/mesa_shader_cache/index") {
+  const script = [
+    `mkdir -p "${b.proc}/$$"`,
+    `printf 'ffff85bfe000-ffff85dff000 rw-s 00000000 b3:02 3160                       ${caminho}\\n' > "${b.proc}/$$/maps"`,
+    `trap 'rm -rf "${b.proc}/$$"; exit 0' TERM`,
+    "while :; do sleep 0.05; done",
+  ].join("; ");
+  const filho = spawn("sh", ["-c", script], { stdio: "ignore" });
+  const maps = path.join(b.proc, String(filho.pid), "maps");
+  const fim = Date.now() + 3000;
+  while (Date.now() < fim && !existsSync(maps)) execFileSync("sleep", ["0.05"]);
+  if (!existsSync(maps)) throw new Error("o processo que segura a raiz não criou o maps");
+  return {
+    pid: filho.pid,
+    maps,
+    vivo() {
+      return filho.exitCode === null && filho.signalCode === null;
+    },
+    matar() {
+      try {
+        filho.kill("SIGKILL");
+      } catch {
+        /* já morreu */
+      }
+    },
+  };
+}
+
+/** Espera o PID deixar de existir de verdade (e o node colher o filho). */
+async function esperarMorrer(pid, ms = 2000) {
+  const fim = Date.now() + ms;
+  while (Date.now() < fim) {
+    try {
+      process.kill(pid, 0);
+    } catch (e) {
+      if (e.code === "ESRCH") return true;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return false;
 }
 
 // ── 1. canal e help ──────────────────────────────────────────────────────────
@@ -929,6 +1020,238 @@ test("instalar recusa imagem sem MBR válido (não é imagem de cartão)", () =>
     assert.match(r.stderr, /MBR válido/);
     assert.ok(readFileSync(disco).equals(original));
     assert.doesNotMatch(b.chamadas(), /remount,ro/);
+  } finally {
+    b.limpar();
+  }
+});
+
+// O `mount -o remount,ro /` devolve EBUSY quando alguém tem mmap
+// writable-shared ou arquivo aberto para escrita na raiz. Medido no X55 em
+// 27/12/2026: o launcher segura `/.cache/mesa_shader_cache/index` (o Mesa usa
+// $HOME/.cache e o init do busybox entrega HOME=/). A primeira versão do
+// `--instalar` parou ali, com o aparelho intacto.
+test("instalar com a raiz ocupada (EBUSY): encerra o dono, marca dev-free e grava", async () => {
+  const b = bancada({ online: true, osVersion: "0.1.6\n" });
+  let dono;
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    const original = discoCru();
+    writeFileSync(disco, original);
+
+    const raw = imagemCrua();
+    const xz = comprimirXz(raw);
+    const nome = "giochi-powkiddy-x55-0.1.7.img.xz";
+    b.escreverHttp(
+      "powkiddy-x55-release.json",
+      releaseOs({ versao: "0.1.7", image: nome, sha: sha256(xz), tamanho: xz.length }),
+    );
+    b.escreverHttp(nome, xz);
+
+    let r = b.rodar(["--check"], { GIOCHI_UPDATE_DISCO: disco });
+    assert.equal(r.status, 0, r.stderr);
+    r = b.rodar(["--baixar"]);
+    assert.equal(r.status, 0, r.stderr);
+
+    dono = processoQueSeguraRaiz(b);
+    r = b.rodar(["--instalar"], { GIOCHI_UPDATE_DISCO: disco, FAKE_RAIZ_TRAVA: dono.maps });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /raiz ocupada por:/);
+    assert.match(r.stderr, new RegExp(`${dono.pid} /`));
+
+    // remontou duas vezes: a primeira deu EBUSY, a segunda depois de encerrar.
+    const log = b.chamadas();
+    assert.equal(
+      (log.match(/mount -o remount,ro \//g) || []).length,
+      2,
+      "tem de tentar o remount de novo depois de encerrar quem segurava a raiz",
+    );
+
+    // O dono recebeu SIGTERM de verdade (o trap dele saiu e apagou o maps).
+    assert.equal(existsSync(dono.maps), false, "o trap do TERM tinha de apagar o maps");
+    assert.equal(await esperarMorrer(dono.pid), true, "o dono do mmap tem de ser encerrado");
+
+    // O marcador que impede o giochi-init de reerguer o launcher fica com o
+    // PID do próprio giochi-update (vivo até o reboot, que limpa o /run).
+    assert.equal(existsSync(b.devFree), true, "o marcador dev-free é o que segura o giochi-init");
+    assert.match(readFileSync(`${b.devFree}.pid`, "utf8").trim(), /^[0-9]+$/);
+
+    assert.ok(readFileSync(disco).equals(discoEsperado(raw, original)), "gravação divergiu");
+    assert.match(b.chamadas(), /reboot -f/);
+  } finally {
+    dono?.matar();
+    b.limpar();
+  }
+});
+
+test("instalar com EBUSY e nenhum dono identificável: recusa e não grava nada", () => {
+  const b = bancada({ online: true, osVersion: "0.1.6\n" });
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    const original = discoCru();
+    writeFileSync(disco, original);
+
+    const raw = imagemCrua();
+    const xz = comprimirXz(raw);
+    const nome = "giochi-powkiddy-x55-0.1.7.img.xz";
+    b.escreverHttp(
+      "powkiddy-x55-release.json",
+      releaseOs({ versao: "0.1.7", image: nome, sha: sha256(xz), tamanho: xz.length }),
+    );
+    b.escreverHttp(nome, xz);
+
+    let r = b.rodar(["--check"], { GIOCHI_UPDATE_DISCO: disco });
+    assert.equal(r.status, 0, r.stderr);
+    r = b.rodar(["--baixar"]);
+    assert.equal(r.status, 0, r.stderr);
+
+    // O arquivo só existe para o mount falso devolver EBUSY; $PROC_ROOT vazio.
+    const trava = path.join(b.raiz, "trava");
+    writeFileSync(trava, "");
+    r = b.rodar(["--instalar"], { GIOCHI_UPDATE_DISCO: disco, FAKE_RAIZ_TRAVA: trava });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /nenhum processo identificado segurando a raiz/);
+    assert.match(r.stderr, /nada foi gravado/);
+    assert.ok(readFileSync(disco).equals(original), "o cartão fica intacto");
+    const log = b.chamadas();
+    assert.doesNotMatch(log, /reboot/);
+    assert.equal(
+      (log.match(/mount -o remount,ro \//g) || []).length,
+      1,
+      "sem dono identificado não há o que encerrar: não repete o remount",
+    );
+    assert.equal(existsSync(b.devFree), false, "não cria o marcador se não identificou dono");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("instalar com EBUSY que não cede: encerra o dono, desiste e devolve a interface (tira o marcador)", () => {
+  const b = bancada({ online: true, osVersion: "0.1.6\n" });
+  let dono;
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    const original = discoCru();
+    writeFileSync(disco, original);
+
+    const raw = imagemCrua();
+    const xz = comprimirXz(raw);
+    const nome = "giochi-powkiddy-x55-0.1.7.img.xz";
+    b.escreverHttp(
+      "powkiddy-x55-release.json",
+      releaseOs({ versao: "0.1.7", image: nome, sha: sha256(xz), tamanho: xz.length }),
+    );
+    b.escreverHttp(nome, xz);
+
+    let r = b.rodar(["--check"], { GIOCHI_UPDATE_DISCO: disco });
+    assert.equal(r.status, 0, r.stderr);
+    r = b.rodar(["--baixar"]);
+    assert.equal(r.status, 0, r.stderr);
+
+    dono = processoQueSeguraRaiz(b);
+    // O dono sai com o TERM, mas o mount falso continua recusando (EBUSY
+    // teimoso — algo que a varredura do /proc não explicou).
+    r = b.rodar(["--instalar"], {
+      GIOCHI_UPDATE_DISCO: disco,
+      FAKE_RAIZ_TRAVA: dono.maps,
+      FAKE_MOUNT_RC: "1",
+    });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /nem depois de encerrar/);
+    assert.match(r.stderr, /nada foi gravado/);
+    assert.ok(readFileSync(disco).equals(original), "o cartão fica intacto");
+    assert.doesNotMatch(b.chamadas(), /reboot/);
+    assert.equal(
+      existsSync(b.devFree),
+      false,
+      "sem gravação o marcador sai — senão o giochi-init ficaria sem subir o launcher",
+    );
+    assert.equal(existsSync(`${b.devFree}.pid`), false);
+  } finally {
+    dono?.matar();
+    b.limpar();
+  }
+});
+
+// ── 6-A. o reinício: `reboot -f` pode falhar ou ficar preso no kernel ────────
+// Medido no X55 em 27/12/2026: `--instalar` gravou a imagem e o `reboot -f` não
+// reiniciou (o USB nunca re-enumerou). O aparelho ficou com o kernel parado a
+// meio do `device_shutdown`, o disco fora e o sshd recusando conexão
+// (`MaxStartups 3` com os filhos de pré-autenticação presos). A reserva do
+// sysrq 'b' é o que força o reset quando o `reboot -f` não volta.
+function prepararFluxoOs(b, { disco }) {
+  const original = discoCru();
+  writeFileSync(disco, original);
+  const raw = imagemCrua();
+  const xz = comprimirXz(raw);
+  const nome = "giochi-powkiddy-x55-0.1.7.img.xz";
+  b.escreverHttp(
+    "powkiddy-x55-release.json",
+    releaseOs({ versao: "0.1.7", image: nome, sha: sha256(xz), tamanho: xz.length }),
+  );
+  b.escreverHttp(nome, xz);
+  let r = b.rodar(["--check"], { GIOCHI_UPDATE_DISCO: disco });
+  assert.equal(r.status, 0, r.stderr);
+  r = b.rodar(["--baixar"]);
+  assert.equal(r.status, 0, r.stderr);
+  return { original, raw, xz, nome };
+}
+
+test("reboot que falha na hora: o sysrq 'b' é acionado como reserva e o script sai 0", () => {
+  const b = bancada({ online: true, osVersion: "0.1.6\n" });
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    const { original, raw } = prepararFluxoOs(b, { disco });
+    const r = b.rodar(["--instalar"], {
+      GIOCHI_UPDATE_DISCO: disco,
+      FAKE_REBOOT_RC: "1",
+      GIOCHI_UPDATE_REBOOT_RESERVA: "60",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(readFileSync(disco).equals(discoEsperado(raw, original)), "a gravação tem de ter acontecido");
+    assert.equal(readFileSync(b.sysrq, "utf8"), "b\n", "com o reboot falhando na hora, o sysrq 'b' é a saída");
+    assert.match(b.chamadas(), /reboot -f/);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("reboot que fica preso no kernel: a reserva arma o sysrq 'b' depois de REBOOT_RESERVA", () => {
+  const b = bancada({ online: true, osVersion: "0.1.6\n" });
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    prepararFluxoOs(b, { disco });
+    const r = b.rodar(["--instalar"], {
+      GIOCHI_UPDATE_DISCO: disco,
+      FAKE_REBOOT_SLEEP: "4",
+      GIOCHI_UPDATE_REBOOT_RESERVA: "1",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(
+      readFileSync(b.sysrq, "utf8"),
+      "b\n",
+      "o reboot preso (4 s) tem de ser cortado pela reserva (1 s) via sysrq 'b'",
+    );
+  } finally {
+    b.limpar();
+  }
+});
+
+test("falha no dd depois de remontar / ro: volta para rw, avisa e não reinicia", () => {
+  const b = bancada({ online: true, osVersion: "0.1.6\n", ddFalha: true });
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    const original = discoCru();
+    writeFileSync(disco, original);
+    prepararFluxoOs(b, { disco });
+    const r = b.rodar(["--instalar"], { GIOCHI_UPDATE_DISCO: disco });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /falha ao gravar a imagem/);
+    const log = b.chamadas();
+    const iRo = log.indexOf("mount -o remount,ro /");
+    const iRw = log.indexOf("mount -o remount,rw /");
+    assert.ok(iRo >= 0, "tem de tentar remontar / ro antes de gravar");
+    assert.ok(iRw > iRo, "se a gravação falha, / tem de voltar para rw (o sistema atual continua rodando)");
+    assert.doesNotMatch(log, /reboot/);
   } finally {
     b.limpar();
   }

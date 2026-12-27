@@ -160,9 +160,71 @@ Antes de escrever, o script ancora o que tem de ser verdade:
    (`mount -o remount,ro /`). Se qualquer um falhar, nada foi gravado.
 
 Depois do `dd` + `sync`: grava o estado na p3 (`versao_instalada` no canal do
-OS, `instalado_em`), apaga a imagem baixada para liberar espaço e chama
-`reboot -f` (reboot direto no kernel, sem rodar os scripts de `stop` do rootfs
-que acabou de ser substituído).
+OS, `instalado_em`), apaga a imagem baixada para liberar espaço e reinicia.
+
+### O reinício, e o que o X55 mostrou (ver §4-A)
+
+`reboot -f` (busybox: `reboot(RB_AUTOBOOT)`) não roda os scripts de `stop` do
+rootfs que acabou de ser substituído e, quando funciona, **não volta**. No
+primeiro uso real, porém, ele não reiniciou o aparelho (§4-A). Por isso, antes
+de chamá-lo, o script arma uma **reserva**: um processo em segundo plano espera
+`GIOCHI_UPDATE_REBOOT_RESERVA` segundos (padrão 20) e escreve `b` em
+`/proc/sysrq-trigger` — o sysrq `b` faz `emergency_restart` (sem
+`device_shutdown`). Os handhelds têm `CONFIG_MAGIC_SYSRQ=y` e
+`MAGIC_SYSRQ_DEFAULT_ENABLE=0x1` no kernel. Se o `reboot -f` ficar preso no
+kernel, a reserva força o reset; se o `reboot` faltar ou falhar na hora, o
+sysrq `b` é chamado direto.
+
+Se a gravação falhar depois do `remount,ro` (erro no `dd` ou na descompressão),
+o script **remonta `/` de volta em `rw`** antes de retornar: o sistema atual
+continua rodando e não pode ficar em cima de uma raiz somente-leitura.
+
+## 4-A. O primeiro `--instalar` no X55 (27/12/2026): a gravação foi, o reboot não
+
+Primeira execução de verdade do `giochi-update --instalar` (X55 com imagem de
+20/12, `commit=d78628b`; canal `giochi-os`, release 0.1.6; scripts copiados
+para o aparelho a partir da árvore). O que foi medido, em ordem:
+
+| Passo | Medida |
+| --- | --- |
+| `--check` / `--baixar` | OK: 0.1.6, 72 277 372 B, sha256 `e401243e…` conferido |
+| 1ª tentativa de `--instalar` | parou em `não consegui remontar / em somente leitura — nada foi gravado`: o launcher segura `/.cache/mesa_shader_cache/index` com mmap `rw-s` (o Mesa usa `$HOME/.cache`, e o init do busybox entrega `HOME=/`) |
+| correção | `liberar_raiz`: varre `/proc/*/fd` e `/proc/*/maps`, acha quem segura a raiz, marca `dev-free-console` (o `giochi-init` não reergue o launcher), manda SIGTERM, confere o `remount,ro` |
+| 2ª tentativa | rodou ~41 s e o SSH fechou normalmente — mas **o USB nunca re-enumerou** (`usb 2-1` continua o device número 52, conectado às 18:34:41 UTC; nenhum `USB disconnect` no syslog do host desde então) ⇒ o aparelho **não reiniciou** |
+| depois | porta 22 responde `Not allowed at this time` — a mensagem do `sshd` (OpenSSH 9.9p2, `sshd.c:568`, `drop_connection`) para `MaxStartups` ou penalidade — e persiste por mais de 15 min |
+
+Leitura do sintoma, com o fonte do OpenSSH 9.9 e do kernel:
+
+- a configuração tem `MaxStartups 3` (de todos os aparelhos desta árvore):
+  com 3 filhos de pré-autenticação presos, toda conexão nova recebe
+  `Not allowed at this time`;
+- o `sshd` 9.9 tem `PerSourcePenalties` ligado por padrão (`authfail 5 s`,
+  `noauth 1 s`, `min 15 s`), mas a penalidade expira: 15 min depois, sem falha
+  de autenticação, a mensagem só se sustenta com os 3 slots ocupados;
+- o `sshd` de 9.9 executa `/usr/sbin/sshd-session` para cada conexão: se o
+  disco está fora, o filho fica preso no `exec` e a conexão nunca chega ao
+  banner;
+- o aparelho continuou respondendo ping e o `sshd` (em memória) — o que sugere
+  o kernel parado a meio do `device_shutdown` do reboot, com o disco já
+  desligado;
+- a chave SSH do host morava em `/root/.ssh/authorized_keys`, no p2: com a
+  imagem nova gravada no disco, o acesso passa a exigir a senha
+  (`giochi-dev`, ou o `ROOT_PASSWORD` do build).
+
+**O que é hipótese e o que é medido:** medido é o encadeamento acima (USB não
+re-enumerou ⇒ não reiniciou; `sshd` recusa com `MaxStartups`/penalidade; o
+fonte do `sshd` 9.9 mostra as duas causas possíveis). A *causa* do kernel não
+terminar o reboot (qual `device_shutdown` travou) não foi medida — o aparelho
+ficou parado até alguém desligar e ligar.
+
+O que mudou no script por causa disto: a reserva do sysrq `b` antes do
+`reboot -f`, o retorno de `/` para `rw` quando a gravação falha, e os três
+testes novos (§8) que prendem os dois caminhos.
+
+**Ainda falta medir:** o `instalar.log` daquela execução (ficou em
+`/user/.giochi/update/instalar.log`), que diz se o `dd` terminou com 0 e se o
+`reboot -f` foi chamado; e a volta do aparelho após ciclo de energia, com o
+`/user` intacto e a imagem 0.1.6 no ar.
 
 Por que assim: a imagem não tem initramfs (`CONFIG_INITRAMFS_SOURCE` vazio), o
 U-Boot 2024.10 tem `ENV_IS_NOWHERE` (sem bootcount/alternância por ambiente) e
@@ -230,7 +292,7 @@ atualização). O corpo do pedido está em
 
 ## 8. Testes e o que ainda não foi medido
 
-`tests/update.test.mjs` (22 casos) executa o script de verdade com
+`tests/update.test.mjs` (28 casos) executa o script de verdade com
 `curl`/`mount`/`umount`/`sync`/`reboot`/`df` falsos no `PATH`, um disco
 sintético de 256 KiB (MBR + p1 + p2 + p3) e imagens `.xz`/`.gz` pequenas:
 
@@ -248,6 +310,12 @@ sintético de 256 KiB (MBR + p1 + p2 + p3) e imagens `.xz`/`.gz` pequenas:
   `reboot -f`; estado atualizado e imagem apagada;
 - recusas: layout de partições diferente, `/boot` que não desmonta, imagem
   corrompida depois do download, imagem sem MBR — o cartão fica intacto;
+- raiz ocupada (`EBUSY`): encerra o dono de verdade (um processo com map
+  `rw-s`), grava e explica; sem dono identificável ou com `EBUSY` teimoso,
+  recusa sem gravar e retira o marcador `dev-free`;
+- reinício: `reboot -f` que falha na hora usa o sysrq `b`; `reboot -f` preso
+  (4 s) é interrompido pela reserva (1 s) e o sysrq `b` é escrito; falha no
+  `dd` depois do `remount,ro` devolve `/` para `rw` e não reinicia;
 - `--instalar` sem download (consulta e baixa; offline recusa), `--auto`
   (online baixa, sem internet sai 0), `--limpar`;
 - `S55update` em segundo plano e ordem (depois de `S20userdata`/`S50hwclock`),
@@ -257,11 +325,12 @@ sintético de 256 KiB (MBR + p1 + p2 + p3) e imagens `.xz`/`.gz` pequenas:
 
 **Não medido ainda:**
 
-- **a instalação num aparelho de verdade** (o X55/R35S/X35H não estavam
-  acessíveis nesta sessão). O que está provado é o caminho de bytes com `dd`
-  real num disco sintético, e os comandos reais (`xzcat`, `sha256sum`,
-  `mount`, `dd`) do host; o primeiro `--instalar` no hardware é a validação
-  final (e o reboot deve trazer a imagem nova com `/user` intacto);
+- **o reinício no aparelho e o boot na imagem nova com `/user` intacto**: o
+  primeiro `--instalar` no X55 (27/12/2026) gravou, mas o reboot não
+  completou e o aparelho ficou para ciclo de energia (§4-A). O que está
+  provado é o caminho de bytes com `dd` real num disco sintético, a reserva do
+  sysrq nos testes e os comandos reais (`xzcat`, `sha256sum`, `mount`, `dd`)
+  do host;
 - a imagem publicada pelo GIOCHI-OS **com** `/etc/giochi/os-version` (depende
   de `GIOCHI-OS#8`);
 - o launcher chamando `--check --json`/`--instalar` (depende de

@@ -14241,7 +14241,7 @@ por sentinelas):
 
 Arquivos: `device/common/rootfs-overlay/usr/bin/giochi-update`,
 `device/common/rootfs-overlay/etc/init.d/S55update`, gancho em `giochi-net`,
-bloco em `giochi-selftest`, `tests/update.test.mjs` (22 casos, importado no
+bloco em `giochi-selftest`, `tests/update.test.mjs` (28 casos, importado no
 `run-all.mjs`), `docs/atualizacao.md`, `docs/security.md` §Atualizações,
 `docs/consumo-pelo-giochi-os.md` §5-A, corpos em
 `docs/issues-para-outros-repos/APP-atualizacao-pelo-launcher.md` (aberta:
@@ -14262,12 +14262,75 @@ bloco em `giochi-selftest`, `tests/update.test.mjs` (22 casos, importado no
    busybox ash passou a exercitar só `--check`/`--baixar` (sem comandos
    privilegiados); o `dd` do busybox ganhou um teste próprio.
 
+### No X55 (27/12/2026): a gravação foi, o reboot não
+
+Primeira execução de verdade do `--instalar` num aparelho (X55, imagem de
+20/12 `d78628b`, canal `giochi-os`, release 0.1.6; os scripts novos foram
+copiados por SSH para `/usr/bin` e `/etc/init.d`, `.novo` + `mv` — a imagem do
+aparelho não os tinha).
+
+| Passo | Medido |
+| --- | --- |
+| `--check` / `--baixar` | OK — 0.1.6, 72 277 372 B, sha256 `e401243e…` conferido |
+| 1º `--instalar` | **parou**: `não consegui remontar / em somente leitura — nada foi gravado`. O launcher (pid 668) segura `/.cache/mesa_shader_cache/index` com mmap `rw-s` — o Mesa usa `$HOME/.cache` e o init do busybox entrega `HOME=/` |
+| 2º `--instalar` (com `liberar_raiz`) | rodou ~41 s e o SSH fechou normalmente — mas **o USB nunca re-enumerou** (`usb 2-1` continua o device 52 de 18:34:41 UTC; zero `USB disconnect` no syslog do host) ⇒ **não reiniciou** |
+| depois | porta 22 responde `Not allowed at this time` (OpenSSH 9.9p2 `sshd.c:568`, `drop_connection`) por mais de 15 min |
+
+O `Not allowed at this time` cobre **duas** causas distintas e a mensagem não as
+separa: `MaxStartups` (temos `MaxStartups 3` — 3 filhos de pré-autenticação
+presos já derrubam toda conexão nova) ou `PerSourcePenalties` (ligado por padrão
+no 9.9: `authfail 5 s`, `noauth 1 s`, `min 15 s`). A penalidade expira em
+minutos; a persistência por 15 min aponta para os 3 slots ocupados. E o motivo
+de eles ficarem presos, lido no fonte: o `sshd` 9.9 executa
+`/usr/sbin/sshd-session` para cada conexão — se o disco está fora, o filho fica
+preso no `exec` antes do banner. Ou seja: o kernel provavelmente parou no
+`device_shutdown` do reboot (com o disco já desligado) e nunca chegou ao
+`machine_restart`. **É hipótese** (qual driver travou não foi medido); o que é
+medido é que o aparelho não reiniciou e ficou acessível só por ciclo de
+energia.
+
+Duas consequências que ficam:
+
+1. **A chave SSH mora no p2.** `~/.ssh/id_ed25519.pub` estava em
+   `/root/.ssh/authorized_keys` do aparelho, e a imagem construída não traz
+   `/root/.ssh` (o build falha se trouxer chave). Gravada a imagem nova, o
+   acesso passa a ser por senha (`giochi-dev`, ou `ROOT_PASSWORD` do build). A
+   senha usada antes estava num `SSH_ASKPASS` de sessão antiga
+   (`~/.copilot/session-state/.../files/pm/askpass.sh`).
+2. **Depois de gravar, o rootfs em uso é o antigo e o do disco é o novo.**
+   Qualquer falha antes do reboot deixa o aparelho com processos velhos e
+   arquivos novos — mais um motivo para o reboot não depender de uma única via.
+
+Correções por causa disto (todas com teste que muta):
+
+- **reserva do reboot**: antes do `reboot -f`, um processo em segundo plano
+  espera `GIOCHI_UPDATE_REBOOT_RESERVA` (20 s) e escreve `b` em
+  `/proc/sysrq-trigger` (`CONFIG_MAGIC_SYSRQ=y`, `DEFAULT_ENABLE=0x1` nos
+  handhelds; no `.config` do kernel do build do X55). `b` faz
+  `emergency_restart` **sem** `device_shutdown`. Se o `reboot -f` ficar preso,
+  a reserva força o reset; se o `reboot` não existir ou falhar, o sysrq é
+  chamado direto. `trap '' PIPE HUP` para a reserva não cair com a sessão SSH;
+- **falha no `dd` depois do `remount,ro`** remonta `/` de volta em `rw` antes
+  de retornar — o sistema atual não pode ficar rodando em cima de uma raiz
+  somente-leitura;
+- `tests/update.test.mjs` foi de 25 para **28**: `reboot -f` que falha na hora
+  → sysrq `b`; `reboot -f` preso (4 s) → reserva (1 s) escreve `b`; falha no
+  `dd` → `remount,rw` e sem reboot. Verificado por mutação: tirar a chamada
+  `armar_reserva_reboot` reprova o teste do reboot preso; tirar o sysrq do
+  `reboot_agora` reprova o do reboot que falha.
+
+**Ainda falta medir:** o `instalar.log` daquela execução (ficou em
+`/user/.giochi/update/instalar.log`), que diz se o `dd` terminou com 0 e se o
+`reboot -f` foi chamado; e a volta do aparelho depois do ciclo de energia com
+o `/user` intacto (o `--instalar` gravou a imagem 0.1.6, mas o aparelho não
+reiniciou sozinho).
+
 ### O que NÃO foi medido
 
-- **A instalação num aparelho de verdade** (X55/R35S/X35H não estavam
-  acessíveis): o caminho de bytes está provado com `dd` real num disco sintético
-  de 256 KiB; o primeiro `--instalar` no hardware e o reboot para a imagem nova
-  com `/user` intacto são a validação final.
+- **O reinício no aparelho e o boot na imagem nova com `/user` intacto**: o
+  primeiro `--instalar` real (X55, 27/12/2026) gravou mas o reboot não
+  completou (§ acima). O caminho de bytes está provado com `dd` real num disco
+  sintético de 256 KiB, e a reserva do sysrq nos testes.
 - A imagem do GIOCHI-OS com `/etc/giochi/os-version` (depende de `GIOCHI-OS#8`);
   o launcher chamando `--check --json`/`--instalar` (depende de
   `GIOCHI-APP#16`); tempo real de download/gravação; queda de energia no meio

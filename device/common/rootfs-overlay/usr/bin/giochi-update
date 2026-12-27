@@ -53,11 +53,22 @@
 
 set -u
 
+# O `--instalar` pode encerrar o próprio pai: o launcher é quem tem o mmap
+# writable-shared que trava o `remount,ro /` (ver `liberar_raiz`). Se era ele
+# quem lia o nosso stdout, a próxima escrita leva EPIPE — e o SIGPIPE padrão
+# mataria o script no meio da cópia. Ignorar o sinal mantém a gravação viva.
+trap '' PIPE HUP
+
 BUILD_INFO="${GIOCHI_BUILD_INFO:-/etc/giochi/build-info.txt}"
 OS_VERSION_FILE="${GIOCHI_OS_VERSION_FILE:-/etc/giochi/os-version}"
 CANAL_SISTEMA="${GIOCHI_UPDATE_CANAL_SISTEMA:-/etc/giochi/atualizacao.canal}"
 HWCLOCK_INIT="${GIOCHI_HWCLOCK_INIT:-/etc/init.d/S50hwclock}"
 PROBE_URL="${GIOCHI_PROBE_URL:-https://api.github.com/zen}"
+PROC_ROOT="${GIOCHI_PROC_ROOT:-/proc}"
+DEV_FREE_FILE="${GIOCHI_DEV_FREE_FILE:-/run/giochi/dev-free-console}"
+# Reserva do reboot: segundos até o sysrq 'b' forçar o reset (ver reboot_agora).
+SYSRQ_TRIGGER="${GIOCHI_UPDATE_SYSRQ:-/proc/sysrq-trigger}"
+REBOOT_RESERVA="${GIOCHI_UPDATE_REBOOT_RESERVA:-20}"
 URL_OS="${GIOCHI_UPDATE_URL_OS:-https://github.com/xtrempkch-droid/GIOCHI-OS/releases/latest/download}"
 URL_SYSTEM="${GIOCHI_UPDATE_URL_SYSTEM:-https://github.com/xtrempkch-droid/GIOCHI-SYSTEM/releases/download/imagens}"
 DISCO_TESTE="${GIOCHI_UPDATE_DISCO:-}"
@@ -634,6 +645,151 @@ descobrir_disco() {
     esac
 }
 
+# ── liberar a raiz para a gravação ───────────────────────────────────────────
+# A p2 é a raiz montada (`/`). Para sobrescrevê-la com a imagem nova, o ext4 que
+# está rodando tem de soltá-la: enquanto a montagem estiver rw, qualquer
+# write-back (journal, atime, um app gravando) cairia em cima dos blocos que o
+# dd acabou de escrever. Daí o `remount,ro`.
+#
+# E o `remount,ro` devolve EBUSY quando alguém tem arquivo aberto para escrita
+# ou map writable-shared na raiz. Medido no X55 em 27/12/2026: o launcher segura
+# `/.cache/mesa_shader_cache/index` com PROT_WRITE|MAP_SHARED (o Mesa usa
+# $HOME/.cache e o init do busybox entrega HOME=/). A primeira versão do
+# `--instalar` parou ali, com o aparelho intacto:
+#
+#   giochi-update: não consegui remontar / em somente leitura — nada foi gravado
+#
+# Por isso, quando o EBUSY aparece: identifica quem segura a raiz, impede o
+# giochi-init de reerguer o launcher (o marcador `dev-free-console` com o nosso
+# PID — o mesmo mecanismo do `giochi-ports`), manda SIGTERM e espera; quem
+# sobrar depois de ~5 s leva SIGKILL. Se ainda assim não remontar, tira o
+# marcador (a interface volta) e desiste — nada foi gravado.
+
+# Caminho fora da raiz do sistema (devtmpfs, tmpfs, p3, mídia) ou que nem é
+# caminho (`socket:[…]`, `pipe:[…]`, `anon_inode:…`).
+fora_da_raiz() {
+    case "$1" in
+        /*) ;;
+        *) return 0 ;;
+    esac
+    case "$1" in
+        /dev/*|/proc/*|/sys/*|/tmp/*|/run/*|/user/*|/mnt/*|/media/*) return 0 ;;
+    esac
+    return 1
+}
+
+# O que trava o `remount,ro`: `<pid> <caminho>` por linha.
+# - fd aberto para escrita (`flags` termina em 1/2/3 = O_WRONLY/O_RDWR/O_ACCMODE)
+# - maps com `w` e `s` (MAP_SHARED|PROT_WRITE) — o caso do Mesa no launcher.
+seguram_a_raiz() {
+    for _pd in "$PROC_ROOT"/[0-9]*; do
+        [ -d "$_pd" ] || continue
+        _pid="${_pd##*/}"
+        for _fd in "$_pd"/fd/[0-9]*; do
+            [ -L "$_fd" ] || [ -e "$_fd" ] || continue
+            _alvo="$(readlink "$_fd" 2>/dev/null)" || continue
+            fora_da_raiz "$_alvo" && continue
+            _fl="$(awk '/^flags:/ { print $2; exit }' "$_pd/fdinfo/${_fd##*/}" 2>/dev/null)"
+            case "$_fl" in
+                *1|*2|*3) printf '%s %s\n' "$_pid" "$_alvo" ;;
+            esac
+        done
+        [ -r "$_pd/maps" ] || continue
+        awk -v pid="$_pid" '
+            substr($2, 2, 1) == "w" && substr($2, 4, 1) == "s" && $6 ~ /^\// { print pid, $6 }
+        ' "$_pd/maps" 2>/dev/null | while IFS= read -r _l; do
+            fora_da_raiz "${_l#* }" || printf '%s\n' "$_l"
+        done
+    done
+}
+
+liberar_raiz() {
+    sync 2>/dev/null || true
+    if mountpoint -q /boot 2>/dev/null; then
+        if ! umount /boot 2>/dev/null; then
+            erro "não consegui desmontar /boot — feche o que usa /boot e tente de novo (nada foi gravado)"
+            return 1
+        fi
+    fi
+    if mount -o remount,ro / 2>/dev/null; then
+        return 0
+    fi
+
+    _donos="$(seguram_a_raiz 2>/dev/null | awk -v me="$$" '$1 != me && $1 != 1' | sort -u)"
+    _pids="$(printf '%s\n' "$_donos" | awk 'NF { print $1 }' | sort -u | tr '\n' ' ')"
+    if [ -z "$_pids" ]; then
+        erro "não consegui remontar / em somente leitura — nenhum processo identificado segurando a raiz (nada foi gravado)"
+        return 1
+    fi
+    aviso "raiz ocupada por: $(printf '%s' "$_donos" | tr '\n' ';' | sed 's/;*$//')"
+    aviso "encerrando para gravar (o aparelho reinicia no fim)"
+
+    mkdir -p "$(dirname "$DEV_FREE_FILE")" 2>/dev/null || true
+    printf '%s\n' "$$" >"$DEV_FREE_FILE.pid" 2>/dev/null || true
+    : >"$DEV_FREE_FILE" 2>/dev/null || true
+
+    for _p in $_pids; do
+        kill -TERM "$_p" 2>/dev/null || true
+    done
+    _i=0
+    _resto="$_pids"
+    while [ "$_i" -lt 50 ]; do
+        _resto="$(seguram_a_raiz 2>/dev/null | awk -v me="$$" '$1 != me && $1 != 1' | awk 'NF { print $1 }' | sort -u | tr '\n' ' ')"
+        [ -z "$_resto" ] && break
+        sleep 0.1 2>/dev/null || sleep 1
+        _i=$((_i + 1))
+    done
+    if [ -n "$_resto" ]; then
+        for _p in $_resto; do
+            kill -KILL "$_p" 2>/dev/null || true
+        done
+        sleep 1
+    fi
+    if mount -o remount,ro / 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$DEV_FREE_FILE" "$DEV_FREE_FILE.pid" 2>/dev/null || true
+    erro "não consegui remontar / em somente leitura nem depois de encerrar: $_pids (nada foi gravado)"
+    return 1
+}
+
+# ── reinício ─────────────────────────────────────────────────────────────────
+# O `reboot -f` do busybox chama `reboot(RB_AUTOBOOT)` e, quando funciona, não
+# volta. No X55 em 27/12/2026 ele NÃO reiniciou: o USB nunca re-enumerou (mesmo
+# device desde antes da instalação), o sshd continuou respondendo mas parou de
+# aceitar conexões (`MaxStartups 3`: os filhos de pré-autenticação ficaram
+# presos, o kernel parou a meio do `device_shutdown` e o exec deles depende do
+# disco) — e o aparelho só voltou com ciclo de energia.
+#
+# Por isso, ANTES de pedir o reboot, um processo de reserva arma o sysrq 'b'
+# (`emergency_restart`, sem passar pelos drivers) para daqui a alguns segundos:
+# se o `reboot -f` ficar preso no kernel, ele força o reset assim mesmo. E se o
+# `reboot` nem existir ou falhar na hora, o sysrq 'b' é chamado direto.
+# O `CONFIG_MAGIC_SYSRQ=y` e `DEFAULT_ENABLE=0x1` estão no kernel dos handhelds
+# (conferido no `.config` do build do X55).
+armar_reserva_reboot() {
+    [ -w "$SYSRQ_TRIGGER" ] || return 0
+    (
+        sleep "$REBOOT_RESERVA" 2>/dev/null || sleep 20
+        sync 2>/dev/null || true
+        echo b >"$SYSRQ_TRIGGER" 2>/dev/null
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+reboot_agora() {
+    sync 2>/dev/null || true
+    armar_reserva_reboot
+    if command -v reboot >/dev/null 2>&1; then
+        reboot -f 2>/dev/null && return 0
+    fi
+    if [ -w "$SYSRQ_TRIGGER" ]; then
+        sync 2>/dev/null || true
+        echo b >"$SYSRQ_TRIGGER" 2>/dev/null || return 1
+        return 0
+    fi
+    return 1
+}
+
 aplicar_imagem() {
     _img="$1"
     if [ "$(estado_get baixado)" != "1" ] || [ ! -f "$_img" ]; then
@@ -692,17 +848,7 @@ aplicar_imagem() {
         return 1
     fi
 
-    sync 2>/dev/null || true
-    if mountpoint -q /boot 2>/dev/null; then
-        if ! umount /boot 2>/dev/null; then
-            erro "não consegui desmontar /boot — feche o que usa /boot e tente de novo (nada foi gravado)"
-            return 1
-        fi
-    fi
-    if ! mount -o remount,ro / 2>/dev/null; then
-        erro "não consegui remontar / em somente leitura — nada foi gravado"
-        return 1
-    fi
+    liberar_raiz || return 1
 
     _status="$CAIXA/.desc.$$"
     _err="$CAIXA/.dd.$$"
@@ -716,6 +862,9 @@ aplicar_imagem() {
     if [ "$_rc_dd" != "0" ] || [ "$_rc_desc" != "0" ]; then
         erro "falha ao gravar a imagem (dd=$_rc_dd, descompressão=${_rc_desc:-?}): $(head -n 2 "$_err" 2>/dev/null | tr '\n' ' ')"
         erro "o cartão pode estar inconsistente — regrave pelo PC"
+        # A raiz estava em somente leitura para a gravação; a falha aqui NÃO
+        # pode deixar o sistema atual rodando em cima de um / ro.
+        mount -o remount,rw / 2>/dev/null || true
         rm -f "$_status" "$_err" 2>/dev/null || true
         return 1
     fi
@@ -733,10 +882,11 @@ aplicar_imagem() {
     fi
     rm -f "$_img" "$_img.parcial" 2>/dev/null || true
     echo "giochi-update: imagem gravada em $_disco — reiniciando para o sistema novo"
-    reboot -f 2>/dev/null || reboot 2>/dev/null || {
+    if ! reboot_agora; then
         erro "gravação concluída, mas o reboot falhou — desligue e ligue o aparelho"
+        mount -o remount,rw / 2>/dev/null || true
         return 1
-    }
+    fi
     return 0
 }
 
