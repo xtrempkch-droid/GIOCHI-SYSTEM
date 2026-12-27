@@ -99,11 +99,11 @@ analisar_binario() {
             libSDL2*.so*|libSDL3*.so*) tem_sdl=1 ;;
             libX11.so.*|libxcb.so.*|libGL.so.*|libGLX.so.*)
                 tem_x11=1
-                case " $x11 " in *" $lib "*) ;; *) x11="$x11 $lib" ;; esac
+                case " $x11 " in *" $lib "*) ;; *) x11="${x11:+$x11 }$lib" ;; esac
                 ;;
             libwayland-client.so.*|libwayland-egl.so.*)
                 tem_wayland=1
-                wayland="$wayland $lib"
+                wayland="${wayland:+$wayland }$lib"
                 ;;
         esac
     done <<FIM_NEEDED
@@ -116,11 +116,11 @@ FIM_NEEDED
     if [ "$tem_x11" = 1 ] || [ "$tem_wayland" = 1 ]; then
         PEDE_VISUAL=1
         if [ "$tem_x11" = 1 ] && [ "$tem_wayland" = 1 ]; then
-            MOTIVO="X11 ($x11 ) + Wayland ($wayland )"
+            MOTIVO="X11 ($x11) + Wayland ($wayland)"
         elif [ "$tem_x11" = 1 ]; then
-            MOTIVO="X11 ($x11 )"
+            MOTIVO="X11 ($x11)"
         else
-            MOTIVO="Wayland ($wayland )"
+            MOTIVO="Wayland ($wayland)"
         fi
         return 0
     fi

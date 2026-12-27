@@ -42,6 +42,7 @@ porque é o que se usa para responder lá.
 | `GIOCHI-GAMES` | A rotação passou a ser feita pelo SDL2: os jogos não devem girar, e o aviso da engine virou mentira | [`GAMES-rotacao-no-toolkit.md`](GAMES-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
 | `GIOCHI-APP` | Emuladores novos (Flycast, ScummVM, PS2, 3DS/Azahar): catálogo, release e RetroArch r5 | [`APP-emuladores-novos.md`](APP-emuladores-novos.md) | **`#14` aberta** — 22/12/2026 (corpo e título atualizados com o Azahar), corpo versionado aqui |
 
+| `GIOCHI-APP` | Compat X11/Wayland: o empacotador `.giochi` insere o wrapper `giochi-compat` | [`APP-compat-x11-wayland.md`](APP-compat-x11-wayland.md) | **`#15` aberta** — 26/12/2026, corpo conferido (3802 B, zero HTML) |
 
 ### As regras de engenharia (26/11/2026)
 

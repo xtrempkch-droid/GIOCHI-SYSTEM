@@ -138,6 +138,13 @@ jobs:
       # 23 MiB de python3 não pagam isso. O `Giochi os` publica o estado real
       # em `release.json#input.portmaster`; com `0` aqui ele sai `runtime:false`.
       GIOCHI_WITH_PORTMASTER: ${{ matrix.device == 'qemu-aarch64' && '0' || '1' }}
+      # Compat X11/Wayland: jogos arm64 de desktop (Godot 3, itch.io, GLX) rodam
+      # pelo cage + Xwayland, e o wrapper `giochi-compat` decide pelo ELF do jogo.
+      # Sem isto na imagem, um `.giochi` que peça X11 morre em "cannot open
+      # display" (e o wrapper diz por quê, com exit 2). Vai ligado nos handhelds;
+      # o alvo virtual fica de fora (sem Mesa/GLX o assert-config reprovaria o
+      # build, e uma VM sem GPU não é o alvo de jogo de desktop).
+      GIOCHI_WITH_COMPAT: ${{ matrix.device == 'qemu-aarch64' && '0' || '1' }}
 
     steps:
       - name: Checkout

@@ -13800,3 +13800,45 @@ futuras do Mesa moram em
 [`xtrempkch-droid/mesa-panfrost-rk3566`](https://github.com/xtrempkch-droid/mesa-panfrost-rk3566).
 Ao subir o Mesa, siga `docs/atualizando-mesa.md` de lá (mapeia onde cada patch
 conflita e quando removê-lo porque o upstream resolveu).
+
+### 12.110 Compat X11/Wayland: `GIOCHI_WITH_COMPAT=1` e o wrapper `giochi-compat` (26/12/2026)
+
+Pedido do dono do projeto depois do teste do `satryn`: builds arm64 de jogos
+(Godot 3, itch.io) são feitos para X11/Wayland, e a imagem só tem KMSDRM. A
+resposta não é uma lista de jogos nem de aparelhos — é um fragmento opt-in, um
+wrapper que decide pelo **ELF do jogo** e um pedido de integração ao empacotador
+`.giochi`. Detalhe completo em
+[`docs/compat-x11-wayland.md`](docs/compat-x11-wayland.md).
+
+| Peça | Onde | O que faz |
+| --- | --- | --- |
+| fragmento | `config/compat.fragment` | `XORG7` + `WLROOTS_XWAYLAND` + `XWAYLAND` + `MESA3D_OPENGL_GLX` + `LIBEPOXY` + libs X11. **Opt-in** por `GIOCHI_WITH_COMPAT=1`, que liga o `godot.fragment` sozinho (cage + Wayland + eudev) |
+| build | `scripts/build-device.sh` | `WITH_COMPAT` → `WITH_GODOT=1`; recusa `KEEP_WORK=1` (troca mdev→eudev); `COMPAT_FRAGMENT_ARGS` vai para o `prepare-config` **e** para o `assert-config` (invariante do `portmaster-runtime.test.mjs`) |
+| wrapper | `device/common/rootfs-overlay/usr/bin/giochi-compat` | lê o `DT_NEEDED` com `giochi-elf-needs`; X11/Wayland → `cage -- giochi-compat-filho <jogo>`; SDL2/nativo → `exec` direto no KMSDRM; `--check`, `--forcar-visual`, `--forcar-kmsdrm` |
+| ELF | `device/common/compat/giochi-elf-needs.c` | ELF64 lido à mão (`PT_DYNAMIC`/`DT_NEEDED`/`DT_STRTAB`): no aparelho não há `readelf` |
+| pdeathsig | `device/common/compat/giochi-compat-filho.c` | `PR_SET_PDEATHSIG(SIGKILL)` + `execvp`: o launcher mata o cage com SIGKILL (START+B), e o jogo não fica órfão segurando o DRM |
+| rotação | `buildroot-external/patches/cage/0001-respeitar-orientacao-do-painel.patch` | `wlr_drm_connector_get_panel_orientation()` em `handle_new_output`; sem propriedade fica NORMAL (R35S/X35H intactos); `GIOCHI_CAGE_ROTATE` para A/B |
+| selftest | bloco novo | sem cage → `SKIP` (não prometido); com cage sem libX11/libGL → `WARN` (nunca `FAIL` falso) |
+
+**Verificado no host, sem aparelho:** replay do pipeline nos três handhelds com
+`common` + aparelho + `godot` + `compat` + `portmaster` → `assert-config` OK
+(x55 144, x35h 141, r35s 136 símbolos); os dois `.c` compilam com a toolchain
+aarch64 do build (`-Werror`); o patch aplica no `cage-0.2.0` (`patch --dry-run`);
+`tests/compat.test.mjs` (19 casos) executa o wrapper com ELF/cage/proc falsos,
+o leitor ELF contra um ELF sintético e o `PR_SET_PDEATHSIG` de verdade.
+
+**NÃO medido:** build completo com `GIOCHI_WITH_COMPAT=1` (Xwayland/Mesa GLX
+ainda não compilados — tamanho real desconhecido), boot no aparelho, o satryn
+dentro do cage, o tamanho da tela Xwayland com o output girado (1280x720), e
+entrada/áudio desempenho sob Xwayland. O workflow do CI passou a ligar
+`GIOCHI_WITH_COMPAT=1` nos handhelds (e `0` no `qemu-aarch64`), mas nenhum run
+com ele terminou — o primeiro build é a validação do Xwayland/GLX.
+
+**`.giochi`:** o launcher executa o `entrypoint` direto; o pedido ao `GIOCHI-APP`
+é que o `empacotar.mjs` insira um `bin/iniciar.sh` que faça
+`exec /usr/bin/giochi-compat -- "$(dirname "$0")/<jogo>" "$@"` (corpo em
+`docs/issues-para-outros-repos/APP-compat-x11-wayland.md`).
+
+**Trap registrado:** o `giochi-compat` limpa `SDL_VIDEODRIVER` antes do cage —
+o `giochi-init` exporta `kmsdrm` para o launcher, e um jogo que traz o próprio
+SDL2 ficaria preso ao KMSDRM que o cage já segura.

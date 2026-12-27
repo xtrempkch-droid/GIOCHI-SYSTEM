@@ -102,3 +102,4 @@ import "./azahar-build.test.mjs";
 import "./openxcloud.test.mjs";
 import "./libmali.test.mjs";
 import "./opengl-probe.test.mjs";
+import "./compat.test.mjs";

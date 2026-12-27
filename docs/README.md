@@ -85,6 +85,11 @@
   vblank (issue #20). O fonte do SDL2 2.30.12 lido linha a linha, as quatro
   hipóteses que produzem o mesmo sintoma, e a sonda que as separa no aparelho:
   `scripts/kmsdrm-flip-probe.sh <aparelho> --run`.
+- [Compat X11/Wayland: jogos de desktop no aparelho](compat-x11-wayland.md)
+  — `GIOCHI_WITH_COMPAT=1` (cage + Xwayland + Mesa GLX + libs X11, opt-in) e o
+  wrapper `giochi-compat`, que decide pelo `DT_NEEDED` do ELF se o jogo vai para
+  o cage ou direto no KMSDRM; inclui o patch de rotação do cage e o pedido de
+  integração ao empacotador `.giochi`.
 - [Mapas de botões](button-maps.md) — de onde vêm os códigos evdev de cada aparelho.
 - [Entrada para as equipes](entrada-para-equipes.md) — **como implementar** a
   leitura de botões: o controle virtual `Giochi Gamepad`, as regras (abrir pelo

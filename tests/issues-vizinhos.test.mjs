@@ -150,6 +150,8 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         // Emuladores novos: o corpo tem de falar dos assets do catálogo e dos
         // wrappers do Sistema (flycast_gles, giochi-dc, pcsx2), não de outra coisa.
         "APP-emuladores-novos.md": /flycast_gles|emuladores\.json|giochi-dc|pcsx2/i,
+        // Compat X11/Wayland: o corpo tem de falar do wrapper e do empacotador.
+        "APP-compat-x11-wayland.md": /giochi-compat|Xwayland|empacotador/i,
     };
     for (const e of arquivosDaTabela()) {
         const re = esperado[e.arquivo];
