@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - "buildroot.version"
+      # buildroot-external/ é onde moram os patches de pacote (SDL2, cage,
+      # mesa3d 26.3.3, wayland*), os hashes e as receitas host — mudar um patch
+      # muda a imagem. Sem esta linha um commit só de patch (07939df, 27/12/2026)
+      # não disparou build nenhum, e a última imagem continuou quebrada.
+      - "buildroot-external/**"
       - "config/**"
       - "device/**"
       - "scripts/**"

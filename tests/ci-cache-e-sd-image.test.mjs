@@ -178,3 +178,28 @@ test("o apt do CI não pode ser derrubado por repositório de terceiro", async (
     "a remoção dos repos tem de vir ANTES do apt-get update",
   );
 });
+
+test("os workflows disparam quando um patch do buildroot-external muda", async () => {
+  // Medido em 27/12/2026: o commit 07939df corrigiu o patch do cage
+  // (buildroot-external/patches/cage/0001-...) e NENHUM build disparou — o
+  // filtro de `paths:` de `build-linux-arm64.yml` não incluía
+  // `buildroot-external/**`. A correção existia na árvore e a última imagem
+  // continuava quebrada, sem ninguém ver. O mesmo vale para o validate (que
+  // roda os testes).
+  //
+  // `buildroot-external/` é onde moram TODOS os patches de pacote (SDL2, cage,
+  // mesa3d 26.3.3, wayland-protocols/wayland) e as receitas host — ou seja,
+  // metade da imagem. Mudar um patch tem de disparar build, como `config/**`.
+  for (const [nome, caminho] of [
+    ["build-linux-arm64.yml", ".github/workflows/build-linux-arm64.yml"],
+    ["validate.yml", ".github/workflows/validate.yml"],
+  ]) {
+    const texto = await readFile(path.join(ROOT, caminho), "utf8");
+    const blocoPaths = texto.slice(0, texto.indexOf("permissions:"));
+    assert.match(
+      blocoPaths,
+      /^\s*-\s*"buildroot-external\/\*\*"\s*$/m,
+      `${nome}: o filtro de paths não inclui "buildroot-external/**" — um patch corrigido não dispararia build`,
+    );
+  }
+});

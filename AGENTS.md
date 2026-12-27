@@ -14043,3 +14043,20 @@ entre `#if` e o `#endif`. A lição é a do §12.110: **`patch --dry-run` limpo 
 compilando contra os headers reais (ou pelo CI).
 
 `docs/compat-x11-wayland.md` atualizado com o incidente e a medição.
+
+#### E o commit da correção não disparou build nenhum — o filtro de `paths:` não incluía `buildroot-external/`
+
+Medido logo depois: o push do `07939df` (só `buildroot-external/patches/cage/`,
+`tests/`, `docs/`, `AGENTS.md`) **não criou run do workflow de build**. O
+`on.push.paths` de `build-linux-arm64.yml` listava `buildroot.version`,
+`config/**`, `device/**`, `scripts/**` e o próprio workflow — **não**
+`buildroot-external/**`. O `validate.yml` tinha o mesmo buraco no lado dos
+testes.
+
+Consequência: qualquer commit que mexa só num patch de pacote (SDL2, cage,
+mesa, wayland*, hashes, receitas host) passava sem build; a correção existia na
+árvore e a última imagem continuava quebrada — o espelho exato do §12.59/1
+(o gate que nunca rodava). Corrigido: `buildroot-external/**` entrou nos dois
+filtros, e `tests/ci-cache-e-sd-image.test.mjs` (8 casos) passou a exigir a
+linha nos dois workflows. `docs/github-actions.md` ganhou a lista atualizada
+(com `mesa_alpha`).

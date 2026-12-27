@@ -8,8 +8,14 @@ Workflow principal. Gera uma imagem por device habilitado.
 
 Dispara em:
 
-- push na `main` que altere `device/`, `config/`, `scripts/` ou `buildroot.version`;
+- push na `main` que altere `device/`, `config/`, `scripts/`, `buildroot-external/` ou `buildroot.version`;
 - execução manual (`workflow_dispatch`).
+
+> `buildroot-external/` entrou no filtro em 27/12/2026: é onde moram os patches
+> de pacote (SDL2, cage, mesa3d, wayland*), os hashes e as receitas host — mudar
+> um patch muda a imagem. O commit `07939df` (correção do patch do cage) não
+> disparou build nenhum porque a linha não existia, e a última imagem continuou
+> quebrada.
 
 Entradas manuais:
 
@@ -19,6 +25,7 @@ Entradas manuais:
 | `arch` | `arm64` | `arm64`, `x86_64` ou `arm`. |
 | `buildroot_version` | vazio | Sobrescreve `buildroot.version` para um teste pontual. |
 | `allow_draft` | `false` | Constrói um **rascunho** que já declare `buildrootDefconfig`. Só vale junto com `device=<id>`; `device=all` nunca puxa rascunho. |
+| `mesa_alpha` | `false` | Pilha gráfica ALFA: Mesa 26.3.3 do fork (GL 3.3 Core + PanVK na Bifrost v7). `false` = imagem estável com o Mesa 24.0.9. O `qemu-aarch64` nunca recebe a flag. |
 
 ### Rascunhos: por que existe `allow_draft`
 

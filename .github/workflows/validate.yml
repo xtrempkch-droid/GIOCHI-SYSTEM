@@ -6,6 +6,10 @@ on:
     branches: [main]
     paths:
       - "buildroot.version"
+      # Os patches de pacote (SDL2, cage, mesa3d, wayland*) moram aqui; os
+      # testes leem deles (hash, ordem de include, aplicação) e o commit que
+      # só mexe em `buildroot-external/` também precisa passar pelo validate.
+      - "buildroot-external/**"
       - "config/**"
       - "device/**"
       - "scripts/**"
