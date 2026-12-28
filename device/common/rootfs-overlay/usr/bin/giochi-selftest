@@ -1459,7 +1459,14 @@ if [ -x "$UPDATE_BIN" ]; then
     UPD_ESTADO="$UPD_DIR/estado"
     if [ -r "$UPD_ESTADO" ]; then
         _upd_canal=$(sed -n 's/^canal=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
-        _upd_inst=$(sed -n 's/^instalada=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        # `versao_instalada` é o que o `--instalar` grava no estado (lido antes
+        # do `instalada=`, que é a última consulta). Sem o estado, vale o que o
+        # Giochi os pôs na imagem (`/etc/giochi/os-version`).
+        _upd_inst=$(sed -n 's/^versao_instalada=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        [ -n "$_upd_inst" ] || _upd_inst=$(sed -n 's/^instalada=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
+        if [ -z "$_upd_inst" ] && [ -r /etc/giochi/os-version ]; then
+            _upd_inst=$(head -n 1 /etc/giochi/os-version 2>/dev/null | tr -d ' \r\n')
+        fi
         _upd_disp=$(sed -n 's/^disponivel=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
         _upd_versao=$(sed -n 's/^versao=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)
         _upd_baixado=$(sed -n 's/^baixado=//p' "$UPD_ESTADO" 2>/dev/null | head -n 1)

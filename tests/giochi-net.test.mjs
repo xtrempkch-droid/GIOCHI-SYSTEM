@@ -479,3 +479,19 @@ exit 0
     b.limpar();
   }
 });
+
+test("a URL da sonda é github.com e NÃO a API (403 por rate limit dizia 'sem internet')", () => {
+  // Medido em 28/12/2026, com a internet funcionando: `api.github.com/zen`
+  // devolveu 403 com `x-ratelimit-remaining: 0` (60 req/h por IP — num NAT ou
+  // proxy a cota se esgota) e o `tem_internet` respondia "sem internet". O
+  // `github.com/robots.txt` respondeu 200 na mesma medição.
+  const UPDATE = path.join(ROOT, "device/common/rootfs-overlay/usr/bin/giochi-update");
+  for (const [nome, arquivo] of [["giochi-net", NET], ["giochi-update", UPDATE]]) {
+    const t = readFileSync(arquivo, "utf8");
+    const m = t.match(/^PROBE_URL="\$\{GIOCHI_PROBE_URL:-([^}]+)\}"$/m);
+    assert.ok(m, `${nome}: default do PROBE_URL não encontrado`);
+    assert.match(m[1], /^https:\/\/github\.com\//, `${nome}: a sonda tem de ser em github.com`);
+    assert.doesNotMatch(m[1], /api\.github\.com/,
+      `${nome}: api.github.com tem rate limit por IP (403) — volta o falso 'sem internet'`);
+  }
+});

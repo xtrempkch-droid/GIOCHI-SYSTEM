@@ -199,7 +199,7 @@ function bancada(opcoes = {}) {
     "done",
     'echo "curl $url $out" >> "$FAKE_LOG"',
     'case "$url" in',
-    '  *api.github.com/zen*) exit "${FAKE_PROBE_RC:-0}" ;;',
+    '  *github.com/robots.txt*) exit "${FAKE_PROBE_RC:-0}" ;;',
     "esac",
     'base="${url##*/}"',
     'src="$FAKE_HTTP/$base"',
@@ -254,6 +254,21 @@ function bancada(opcoes = {}) {
   if (opcoes.osVersion !== undefined) writeFileSync(osVersionPath, opcoes.osVersion);
   const canalSistema = path.join(raiz, "canal-sistema");
   const shell = opcoes.shell ?? ["sh"];
+  // `S50hwclock` falso (opcional): registra a chamada e, no `stop`, cria o
+  // marcador que prova que o acerto de hora foi persistido antes do reboot.
+  const hwclock = path.join(raiz, "S50hwclock-fake");
+  if (opcoes.hwclock) {
+    writeFileSync(
+      hwclock,
+      [
+        "#!/bin/sh",
+        'echo "hwclock $*" >> "$FAKE_LOG"',
+        '[ "$1" = "stop" ] && : > "$FAKE_LOG.hwclock-stop"',
+        "exit 0",
+      ].join("\n"),
+    );
+    chmodSync(hwclock, 0o755);
+  }
 
   const env = {
     ...ambienteLimpo(),
@@ -265,8 +280,8 @@ function bancada(opcoes = {}) {
     GIOCHI_BUILD_INFO: buildInfoPath,
     GIOCHI_OS_VERSION_FILE: osVersionPath,
     GIOCHI_UPDATE_CANAL_SISTEMA: canalSistema,
-    GIOCHI_HWCLOCK_INIT: path.join(raiz, "S50hwclock-inexistente"),
-    GIOCHI_PROBE_URL: "https://api.github.com/zen",
+    GIOCHI_HWCLOCK_INIT: opcoes.hwclock ? hwclock : path.join(raiz, "S50hwclock-inexistente"),
+    GIOCHI_PROBE_URL: "https://github.com/robots.txt",
     GIOCHI_UPDATE_URL_OS: "https://example.test/GIOCHI-OS/latest",
     GIOCHI_UPDATE_URL_SYSTEM: "https://example.test/GIOCHI-SYSTEM/imagens",
     GIOCHI_UPDATE_DEVICE: "powkiddy-x55",
@@ -287,6 +302,7 @@ function bancada(opcoes = {}) {
     sysrq,
     log,
     env,
+    hwclock,
     buildInfoPath,
     osVersionPath,
     canalSistema,
@@ -794,6 +810,44 @@ test("instalar (GIOCHI-OS .xz): copia [32 KiB, p3), preserva MBR e /user, remont
     const j = JSON.parse(r.stdout);
     assert.equal(j.instalada, "0.1.7");
     assert.equal(j.disponivel, false);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar guarda o relógio (S50hwclock stop) antes de reiniciar", () => {
+  // Medido no X55 em 28/12/2026: o aparelho acertou a hora, o `--instalar`
+  // reiniciou com `reboot -f` — que não passa pelo rcK nem pelo `S50hwclock
+  // stop` — e o boot seguinte nasceu em 2017, com o `--check` respondendo
+  // `erro: relogio`. O stop grava /user/.giochi/relogio (p3) e o RTC; o script
+  // tem de chamá-lo entre a gravação e o reboot.
+  const b = bancada({ online: true, hwclock: true, osVersion: "0.1.6\n" });
+  try {
+    const disco = path.join(b.raiz, "cartao.img");
+    writeFileSync(disco, discoCru());
+
+    const raw = imagemCrua();
+    const xz = comprimirXz(raw);
+    const nome = "giochi-powkiddy-x55-0.1.7.img.xz";
+    b.escreverHttp(
+      "powkiddy-x55-release.json",
+      releaseOs({ versao: "0.1.7", image: nome, sha: sha256(xz), tamanho: xz.length }),
+    );
+    b.escreverHttp(nome, xz);
+
+    assert.equal(b.rodar(["--check"]).status, 0);
+    assert.equal(b.rodar(["--baixar"]).status, 0);
+    const r = b.rodar(["--instalar"], { GIOCHI_UPDATE_DISCO: disco });
+    assert.equal(r.status, 0, r.stderr);
+
+    const log = b.chamadas();
+    const iRemount = log.indexOf("mount -o remount,ro /");
+    const iStop = log.indexOf("hwclock stop");
+    const iReboot = log.indexOf("reboot -f");
+    assert.ok(iStop >= 0, "o S50hwclock stop não foi chamado — o acerto de hora se perde no boot");
+    assert.ok(iStop > iRemount, "o relógio só é guardado depois de a raiz ir para ro (depois do dd)");
+    assert.ok(iReboot > iStop, "o reboot vem depois de guardar o relógio");
+    assert.ok(existsSync(`${b.log}.hwclock-stop`), "o stop tem de ter rodado de verdade");
   } finally {
     b.limpar();
   }

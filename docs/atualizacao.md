@@ -221,10 +221,9 @@ O que mudou no script por causa disto: a reserva do sysrq `b` antes do
 `reboot -f`, o retorno de `/` para `rw` quando a gravação falha, e os três
 testes novos (§8) que prendem os dois caminhos.
 
-**Ainda falta medir:** o `instalar.log` daquela execução (ficou em
-`/user/.giochi/update/instalar.log`), que diz se o `dd` terminou com 0 e se o
-`reboot -f` foi chamado; e a volta do aparelho após ciclo de energia, com o
-`/user` intacto e a imagem 0.1.6 no ar.
+**O que não havia para medir:** o `instalar.log` que esta nota citava não
+existe — o `giochi-update` não escreve log em arquivo; a saída do `--instalar`
+é o stdout/stderr de quem o chamou (aqui, o SSH).
 
 ### O que cada versão do OS trazia (lido nas imagens, `debugfs`)
 
@@ -232,13 +231,46 @@ testes novos (§8) que prendem os dois caminhos.
 | --- | --- | --- | --- |
 | 0.1.6 (`e401243e…`) | `3c600968` | **não tem** | não tem |
 | 0.1.7 (`8fde6f69…`) | `0b5c77e` | tem, **sem** `liberar_raiz`/reserva de reboot (o de antes do §4-A) | `0.1.7` |
+| 0.1.7 republicada (`e6eeb035…`) | `9a78acd` | **com** `liberar_raiz`, reserva de reboot e `reboot_agora` | `0.1.7` |
 
-Ou seja: a imagem que o `--instalar` gravou no cartão da X55 (0.1.6) não tem
-o `giochi-update` — o primeiro release com ele é a 0.1.7, e o primeiro build
-do sistema com a correção do EBUSY e a reserva do sysrq é o `9a78acd` (run
-`52179098384`, em construção). Uma atualização feita **pelo aparelho** com o
-`giochi-update` da 0.1.7 numa X55 com o launcher no ar ainda para no EBUSY:
-funciona com o launcher parado (ou com o `giochi-update` novo copiado).
+A 0.1.7 foi republicada poucas horas depois (com uma imagem do run
+`52179098384`, `9a78acd`): é a versão que estava no aparelho na rodada de
+28/12 abaixo. O `--instalar` grava p1+p2 do cartão com a imagem do release —
+**os scripts do rootfs passam a ser os da imagem**; script copiado à mão em
+`/usr/bin` some no reboot seguinte.
+
+## 4-B. O `--instalar` de ponta a ponta no X55 (28/12/2026)
+
+Depois de o aparelho voltar com a 0.1.7 republicada (sistema `9a78acd`), duas
+rodadas completas, com a internet do PC por proxy (`10.55.0.1:3128`) e a
+release simulada num HTTP do PC (`10.55.0.1:8099`: mesma imagem, só a versão
+do `release.json` mudada — `giochi-powkiddy-x55-0.1.8.img.xz` e `…-0.1.9.img.xz`).
+
+| Passo | Medido |
+| --- | --- |
+| `--check` (canal `giochi-os`, release real) | `ok:true`, `instalada: 0.1.7`, `disponivel:false` |
+| rodada 1: release 0.1.8 simulada | `--check` → `disponivel:true`; `--baixar` → 72 286 204 B em ~5 s (USB), sha256 confere; `--instalar` → `raiz ocupada por: 788 /root/.cache/mesa_shader_cache/index`, `encerrando para gravar`, `imagem gravada em /dev/mmcblk1 — reiniciando para o sistema novo` |
+| o reboot, medido no PC | USB desconectou às 21:34:47 (local) e re-enumerou **11 s depois** (devnum 54); rede e porta 22 em 21:35:25; SSH em 21:35:26; `uptime` 33 s |
+| depois do boot | estado: `versao_instalada=0.1.8`, `instalado_em=…`; imagem baixada apagada; marcador `/user/games/.teste-ota.txt` intacto (md5 `d324a65b…`); `giochi-selftest` PASS 49 · WARN 3 · FAIL 0 · SKIP 2 |
+| **defeito medido** | o relógio voltou a **2017**: `reboot -f` não passa pelo `rcK`, então o `S50hwclock stop` (que grava `/user/.giochi/relogio` e o RTC) não rodou — `relogio: confiavel=nao fonte=rtc ano=2017 piso=2026` |
+| correção | `aplicar_imagem` chama `S50hwclock stop` depois do `dd`/`sync`, antes do reboot (o próprio `stop` só grava relógio plausível) |
+| rodada 2 (com a correção; release 0.1.9 simulada) | `--check`/`--baixar` OK; `--instalar` → reboot em 11 s; `date -u` = **2026-12-28 00:51 UTC**, `/user/.giochi/relogio` = `2026-12-28 00:50:30`, RTC = 2026, `relogio: confiavel=sim fonte=rtc ano=2026 piso=2026`; estado `versao_instalada=0.1.9`; marcador intacto; `giochi-selftest` PASS 50 · WARN 2 · FAIL 0 · SKIP 2 |
+
+Dois defeitos de sonda que a mesma noite mostrou, e as correções:
+
+- **`api.github.com/zen` devolveu 403** (`x-ratelimit-remaining: 0`: 60 req/h
+  por IP) com a internet funcionando — o `--check` respondia
+  `erro: sem-internet` e o `giochi-net` diria "NÃO ALCANÇA". Trocado por
+  `https://github.com/robots.txt` (200 na mesma medição) nos dois scripts;
+- **o selftest lia `instalada=`** (a última consulta) em vez de
+  `versao_instalada=` (o que o `--instalar` gravou): mostrava `instalada 0.1.7`
+  num aparelho já em 0.1.8. Corrigido: `versao_instalada` primeiro, depois
+  `instalada`, depois `/etc/giochi/os-version`.
+
+**O que continua não medido:** o launcher chamando `--check --json` /
+`--instalar` (`GIOCHI-APP#16`); baixar uma imagem do GIOCHI-OS pela internet
+real (aqui foi do servidor do PC pelo cabo, e o `--check` contra o GitHub foi
+por proxy); queda de energia no meio da gravação.
 
 Por que assim: a imagem não tem initramfs (`CONFIG_INITRAMFS_SOURCE` vazio), o
 U-Boot 2024.10 tem `ENV_IS_NOWHERE` (sem bootcount/alternância por ambiente) e
@@ -337,19 +369,17 @@ sintético de 256 KiB (MBR + p1 + p2 + p3) e imagens `.xz`/`.gz` pequenas:
   com `skip/seek/count iflag=fullblock conv=notrunc`;
 - bloco de atualização no `giochi-selftest`.
 
+**Medido no aparelho (28/12/2026):** o `--instalar` completo, duas vezes, com
+reboot em 11 s, `/user` intacto e a versão do estado atualizada — §4-B. O
+relógio voltou errado na primeira rodada; a correção (chamar o `S50hwclock
+stop` antes do reboot) foi medida na segunda.
+
 **Não medido ainda:**
 
-- **o reinício no aparelho e o boot na imagem nova com `/user` intacto**: o
-  primeiro `--instalar` no X55 (27/12/2026) gravou, mas o reboot não
-  completou e o aparelho ficou para ciclo de energia (§4-A). O que está
-  provado é o caminho de bytes com `dd` real num disco sintético, a reserva do
-  sysrq nos testes e os comandos reais (`xzcat`, `sha256sum`, `mount`, `dd`)
-  do host;
-- a imagem publicada pelo GIOCHI-OS **com** `/etc/giochi/os-version` (depende
-  de `GIOCHI-OS#8`);
 - o launcher chamando `--check --json`/`--instalar` (depende de
   `GIOCHI-APP#16`);
-- tempo de download real (72–103 MB por Wi-Fi/USB) e de gravação (~1–2 min
-  estimados) no handheld;
-- queda de energia no meio da gravação (é o risco documentado no §5, não há
-  mitigação neste desenho).
+- baixar a imagem do GIOCHI-OS pela internet real (as duas rodadas baixaram
+  de um servidor HTTP do PC pelo cabo USB; o `--check` contra o GitHub foi
+  por proxy);
+- tempo de download por Wi-Fi e queda de energia no meio da gravação (é o
+  risco documentado no §5, não há mitigação neste desenho).

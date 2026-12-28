@@ -63,7 +63,13 @@ BUILD_INFO="${GIOCHI_BUILD_INFO:-/etc/giochi/build-info.txt}"
 OS_VERSION_FILE="${GIOCHI_OS_VERSION_FILE:-/etc/giochi/os-version}"
 CANAL_SISTEMA="${GIOCHI_UPDATE_CANAL_SISTEMA:-/etc/giochi/atualizacao.canal}"
 HWCLOCK_INIT="${GIOCHI_HWCLOCK_INIT:-/etc/init.d/S50hwclock}"
-PROBE_URL="${GIOCHI_PROBE_URL:-https://api.github.com/zen}"
+# A sonda é `github.com` (o domínio de onde vêm a release e o PortMaster) e NÃO
+# a API: medido em 28/12/2026, com a internet funcionando, `api.github.com/zen`
+# devolveu 403 com `x-ratelimit-remaining: 0` (a cota é 60/h por IP, e num NAT
+# ou proxy ela se esgota) — e o `tem_internet` dizia "sem internet" com a rede
+# boa. `https://github.com/robots.txt` respondeu 200 na mesma medição e custa
+# ~3 KB.
+PROBE_URL="${GIOCHI_PROBE_URL:-https://github.com/robots.txt}"
 PROC_ROOT="${GIOCHI_PROC_ROOT:-/proc}"
 DEV_FREE_FILE="${GIOCHI_DEV_FREE_FILE:-/run/giochi/dev-free-console}"
 # Reserva do reboot: segundos até o sysrq 'b' forçar o reset (ver reboot_agora).
@@ -881,6 +887,15 @@ aplicar_imagem() {
         estado_set versao_instalada "$_nova"
     fi
     rm -f "$_img" "$_img.parcial" 2>/dev/null || true
+    # O `reboot -f` não passa pelo rcK, então o `S50hwclock stop` — que guarda a
+    # hora acertada em `/user/.giochi/relogio` (p3) e no RTC — não roda. Medido
+    # no X55 em 28/12/2026: depois de um `--instalar` que começou com a hora
+    # certa, o boot seguinte nasceu em 2017 e o `--check` passou a responder
+    # `erro: relogio`. Chamar o stop aqui (ele mesmo só grava relógio plausível,
+    # pelo piso do build) mantém o acerto para o próximo boot.
+    if [ -x "$HWCLOCK_INIT" ]; then
+        "$HWCLOCK_INIT" stop >/dev/null 2>&1 || true
+    fi
     echo "giochi-update: imagem gravada em $_disco — reiniciando para o sistema novo"
     if ! reboot_agora; then
         erro "gravação concluída, mas o reboot falhou — desligue e ligue o aparelho"

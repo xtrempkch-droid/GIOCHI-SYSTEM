@@ -232,7 +232,7 @@ internet:    NAO ALCANCA
   camada:    ROTA OK, DNS FALHOU — github.com nao resolve
              (o PortMaster baixa de github.com: rota sem DNS e offline para ele)
 
-  camada:    ROTA E DNS OK, MAS NAO BAIXOU https://api.github.com/zen
+  camada:    ROTA E DNS OK, MAS NAO BAIXOU https://github.com/robots.txt
              (proxy/portal de captiveira? ou o host da sonda fora do ar)
 ```
 

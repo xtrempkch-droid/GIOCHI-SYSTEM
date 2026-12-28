@@ -14319,11 +14319,9 @@ Correções por causa disto (todas com teste que muta):
   `armar_reserva_reboot` reprova o teste do reboot preso; tirar o sysrq do
   `reboot_agora` reprova o do reboot que falha.
 
-**Ainda falta medir:** o `instalar.log` daquela execução (ficou em
-`/user/.giochi/update/instalar.log`), que diz se o `dd` terminou com 0 e se o
-`reboot -f` foi chamado; e a volta do aparelho depois do ciclo de energia com
-o `/user` intacto (o `--instalar` gravou a imagem 0.1.6, mas o aparelho não
-reiniciou sozinho).
+**O que não havia para medir:** o `instalar.log` que esta nota citava não
+existe — o `giochi-update` não escreve log em arquivo; a saída do `--instalar`
+é o stdout/stderr de quem o chamou (aqui, o SSH).
 
 #### O que cada versão do OS trazia (lido nas imagens, `debugfs`)
 
@@ -14331,19 +14329,49 @@ reiniciou sozinho).
 | --- | --- | --- | --- |
 | 0.1.6 (`e401243e…`) | `3c600968` | **não tem** | não tem |
 | 0.1.7 (`8fde6f69…`) | `0b5c77e` | tem (o de antes do §4-A: `grep -c liberar_raiz` = 0) | `0.1.7` |
+| 0.1.7 republicada (`e6eeb035…`) | `9a78acd` | **com** `liberar_raiz`, reserva de reboot e `reboot_agora` | `0.1.7` |
 
 O primeiro build do sistema com `liberar_raiz` + reserva de reboot é o
 `9a78acd` (run `52179098384`). Uma atualização feita **pelo aparelho** com o
 `giochi-update` da 0.1.7 numa X55 com o launcher no ar para no EBUSY; com o
 launcher parado, funciona.
 
+### O `--instalar` de ponta a ponta no X55 (28/12/2026)
+
+Depois de o aparelho voltar com a 0.1.7 republicada (sistema `9a78acd`), duas
+rodadas completas, com a internet do PC por proxy (`10.55.0.1:3128`) e a
+release simulada num HTTP do PC (`10.55.0.1:8099` — mesma imagem, só a versão
+do `release.json` mudada):
+
+| Passo | Medido |
+| --- | --- |
+| `--check` (release real) | `ok:true`, `instalada: 0.1.7`, `disponivel:false` |
+| rodada 1: release 0.1.8 simulada | `--check` → `disponivel:true`; `--baixar` → 72 286 204 B em ~5 s pelo USB, sha256 confere; `--instalar` → `raiz ocupada por: 788 /root/.cache/mesa_shader_cache/index`, `encerrando para gravar`, `imagem gravada em /dev/mmcblk1 — reiniciando para o sistema novo` |
+| o reboot, medido no PC | USB desconectou às 21:34:47 (local) e re-enumerou **11 s depois** (devnum 54); rede e porta 22 em 21:35:25; SSH em 21:35:26; `uptime` 33 s |
+| depois do boot | `versao_instalada=0.1.8`, `instalado_em=…`; imagem baixada apagada; marcador `/user/games/.teste-ota.txt` intacto (md5 `d324a65b…`); `giochi-selftest` PASS 49 · WARN 3 · FAIL 0 · SKIP 2 |
+| **defeito medido** | o relógio voltou a **2017**: `reboot -f` não passa pelo `rcK`, então o `S50hwclock stop` (que grava `/user/.giochi/relogio` e o RTC) não rodou — `relogio: confiavel=nao fonte=rtc ano=2017 piso=2026` |
+| correção | `aplicar_imagem` chama `S50hwclock stop` depois do `dd`/`sync`, antes do reboot |
+| rodada 2 (com a correção; release 0.1.9 simulada) | `--instalar` → reboot em 11 s; `date -u` = **2026-12-28 00:51 UTC**, `/user/.giochi/relogio` = `2026-12-28 00:50:30`, RTC = 2026, `relogio: confiavel=sim fonte=rtc ano=2026 piso=2026`; `versao_instalada=0.1.9`; marcador intacto; PASS 50 · WARN 2 · FAIL 0 · SKIP 2 |
+
+O `--instalar` grava p1+p2 com a imagem do release: **os scripts do rootfs
+passam a ser os da imagem**, e script copiado à mão em `/usr/bin` (foi como
+o `liberar_raiz` foi testado antes da imagem) some no reboot seguinte.
+
+Dois defeitos de sonda que a mesma noite mostrou:
+
+- **`api.github.com/zen` devolveu 403** (`x-ratelimit-remaining: 0`: 60 req/h
+  por IP) com a internet funcionando — o `--check` respondia
+  `erro: sem-internet` e o `giochi-net` diria "NÃO ALCANÇA". Trocado por
+  `https://github.com/robots.txt` (200 na mesma medição) nos dois scripts;
+- **o selftest lia `instalada=`** (a última consulta) em vez de
+  `versao_instalada=` (o que o `--instalar` gravou): mostrava `instalada 0.1.7`
+  num aparelho já em 0.1.8. Corrigido: `versao_instalada` primeiro, depois
+  `instalada`, depois `/etc/giochi/os-version`.
+
 ### O que NÃO foi medido
 
-- **O reinício no aparelho e o boot na imagem nova com `/user` intacto**: o
-  primeiro `--instalar` real (X55, 27/12/2026) gravou mas o reboot não
-  completou (§ acima). O caminho de bytes está provado com `dd` real num disco
-  sintético de 256 KiB, e a reserva do sysrq nos testes.
-- A imagem do GIOCHI-OS com `/etc/giochi/os-version` (depende de `GIOCHI-OS#8`);
-  o launcher chamando `--check --json`/`--instalar` (depende de
-  `GIOCHI-APP#16`); tempo real de download/gravação; queda de energia no meio
-  (risco documentado, sem mitigação neste desenho).
+- O launcher chamando `--check --json`/`--instalar` (depende de
+  `GIOCHI-APP#16`); baixar a imagem do GIOCHI-OS pela internet real (as duas
+  rodadas baixaram de um HTTP do PC pelo cabo; o `--check` contra o GitHub foi
+  por proxy); tempo de download por Wi-Fi; queda de energia no meio (risco
+  documentado, sem mitigação neste desenho).
