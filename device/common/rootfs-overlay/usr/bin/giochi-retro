@@ -637,6 +637,7 @@ FIM
                     case "$_lista" in
                         *azahar_libretro.so*)       echo "       use: giochi-3ds --rodar <jogo|numero>" ;;
                         *flycast_gles_libretro.so*) echo "       use: giochi-dc --rodar <jogo|numero>" ;;
+                        *freej2me_libretro.so*)     echo "       use: giochi-j2me --rodar <jogo|numero>" ;;
                         *scummvm_libretro.so*)      echo "       use: giochi-scummvm --rodar <jogo|numero>" ;;
                         *pcsx2_libretro.so*)        echo "       use: giochi-ps2 --status (precisa de BIOS)" ;;
                     esac
@@ -693,6 +694,12 @@ FIM
             aviso "  e o Azahar pede GLES 3.2 (o panfrost entrega 3.1); o core nosso é de SOFTWARE:"
             aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r1.tar.gz"
             aviso "  (o pacote sai de ./scripts/azahar-build.sh; veja docs/emuladores.md)"
+            return 1 ;;
+        freej2me)
+            aviso "o buildbot NÃO tem core freej2me (404 medido em 29/12/2026)"
+            aviso "  o FreeJ2ME é Java e GPL-3.0-or-later; o pacote leva core + jar + JRE embutido:"
+            aviso "  giochi-j2me --instalar /caminho/freej2me-aarch64-r1.tar.gz"
+            aviso "  (o pacote sai de ./scripts/j2me-build.sh; veja docs/j2me.md)"
             return 1 ;;
     esac
 

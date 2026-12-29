@@ -70,6 +70,11 @@
   Azahar (3DS) e Cemu. Inclui o RetroArch r5 (`--enable-opengles3_1` e
   `video_context_driver = ""`), o core Flycast GLES3 próprio e os wrappers
   `giochi-dc`, `giochi-scummvm`, `giochi-ps2`.
+- [Java ME (J2ME): `.jar` e `.jad`](j2me.md) — suporte a MIDlet pelo core
+  **FreeJ2ME** (GPL-3.0, `/user`): pacote próprio com core + `freej2me-lr.jar` +
+  JRE 17 embutido, o wrapper `giochi-j2me`, a resolução de `.jad`
+  (`MIDlet-Jar-URL`), as opções do core em `FreeJ2ME.opt` e o que falta medir no
+  aparelho.
 - [Driver de GPU: a decisão](gpu-drivers.md) — o que acontece se o panfrost
   nunca tiver geometry shader. O driver bloqueia **exatamente uma** coisa
   (arcade sem patch); launcher e Godot Compatibility passam. As três saídas e

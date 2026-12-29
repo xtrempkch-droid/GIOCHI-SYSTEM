@@ -23,6 +23,12 @@
 #   status_extra        linhas extras do `--status` (BIOS, notas)
 #   pos_instalar        mensagem depois de instalar o core
 #   antes_rodar <jogo>  roda antes do RetroArch; devolver ≠ 0 cancela
+#   jogo_efetivo <jogo> opcional: imprime o caminho que vai ao RetroArch (o
+#                       `giochi-j2me` resolve um `.jad` para o `.jar` aqui);
+#                       devolver ≠ 0 cancela
+#   pacote_incompleto   opcional: devolve 0 quando o core está lá mas o pacote
+#                       está incompleto (ex.: `giochi-j2me` sem jar/JRE) — força
+#                       a reextração em vez de dizer "core já instalado"
 #
 # Variáveis de ambiente (sobreponíveis para teste e para outros aparelhos):
 #   GIOCHI_RETROARCH_DIR     (padrão /user/retroarch)
@@ -119,7 +125,15 @@ instalar() {
     mkdir -p "$CORES" 2>/dev/null || {
         aviso "não consegui criar $CORES (o /user está montado?)"; return 1; }
 
+    _completo=0
     if e_elf_aarch64 "$CORE"; then
+        if command -v pacote_incompleto >/dev/null 2>&1 && pacote_incompleto; then
+            _completo=0
+        else
+            _completo=1
+        fi
+    fi
+    if [ "$_completo" -eq 1 ]; then
         ok "core já instalado ($(tamanho "$CORE") bytes)"
     else
         case "$EMU_ORIGEM" in
@@ -139,8 +153,8 @@ instalar() {
                 ;;
             pacote)
                 if [ -z "$_arg" ]; then
-                    aviso "o core $EMU_CORE não vem do buildbot (GL de desktop nesta imagem)"
-                    aviso "  use o pacote $EMU_PACOTE (core GLES3, GPL em /user) ou um arquivo local:"
+                    aviso "o core $EMU_CORE não vem do buildbot (pacote próprio deste projeto)"
+                    aviso "  use o pacote $EMU_PACOTE (terceiro em /user) ou um arquivo local:"
                     aviso "  $EMU_CMD --instalar <arquivo.tar.gz>"
                     return 1
                 fi
@@ -252,6 +266,9 @@ EOF
         aviso "não existe: $_jogo"
         aviso "  veja: $EMU_CMD --jogos"
         return 2
+    fi
+    if command -v jogo_efetivo >/dev/null 2>&1; then
+        _jogo="$(jogo_efetivo "$_jogo")" || return 1
     fi
     if command -v antes_rodar >/dev/null 2>&1; then
         antes_rodar "$_jogo" || return 1

@@ -574,6 +574,7 @@ bash scripts/sdl-input-probe.sh r35s --run      # o que o SDL vê como controle,
 bash scripts/../device/common/rootfs-overlay/etc/init.d/S52gamepad status   # o controle virtual subiu? (§29)
 bash scripts/input-diag.sh                      # o que o KERNEL classificou: joystick/teclado/ponteiro (§12.73)
 bash scripts/engine-build.sh r35s --instalar    # compila a GIOCHI-ENGINE
+bash scripts/j2me-build.sh powkiddy-x55          # pacote J2ME (FreeJ2ME + JRE 17) p/ /user; exige JDK 17+ (javac/jar)
 python3 scripts/gles-probe.py                    # idem sem compilar (usa o python3 da imagem)
 docker run --rm --privileged -v /dev:/dev -v ./docker:/work/push:ro ... \
   /work/push/serial-push.py /dev/ttyUSB0 1500000 <arquivo> '<comando>'  # enviar por serial

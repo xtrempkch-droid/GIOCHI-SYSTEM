@@ -12,7 +12,9 @@ de terceiros**: GPL/MPL vão para `/user`, fora da imagem assinada (§15), e o
 > pede ES 3.2 (acima do GLES 3.1 do panfrost); no X55 o 3DShell (homebrew
 > 400×480) deu **13,7–14,5 fps** (§1.6) e jogos 3D ficam lentos. **Vita3K** e
 > **Cemu** continuam **bloqueados** por camada gráfica medida — os motivos
-> estão abaixo, cada um com o número.
+> estão abaixo, cada um com o número. **Java ME (J2ME)** tem caminho próprio:
+> `giochi-j2me` + pacote do FreeJ2ME (core + jar + JRE 17 embutido), em
+> [`docs/j2me.md`](j2me.md) — medido no host, ainda não no aparelho.
 
 ## 1. Os cores do buildbot, medidos
 
@@ -223,6 +225,33 @@ abaixo disso. O PPSSPP do X55 entrega 60 fps porque usa a GPU (G52). O homebrew
 não tem a carga de um jogo comercial, e nenhum jogo comercial de 3DS foi
 testado.
 
+## 1.7 Java ME (J2ME): `.jar` e `.jad` pelo FreeJ2ME
+
+Diferente dos demais, o FreeJ2ME **não está no buildbot** (`freej2me_libretro.so.zip`
+→ 404 em 29/12/2026) e é **GPL-3.0-or-later**; além disso o core C precisa da
+metade Java (`freej2me-lr.jar`) e de um **JRE embutido** (`jre.tar.gz`, Temurin
+17 aarch64, 46,1 MB). Por isso há um pacote próprio
+(`out/j2me/freej2me-aarch64-r1.tar.gz`, gerado por `scripts/j2me-build.sh`),
+um wrapper próprio (`giochi-j2me`) e um documento próprio:
+[`docs/j2me.md`](j2me.md).
+
+O que foi medido no host (29/12/2026, JRE 17 x64):
+
+- jar determinístico: 529 262 B (400 classes de 317 fontes, `javac --release 17`);
+- core `freej2me_libretro.so` 115 080 B, `NEEDED` só com
+  `libstdc++/libm/libgcc_s/libc/ld-linux-aarch64` (todas no `target/` do X55);
+- pipeline core↔jar↔JRE: `+READY`, frame `0xFE`/240×320, 230 400 bytes RGB,
+  76 703 pixels vermelhos e 97 brancos (MIDlet mínimo compilado com
+  `javac --release 8`; com `--release 17` o ASM antigo do FreeJ2ME quebra com
+  `ClassFormatError: Nest-host ...`);
+- `.jad` **não** é lido pelo core (`valid_extensions = "jar"`): o `giochi-j2me`
+  lê `MIDlet-Jar-URL` e passa o `.jar` resolvido ao RetroArch; URL remota é
+  recusada.
+
+Nada disto rodou no aparelho ainda: fps, RAM do JVM, áudio, controle e o custo
+do desempacotamento do JRE (~136 MB) são as medições que faltam — a lista está
+em [`docs/j2me.md`](j2me.md) §7.
+
 ## 2. O RetroArch r5
 
 `scripts/retroarch-build.sh` passou de `r4` para **`r5`**:
@@ -248,11 +277,12 @@ cartões do launcher (`gl` + `gl_sdl`) continua vencendo, porque vem depois.
 | `giochi-scummvm` | ScummVM: `--instalar` (buildbot), `--jogos` (pastas com dados e `.scummvm`), `--rodar`, `--status`, `--log` |
 | `giochi-ps2` | PS2/LRPS2: `--instalar` (buildbot), `--jogos` (`.iso/.chd/.m3u/.cue/.img/.elf`), `--rodar` (recusa sem BIOS), `--status` (diz se a BIOS está lá), `--log` |
 | `giochi-3ds` | 3DS/Azahar em **software**: `--instalar [azahar-aarch64-r1.tar.gz]` (pacote próprio), `--jogos` (`.3ds/.cia/.cci/.app/.3dsx`), `--rodar`, `--status` (diz que não usa a GPU e avisa do `citra_libretro.so` do buildbot), `--log` |
-| `giochi-retro --instalar-core <nome\|zip\|tar.gz>` | instala um core avulso: baixa do buildbot aarch64, confere ELF64/aarch64 e NEEDED (`ldd`), ou extrai um pacote local (e imprime o wrapper correspondente); **recusa** nomeadamente `flycast` (buildbot), `vita3k`, `cemu`, `citra` e `azahar` (agora com o ponteiro para o pacote de software) |
+| `giochi-j2me` | Java ME (`.jar` e `.jad` pelo FreeJ2ME): `--instalar [freej2me-aarch64-r1.tar.gz]` (pacote próprio com core + jar + JRE 17), `--jogos` (`.jar`, e `.jad` sem `.jar` de mesmo nome), `--rodar` (resolve `MIDlet-Jar-URL` do `.jad`), `--tela/--fps/--teclado/--som/--rotacao/--reset` (`.opt`), `--status`, `--log` — ver [`docs/j2me.md`](j2me.md) |
+| `giochi-retro --instalar-core <nome\|zip\|tar.gz>` | instala um core avulso: baixa do buildbot aarch64, confere ELF64/aarch64 e NEEDED (`ldd`), ou extrai um pacote local (e imprime o wrapper correspondente); **recusa** nomeadamente `flycast` (buildbot), `vita3k`, `cemu`, `citra`, `azahar` (agora com o ponteiro para o pacote de software) e `freej2me` (404; ponteiro para o pacote nosso) |
 | `giochi-retro --status` | além do de sempre: acusa cfg sem `video_context_driver = ""` (o defeito do gl_sdl) e diz `giochi-retro --cores` |
 | `giochi-retro --cores` | agora também escreve `video_context_driver = ""` (conserta cfg r4 sem reinstalar o runtime) |
 
-Os quatro wrappers **delegam o `--rodar` ao `giochi-retro --rodar`** (DRM
+Os cinco wrappers **delegam o `--rodar` ao `giochi-retro --rodar`** (DRM
 exclusivo, log com flush, órfão, `SDL_GAMECONTROLLERCONFIG` e `HOME=/user/retroarch`
 ficam num lugar só). O `--rodar <numero>` usa a **mesma** função de listagem do
 `--jogos` — se divergissem, `--rodar 2` abriria outro jogo (§12.94).
@@ -282,6 +312,12 @@ scp out/azahar/azahar-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
 ssh root@10.55.0.2 'giochi-retro --instalar-core /tmp/azahar-aarch64-r1.tar.gz'
 ssh root@10.55.0.2 'giochi-3ds --status && giochi-3ds --jogos'
 ssh root@10.55.0.2 'giochi-3ds --rodar 1'
+
+# Java ME (J2ME — pacote próprio com core + freej2me-lr.jar + JRE 17, gerado por scripts/j2me-build.sh)
+scp out/j2me/freej2me-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
+ssh root@10.55.0.2 'giochi-j2me --instalar /tmp/freej2me-aarch64-r1.tar.gz'
+ssh root@10.55.0.2 'giochi-j2me --status && giochi-j2me --jogos'
+ssh root@10.55.0.2 'giochi-j2me --rodar 1'
 ```
 
 O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
@@ -302,6 +338,9 @@ O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
   `/user/retroarch/.config/retroarch/saves/Azahar/Azahar`.
 - **Vita3K/Cemu** — bloqueados antes de qualquer tentativa de jogo (Vulkan/GL e
   libudev/firmware).
+- **Java ME (J2ME) no aparelho**: não foi executado em hardware nenhum (fps,
+  RAM do JVM, áudio, controle, desempacotamento do JRE de 46 MB). O que há é a
+  medição no host descrita em [`docs/j2me.md`](j2me.md) §6–§7.
 - **A imagem de release não tem estes wrappers**: o cartão do X55 recebeu os
   wrappers e o r5 por SSH; ela é de 20/12 (`d78628b`). O próximo build do
   `main` os inclui.

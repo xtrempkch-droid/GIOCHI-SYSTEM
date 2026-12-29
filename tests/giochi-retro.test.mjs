@@ -620,6 +620,7 @@ test("--instalar-core recusa os cores que esta imagem NÃO consegue rodar, e diz
       ["cemu", /Vulkan ou OpenGL 4\.5/],
       ["citra", /OpenGL de desktop 4\.3|3DS/],
       ["azahar", /GLES 3\.2|3DS/],
+      ["freej2me", /404|freej2me-aarch64-r1/],
     ];
     for (const [nome, motivo] of casos) {
       const r = b.rodar(["--instalar-core", nome]);

@@ -1,0 +1,363 @@
+#!/bin/sh
+# ============================================================
+# giochi-j2me — Java ME (J2ME) pelo core FreeJ2ME (terceiros em /user)
+# ============================================================
+# giochi-system:help:begin
+# Uso:
+#   giochi-j2me --status               # core, app Java, runtime e opções
+#   giochi-j2me --instalar [pacote]    # freej2me-aarch64-r1.tar.gz (core + jar + JRE)
+#   giochi-j2me --jogos                # .jar e .jad em /user/games (e /user/roms/j2me)
+#   giochi-j2me --rodar <jogo|numero>  # abre .jar ou .jad (o .jad aponta o .jar)
+#   giochi-j2me --tela <WxH>           # resolução virtual (ex.: 240x320, 176x208)
+#   giochi-j2me --fps <Auto|60|30|15>  # limite de quadros
+#   giochi-j2me --teclado <tipo>       # Standard | Nokia | Siemens | Motorola
+#   giochi-j2me --som <on|off>         # som do "telefone virtual"
+#   giochi-j2me --rotacao <on|off>     # gira a tela virtual
+#   giochi-j2me --reset                # volta as opções ao padrão do projeto
+#   giochi-j2me --log [--seguir]       # a última execução
+# giochi-system:help:end
+#
+# ## O que é suportado: J2ME / MIDlet — .jar e .jad
+#
+# O alvo é Java ME (MIDlet), que é o formato que jogos de celular usam: o
+# `.jar` traz as classes `javax.microedition.*` e o `.jad` é o descritor
+# (`MIDlet-Jar-URL: ...`) que aponta para o `.jar`. O emulador é o **FreeJ2ME**
+# (hex007/freej2me, GPL-3.0-or-later): um core libretro em C que sobe o
+# `freej2me-lr.jar` num JRE e desenha os quadros no RetroArch.
+#
+# Não é um JVM de linha de comando nem Java SE: `.jar` aqui é MIDlet. Um `.jar`
+# de aplicação de desktop (com `Main-Class` AWT/Swing) não é o alvo do core.
+#
+# ## Por que vive em /user (e NÃO na imagem)
+#
+# O FreeJ2ME é GPL-3.0-or-later (§15) — o mesmo motivo do RetroArch, do PPSSPP
+# e do melonDS. O pacote (`scripts/j2me-build.sh`) traz:
+#
+#   retroarch/cores/freej2me_libretro.so
+#   retroarch/.config/retroarch/system/freej2me-lr.jar
+#   retroarch/.config/retroarch/system/freej2me_system/jre.tar.gz
+#
+# O core procura o `freej2me-lr.jar` no `system/` do RetroArch (com o
+# `HOME=/user/retroarch` do `giochi-retro --rodar`, é
+# `/user/retroarch/.config/retroarch/system`) e usa o JRE embutido em
+# `freej2me_system/jre.tar.gz` — que ele desempacota no primeiro uso com o
+# `tar` do busybox. Sem o pacote, ele tentaria o `java` do PATH, que a imagem
+# não tem de propósito.
+#
+# ## O `.jad`: quem resolve é o wrapper, não o core
+#
+# O `freej2me_libretro.c` declara `valid_extensions = "jar"` e o Java carrega o
+# caminho que recebe com `new File(path).toURI().toURL()`. O `.jad` é texto do
+# MIDlet (`MIDlet-Jar-URL`); o core não o parseia. Aqui o `jogo_efetivo` lê o
+# descritor e passa o `.jar` ao RetroArch — aceita caminho relativo ao próprio
+# `.jad` (que é o caso normal de `.jad`/`.jar` lado a lado) e absoluto.
+# `MIDlet-Jar-URL` remota (`http://`) é recusada: o aparelho não baixa o jar do
+# celular, o usuário põe os dois arquivos na pasta.
+#
+# ## Opções do core (arquivo .opt)
+#
+# O RetroArch grava as opções em `config/<library_name>/<library_name>.opt`,
+# e o `library_name` do core é `FreeJ2ME` — então
+# `/user/retroarch/.config/retroarch/config/FreeJ2ME/FreeJ2ME.opt`.
+# Os padrões do PROJETO são os do core (240x320 retrato, 60 fps, teclado
+# Standard, som on, rotação off); `--tela`, `--fps`, `--teclado`, `--som` e
+# `--rotacao` reescrevem só as cinco chaves geridas e preservam o resto.
+#
+# O painel do X55 é 720x1280 retrato — o J2ME padrão é 240x320 retrato, o que
+# encaixa sem rotação. No R35S/X35H (640x480 paisagem) a imagem fica em faixa
+# central, como qualquer outro conteúdo retrato (§12.102).
+#
+# ## O que este script NÃO faz
+#
+# - não põe nada na imagem: core, jar, JRE e licença moram em /user (§15);
+# - não baixa o runtime RetroArch: ele é de terceiros (loja), como nos outros
+#   wrappers — o `--instalar` confere que está lá;
+# - não reimplementa o DRM: `--rodar` delega ao `giochi-retro`, que trata DRM
+#   exclusivo, log com flush, órfão e o `SDL_GAMECONTROLLERCONFIG` (§12.49).
+
+EMU_CMD="giochi-j2me"
+EMU_TITULO="Java ME / J2ME (core FreeJ2ME sobre o RetroArch)"
+EMU_CORE="freej2me_libretro.so"
+EMU_ORIGEM="pacote"
+EMU_PACOTE="freej2me-aarch64-r1.tar.gz"
+EMU_JOGOS_DIRS="/user/games /user/roms/j2me /user/j2me"
+
+# A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório
+# (testes no host) o mesmo caminho é relativo a este script; o fallback evita
+# que o `--help` do rootfs dependa de o /usr/lib do aparelho existir.
+if [ -r "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}" ]; then
+    . "${GIOCHI_CORE_LIB:-/usr/lib/giochi/core-libretro.sh}"
+else
+    _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    . "$_dir/../lib/giochi/core-libretro.sh"
+fi
+
+SYS_DIR="$RA_DIR/.config/retroarch/system"
+APP_JAR="$SYS_DIR/freej2me-lr.jar"
+JRE_DIR="$SYS_DIR/freej2me_system"
+OPT="$RA_DIR/.config/retroarch/config/FreeJ2ME/FreeJ2ME.opt"
+
+# Os padrões do projeto são os defaults do core (medidos em freej2me_libretro.h).
+OPCOES_PADRAO='freej2me_resolution = "240x320"
+freej2me_fps = "60"
+freej2me_phone = "Standard"
+freej2me_sound = "on"
+freej2me_rotate = "off"'
+
+ler_opcao() {
+    # `[[:space:]]*` dos dois lados do `=` porque o RetroArch grava `chave = "v"`.
+    if [ -f "$OPT" ]; then
+        _v=$(sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"\$/\1/p" "$OPT" | head -n 1)
+        if [ -n "$_v" ]; then printf '%s\n' "$_v"; return; fi
+    fi
+    printf '%s\n' "$OPCOES_PADRAO" | sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"\$/\1/p"
+}
+
+escrever_opt() {
+    _dest="$1"; _res="$2"; _fps="$3"; _phone="$4"; _sound="$5"; _rotate="$6"
+    mkdir -p "$(dirname "$_dest")" 2>/dev/null || {
+        aviso "não consegui criar $(dirname "$_dest")"; return 1; }
+    _tmp="$_dest.novo"
+    if [ -f "$_dest" ]; then
+        grep -vE '^freej2me_(resolution|fps|phone|sound|rotate)[[:space:]]*=' \
+            "$_dest" >"$_tmp" 2>/dev/null || : >"$_tmp"
+    else
+        : >"$_tmp"
+    fi
+    # Completa só o que o usuário/core já não tiver posto lá.
+    printf '%s\n' "$OPCOES_PADRAO" \
+        | grep -vE '^freej2me_(resolution|fps|phone|sound|rotate)[[:space:]]*=' \
+        | while IFS= read -r _linha; do
+              [ -n "$_linha" ] || continue
+              _chave="${_linha%%[[:space:]]*}"
+              grep -qE "^${_chave}[[:space:]]*=" "$_tmp" 2>/dev/null \
+                  || printf '%s\n' "$_linha" >>"$_tmp"
+          done
+    {
+        printf 'freej2me_resolution = "%s"\n' "$_res"
+        printf 'freej2me_fps = "%s"\n' "$_fps"
+        printf 'freej2me_phone = "%s"\n' "$_phone"
+        printf 'freej2me_sound = "%s"\n' "$_sound"
+        printf 'freej2me_rotate = "%s"\n' "$_rotate"
+    } >>"$_tmp"
+    mv "$_tmp" "$_dest" || { aviso "falha ao gravar $_dest"; return 1; }
+}
+
+valores_actuais() {
+    _R=$(ler_opcao freej2me_resolution); [ -n "$_R" ] || _R="240x320"
+    _F=$(ler_opcao freej2me_fps);        [ -n "$_F" ] || _F="60"
+    _P=$(ler_opcao freej2me_phone);      [ -n "$_P" ] || _P="Standard"
+    _S=$(ler_opcao freej2me_sound);      [ -n "$_S" ] || _S="on"
+    _T=$(ler_opcao freej2me_rotate);     [ -n "$_T" ] || _T="off"
+}
+
+# ── jogos: .jar e .jad ──────────────────────────────────────────────────────
+#
+# Listar `.jad` só quando não há `.jar` de mesmo nome na pasta evita duplicar
+# o mesmo jogo (o par `game.jar` + `game.jad` é o layout comum). Um `.jad` que
+# aponta para um `.jar` de outro nome continua listado e funciona.
+_listar_pasta_j2me() {
+    # Nomes próprios: no POSIX sh (busybox ash sem `local`) atribuir a `_d`
+    # aqui dentro sobrescreveria o `_d` do laço de `listar_candidatos`, e o
+    # `--jogos` passaria a listar só a última subpasta.
+    _lj_d="$1"
+    for _lj_f in "$_lj_d"/*.jar "$_lj_d"/*.JAR; do
+        [ -f "$_lj_f" ] || continue
+        printf '%s\n' "$_lj_f"
+    done
+    for _lj_f in "$_lj_d"/*.jad "$_lj_d"/*.JAD; do
+        [ -f "$_lj_f" ] || continue
+        _lj_base="${_lj_f%.*}"
+        if [ ! -f "$_lj_base.jar" ] && [ ! -f "$_lj_base.JAR" ]; then
+            printf '%s\n' "$_lj_f"
+        fi
+    done
+}
+
+listar_candidatos() {
+    for _d in $JOGOS_DIRS; do
+        [ -d "$_d" ] || continue
+        for _sub in "$_d"/*/; do
+            [ -d "$_sub" ] || continue
+            _listar_pasta_j2me "${_sub%/}"
+        done
+        _listar_pasta_j2me "$_d"
+    done
+}
+
+# ── o .jad → .jar ───────────────────────────────────────────────────────────
+resolver_jad() {
+    _jad="$1"
+    [ -f "$_jad" ] || { aviso "não existe: $_jad"; return 1; }
+    _url=$(tr -d '\r' <"$_jad" 2>/dev/null \
+        | sed -n 's/^[[:space:]]*MIDlet-Jar-URL[[:space:]]*:[[:space:]]*//p' \
+        | head -n 1 | sed 's/[[:space:]]*$//')
+    if [ -z "$_url" ]; then
+        aviso "$_jad: sem linha MIDlet-Jar-URL — não é um descritor .jad?"
+        return 1
+    fi
+    case "$_url" in
+        file://*) _url="${_url#file://}" ;;
+        *://*)
+            aviso "$_jad: MIDlet-Jar-URL remota ($_url) — o aparelho não baixa o .jar"
+            aviso "  ponha o .jar ao lado do .jad, ou aponte um caminho local"
+            return 1 ;;
+    esac
+    # Escapes comuns de JAD em URL local.
+    _url=$(printf '%s' "$_url" | sed 's/%20/ /g')
+    case "$_url" in
+        /*) _jar="$_url" ;;
+        *)  _dir=$(dirname -- "$_jad"); _jar="$_dir/$_url" ;;
+    esac
+    case "$_jar" in
+        *.jar|*.JAR) ;;
+        *) aviso "$_jad: MIDlet-Jar-URL ($_url) não aponta um .jar"; return 1 ;;
+    esac
+    if [ ! -f "$_jar" ]; then
+        aviso "$_jad aponta para $_jar, que NÃO existe"
+        aviso "  veja: $EMU_CMD --jogos"
+        return 1
+    fi
+    printf '%s\n' "$_jar"
+}
+
+jogo_efetivo() {
+    case "$1" in
+        *.jad|*.JAD) resolver_jad "$1" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# O pacote é UM só, mas leva três peças (core + jar + JRE). Se o core já está
+# instalado e falta alguma das outras, o `instalar` da biblioteca precisa
+# reextrair em vez de responder "core já instalado" — senão o aparelho fica
+# com o .so presente e o `--rodar` falhando por falta do jar/JRE.
+pacote_incompleto() {
+    [ ! -f "$APP_JAR" ] || ! java_embutido
+}
+
+# ── runtime Java ────────────────────────────────────────────────────────────
+java_embutido() {
+    [ -f "$JRE_DIR/jre.tar.gz" ] && return 0
+    for _c in "$JRE_DIR/jre/bin/java" "$JRE_DIR/jre"/*/bin/java; do
+        [ -x "$_c" ] && return 0
+    done
+    return 1
+}
+
+status_extra() {
+    valores_actuais
+    if [ -f "$APP_JAR" ]; then
+        ok "app Java: $APP_JAR ($(tamanho "$APP_JAR") bytes)"
+    else
+        aviso "app Java: AUSENTE em $APP_JAR — rode: $EMU_CMD --instalar <pacote>"
+    fi
+    if [ -f "$JRE_DIR/jre.tar.gz" ]; then
+        ok "runtime Java: embutido ($JRE_DIR/jre.tar.gz, $(tamanho "$JRE_DIR/jre.tar.gz") bytes; desempacota no 1º uso)"
+    elif java_embutido; then
+        ok "runtime Java: embutido já desempacotado em $JRE_DIR/jre"
+    elif command -v java >/dev/null 2>&1; then
+        ok "runtime Java: $(command -v java)"
+    else
+        aviso "runtime Java: AUSENTE — falta $JRE_DIR/jre.tar.gz e não há 'java' no PATH"
+    fi
+    echo "  tela:    $_R"
+    echo "  fps:     $_F"
+    echo "  teclado: $_P"
+    echo "  som:     $_S"
+    echo "  rotação: $_T"
+    echo "  opções:  $OPT"
+    echo "  jogos:   .jar e .jad em $JOGOS_DIRS"
+    return 0
+}
+
+pos_instalar() {
+    valores_actuais
+    escrever_opt "$OPT" "$_R" "$_F" "$_P" "$_S" "$_T" || return 1
+    ok "opções: tela $_R · fps $_F · teclado $_P · som $_S · rotação $_T"
+    echo "  jogos: .jar e .jad em /user/games (ou /user/roms/j2me)"
+    echo "         veja: $EMU_CMD --jogos"
+    echo "  runtime Java embutido: $JRE_DIR/jre.tar.gz (desempacota no primeiro uso)"
+    echo "  licença: FreeJ2ME é GPL-3.0-or-later e vive em /user (§15)"
+    return 0
+}
+
+antes_rodar() {
+    valores_actuais
+    escrever_opt "$OPT" "$_R" "$_F" "$_P" "$_S" "$_T" || return 1
+    if [ ! -f "$APP_JAR" ]; then
+        aviso "falta o freej2me-lr.jar em $APP_JAR"
+        aviso "  rode: $EMU_CMD --instalar <freej2me-aarch64-r1.tar.gz>"
+        return 1
+    fi
+    if ! java_embutido && ! command -v java >/dev/null 2>&1; then
+        aviso "sem runtime Java: falta $JRE_DIR/jre.tar.gz e não há 'java' no PATH"
+        aviso "  o pacote do $EMU_CMD traz o JRE embutido — rode: $EMU_CMD --instalar <pacote>"
+        return 1
+    fi
+    return 0
+}
+
+# ── dispatch ────────────────────────────────────────────────────────────────
+case "${1:-}" in
+    ""|--help|-h) uso; exit 0 ;;
+    --status) status; exit $? ;;
+    --instalar) shift; instalar "${1:-}"; exit $? ;;
+    --jogos) listar_jogos; exit $? ;;
+    --rodar) shift; rodar "${1:-}"; exit $? ;;
+    --log) shift; mostrar_log "${1:-}"; exit $? ;;
+    --reset)
+        escrever_opt "$OPT" "240x320" "60" "Standard" "on" "off" || exit 1
+        ok "opções de volta ao padrão (240x320 · 60 fps · Standard · som on · rotação off)"
+        exit 0 ;;
+    --tela)
+        shift; _v="${1:-}"
+        case "$_v" in
+            96x65|96x96|104x80|128x128|132x176|128x160|176x208|176x220|\
+            208x208|240x320|320x240|240x400|352x416|360x640|640x360|\
+            480x800|800x480) ;;
+            "") aviso "uso: giochi-j2me --tela 240x320"; exit 2 ;;
+            *) aviso "resolução inválida: $_v"
+               aviso "  válidas: 128x160 · 176x220 · 240x320 · 320x240 · 352x416 · 640x360 ..."
+               exit 2 ;;
+        esac
+        valores_actuais; escrever_opt "$OPT" "$_v" "$_F" "$_P" "$_S" "$_T" || exit 1
+        ok "tela: $_v"; exit 0 ;;
+    --fps)
+        shift; _v="${1:-}"
+        case "$_v" in
+            Auto|60|30|15) ;;
+            "") aviso "uso: giochi-j2me --fps 60"; exit 2 ;;
+            *) aviso "fps inválido: $_v (Auto · 60 · 30 · 15)"; exit 2 ;;
+        esac
+        valores_actuais; escrever_opt "$OPT" "$_R" "$_v" "$_P" "$_S" "$_T" || exit 1
+        ok "fps: $_v"; exit 0 ;;
+    --teclado)
+        shift; _v="${1:-}"
+        case "$_v" in
+            Standard|Nokia|Siemens|Motorola) ;;
+            "") aviso "uso: giochi-j2me --teclado Standard"; exit 2 ;;
+            *) aviso "teclado inválido: $_v (Standard · Nokia · Siemens · Motorola)"; exit 2 ;;
+        esac
+        valores_actuais; escrever_opt "$OPT" "$_R" "$_F" "$_v" "$_S" "$_T" || exit 1
+        ok "teclado: $_v"; exit 0 ;;
+    --som)
+        shift; _v="${1:-}"
+        case "$_v" in
+            on|off) ;;
+            "") aviso "uso: giochi-j2me --som on"; exit 2 ;;
+            *) aviso "som inválido: $_v (on · off)"; exit 2 ;;
+        esac
+        valores_actuais; escrever_opt "$OPT" "$_R" "$_F" "$_P" "$_v" "$_T" || exit 1
+        ok "som: $_v"; exit 0 ;;
+    --rotacao)
+        shift; _v="${1:-}"
+        case "$_v" in
+            on|off) ;;
+            "") aviso "uso: giochi-j2me --rotacao on"; exit 2 ;;
+            *) aviso "rotação inválida: $_v (on · off)"; exit 2 ;;
+        esac
+        valores_actuais; escrever_opt "$OPT" "$_R" "$_F" "$_P" "$_S" "$_v" || exit 1
+        ok "rotação: $_v"; exit 0 ;;
+    *) aviso "opção desconhecida: $1"; uso; exit 2 ;;
+esac
