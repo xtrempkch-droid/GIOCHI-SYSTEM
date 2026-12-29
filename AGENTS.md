@@ -14376,3 +14376,108 @@ Dois defeitos de sonda que a mesma noite mostrou:
   rodadas baixaram de um HTTP do PC pelo cabo; o `--check` contra o GitHub foi
   por proxy); tempo de download por Wi-Fi; queda de energia no meio (risco
   documentado, sem mitigação neste desenho).
+
+### 12.113 Java ME (J2ME): `.jar` e `.jad` pelo FreeJ2ME (29/12/2026)
+
+Pedido do dono do projeto: *"precisamos de suporte a java (.jar e .jad)"*. O
+alvo é **Java ME / MIDlet** (os `.jar`/`.jad` de celular, `javax.microedition.*`),
+não Java SE de desktop.
+
+**Decisão:** FreeJ2ME (`hex007/freej2me`, commit
+`eb4ac87e9a0b212ba701691eb67ee4892b2b1173`, GPL-3.0-or-later) como app de
+terceiros em `/user`, fora da imagem (§15), no mesmo desenho do RetroArch e do
+PPSSPP. O `openjdk` do Buildroot 2025.02 não serve (depende de XORG7/cups etc.,
+além de GPL+CE). O buildbot **não tem** o core
+(`freej2me_libretro.so.zip` → **404** medido em 29/12/2026), então o pacote é
+próprio: `out/j2me/freej2me-aarch64-r1.tar.gz` (45 664 988 B, sha256
+`eafc6044…`), com core (115 080 B, `NEEDED` só libstdc++/libm/libgcc_s/libc/ld,
+todas no `target/`), `freej2me-lr.jar` (529 262 B, 400 classes de 317 fontes) e
+Temurin JRE 17.0.21.1+2 aarch64 (`jre.tar.gz`, 46 121 315 B, sha256
+`ed968eb2…`), além de `LICENSE-FreeJ2ME.txt`.
+
+**Como funciona:** o core C procura `freej2me-lr.jar` em `<system>/` do
+RetroArch (`HOME=/user/retroarch` → `/user/retroarch/.config/retroarch/system/`)
+e, se houver `freej2me_system/jre.tar.gz`, o `bundled_jre.c` desempacota com o
+`tar` do sistema (busybox com `FEATURE_SEAMLESS_GZ=y`, medido no
+`config/common.busybox.fragment`) para `freej2me_system/jre` e usa o `java` de
+dentro — a imagem não tem JVM de propósito. O JRE desempacotado ocupa ~136 MB
+(medido no x64).
+
+**O `.jad` é resolvido pelo wrapper, não pelo core.** O
+`freej2me_libretro.c` declara `valid_extensions = "jar"` e o Java carrega o
+caminho com `new File(path).toURI().toURL()` — nada de `.jad`. O `giochi-j2me`
+usa o hook novo `jogo_efetivo` da `core-libretro.sh` para ler
+`MIDlet-Jar-URL` e passar o `.jar` ao RetroArch: aceita relativo ao `.jad`,
+absoluto, `file://` e `%20`; recusa `http://`/`*://*` (o aparelho não baixa o
+jar do celular) e `.jad` sem linha ou apontando `.jar` ausente/não-`.jar`.
+O `--jogos` lista `.jar` e os `.jad` **sem `.jar` de mesmo nome** (o par
+`jogo.jar`+`jogo.jad` não duplica). `--rodar <numero>` usa a mesma listagem do
+`--jogos` (§12.94).
+
+**As opções do core** (arquivo
+`/user/retroarch/.config/retroarch/config/FreeJ2ME/FreeJ2ME.opt` — o
+`library_name` é `FreeJ2ME`): o wrapper gerencia **cinco** chaves
+(`freej2me_resolution`, `freej2me_fps`, `freej2me_phone`, `freej2me_sound`,
+`freej2me_rotate`), com padrões 240x320 / 60 / Standard / on / off, e preserva o
+resto do `.opt` (ex.: `freej2me_pointertype`). `--tela`, `--fps`, `--teclado`,
+`--som`, `--rotacao` e `--reset` reescrevem só essas cinco, com troca atômica
+(`.novo` + `mv`, §12.99-A). O `.opt` é escrito antes do `--rodar`, então a
+resolução "Core Restart required" já vale no launch.
+
+**MIDlet tem de ser compilado para Java antigo.** Medido no host: o ASM antigo
+embutido no FreeJ2ME não entende Java 17 (`javac --release 17` →
+`ClassFormatError: Nest-host class_info_index 47 has bad constant type` dentro do
+`MIDletLoader`); com `javac --release 8` funciona. Isto é do carregador de
+MIDlet, não do `freej2me-lr.jar` (compilado com `--release 17` e rodando no JRE
+17).
+
+**Medido no host (29/12/2026):** o pipeline core↔jar↔JRE foi exercitado com o
+**JRE 17 x64** (sem `DISPLAY`, headless automático) e um MIDlet mínimo
+(`--release 8`): `freej2me-lr.jar 240 320 0 0 60 0` → `+READY`; eventos 0x0B
+(save), 0x0A (load) e 0x0F (frame) → header `0xFE 00f0 0140 00` (240x320,
+rotate 0), 230 400 bytes RGB, **76 703 pixels vermelhos e 97 brancos**. Também
+com `-Djava.awt.headless=true`. O core compila pelo toolchain do Buildroot
+(`platform=unix`, `CC=aarch64-buildroot-linux-gnu-gcc`) e a ABI é lida nos
+offsets certos (byte 4 = 02, offset 18 = `b7 00`).
+
+**O jar determinístico custou uma rodada:** dois builds idênticos davam hash de
+pacote diferente (o `jar` grava a hora em cada entrada e `-C dir .` segue a ordem
+do diretório). O script passou a listar com `LC_ALL=C sort`, entrar com `-C` por
+arquivo e usar `jar --date=2026-01-01T00:00:00Z` (opção do JDK 17+, conferida no
+fonte do `jdk17u`); o tar já era determinístico (`--sort=name --mtime=@0` +
+`gzip -n`). Dois builds seguidos deram o mesmo sha256.
+
+**Três defeitos pegos na execução, e as lições:**
+
+- `_listar_pasta_j2me` usava `_d="$1"` e, no POSIX sh sem `local`, sobrescrevia
+  o `_d` do laço de `listar_candidatos` — o `--jogos` passou a listar só a
+  última subpasta. Corrigido com prefixos próprios (`_lj_d`/`_lj_f`/`_lj_base`);
+  o teste `--jogos` pegou na primeira execução.
+- o pacote é um só com três peças (core + jar + JRE): se o core já existisse e o
+  jar/JRE faltassem, o `instalar` da `core-libretro.sh` dizia "core já
+  instalado" e pulava a extração. Novo hook `pacote_incompleto` (o
+  `giochi-j2me` devolve 0 quando falta `freej2me-lr.jar` ou o JRE), com teste
+  que exercita core presente + peças ausentes.
+- **pego pelo CI:** o teste `--status sem jar/JRE` esperava `runtime Java:
+  AUSENTE`, mas o runner do GitHub tem um JDK no PATH e o wrapper dizia `ok
+  runtime Java: /usr/bin/java`. Localmente o `/usr/bin/java` não existe, e o
+  teste passava. A correção é o teste neutralizar o PATH com um diretório só de
+  symlinks para `sed/grep/head/cat/dd/od/tr/wc/...` **sem `java`** — testar
+  estado "sem JVM" não pode depender de o host não ter JVM.
+
+**Peças:**
+
+| Peça | Papel |
+| --- | --- |
+| `device/common/rootfs-overlay/usr/bin/giochi-j2me` | wrapper (`--status/--instalar/--jogos/--rodar/--log/--tela/--fps/--teclado/--som/--rotacao/--reset`), `.jad` → `.jar`, `.opt` |
+| `scripts/j2me-build.sh` | fonte/JRE fixados por commit/sha256, `javac --release 17`, core no container ou `--local`, gates no artefato (strings do core, `Libretro.class`, `bin/java` do JRE, NEEDED, ABI), pacote determinístico |
+| `device/common/rootfs-overlay/usr/lib/giochi/core-libretro.sh` | hooks novos `jogo_efetivo` e `pacote_incompleto`; mensagem de origem `pacote` generalizada |
+| `device/common/rootfs-overlay/usr/bin/giochi-retro` | `--instalar-core freej2me` recusa (404) apontando o pacote nosso; dica `use: giochi-j2me --rodar` ao extrair o `.tar.gz` |
+| `tests/giochi-j2me.test.mjs` | 24 casos; `tests/giochi-retro.test.mjs` ganhou `freej2me` nas recusas |
+| `docs/j2me.md` | doc completo (medições do host, `.opt`, `.jad`, armadilha do Java 17, o que não foi medido) |
+
+**O que NÃO foi medido:** nada rodou no aparelho — fps, RAM do JVM, áudio,
+controle, o desempacotamento do JRE no primeiro uso (tempo e espaço),
+MIDlet/jogo real, R35S/X35H (painel paisagem) e o caminho `bundled_jre.c` em
+aarch64 (provado no x64). O `giochi-system` entrega o wrapper; core, jar e JRE
+são de terceiros em `/user` (GPL-3.0-or-later / OpenJDK GPL-2.0+CE).

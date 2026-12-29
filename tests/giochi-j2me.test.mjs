@@ -28,7 +28,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync,
-  existsSync, statSync, readdirSync,
+  existsSync, statSync, readdirSync, symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -146,6 +146,27 @@ function bancada({ comCore = true, comJar = true, comJre = true, jogos = true } 
   };
 }
 
+/**
+ * Um PATH com só o que o `--status` usa e SEM `java`. O runner do CI tem um
+ * JDK no PATH (`/usr/bin/java`), então um teste que espera "runtime Java
+ * AUSENTE" sem neutralizar o PATH passa localmente e falha no CI — a lição do
+ * §12.34 aplicada ao ambiente do teste.
+ */
+function envSemJava(env, raiz) {
+  const dir = path.join(raiz, "bin-sem-java");
+  mkdirSync(dir, { recursive: true });
+  const comandos = ["sed", "grep", "head", "cat", "dd", "od", "tr", "wc", "dirname", "mkdir", "awk"];
+  for (const cmd of comandos) {
+    for (const d of (process.env.PATH ?? "").split(":")) {
+      const p = path.join(d, cmd);
+      if (!existsSync(p)) continue;
+      try { symlinkSync(p, path.join(dir, cmd)); } catch { /* já existe */ }
+      break;
+    }
+  }
+  return { ...env, PATH: dir };
+}
+
 /** Lê o `.opt` para um objeto `chave -> valor` (as linhas do formato do RetroArch). */
 function lerOpt(arquivo) {
   const out = {};
@@ -222,7 +243,10 @@ test("--status mostra core, app Java, JRE e as opções padrão", () => {
 test("--status sem jar/JRE avisa o que falta e não finge que está pronto", () => {
   const b = bancada({ comJar: false, comJre: false });
   try {
-    const r = b.rodar(["--status"]);
+    // PATH sem java: no CI o runner tem JDK, no aparelho não há JVM nenhuma.
+    const r = spawnSync("/bin/sh", [J2ME, "--status"], {
+      encoding: "utf8", env: envSemJava(b.env, b.raiz), timeout: 30000,
+    });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /app Java: AUSENTE/);
     assert.match(r.stderr, /runtime Java: AUSENTE/);
