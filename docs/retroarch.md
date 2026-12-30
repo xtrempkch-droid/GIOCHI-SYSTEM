@@ -566,7 +566,7 @@ nosso RetroArch aceita ES2/ES3 (`runloop.c:827` só recusa GL de desktop).
 | link | `LD="$CC"` — o Makefile linka com `$(LD)` (`:1171`) e o `environment-setup` do Buildroot aponta `LD` para o **linker puro**, que não acha a libc |
 | include | `CPPFLAGS=-I…/src/inc -include stddef.h` — duas lacunas do upstream no caminho GLES3 (abaixo) |
 | gates | `glsym_es3.o` existe, GLideN64 no binário (47 símbolos), `NEEDED` com `libGLESv2` e **sem** `libGL` |
-| pacote | `out/n64/parallel-n64-gles-aarch64-r1.tar.gz`, **2,4 MB** |
+| pacote | `out/n64/parallel-n64-gles-aarch64-r2.tar.gz`, **2,4 MB** |
 
 As duas lacunas do upstream no caminho GLES3, as duas com erro literal medido:
 

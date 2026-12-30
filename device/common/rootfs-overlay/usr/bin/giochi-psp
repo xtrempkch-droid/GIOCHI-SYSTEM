@@ -59,10 +59,15 @@ USERDIR="${GIOCHI_USER_DIR:-/user}"
 aviso() { echo "giochi-psp: $*" >&2; }
 ok()    { echo "  ok   $*"; }
 
-# Tamanho por `wc -c`: o applet `stat` do busybox está DESLIGADO nesta imagem
-# (`stat: not found`, medido no X55 em 05/12/2026), e as chamadas antigas
-# imprimiam vazio sem erro nenhum — o §12.30 outra vez.
-_tam_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+# O tamanho vem do `ls -ln`, e **não** de `wc -c`: o applet `stat` do busybox
+# está DESLIGADO nesta imagem (`stat: not found`, medido no X55 em 05/12/2026),
+# e `wc -c` LÊ o arquivo inteiro para contar os bytes. Medido no R35S em
+# 30/12/2026: um ISO de 1,8 GiB em exFAT levou **55 s** de leitura — `--jogos`
+# com dois ISOs parecia travado e a listagem nunca saía. `ls -ln` pergunta o
+# `st_size` por `stat(2)` e responde em ~10 ms (mesma medição). O campo 5 é o
+# tamanho; os campos de data vêm depois dele, então nome com espaço no arquivo
+# não desloca a coluna.
+_tam_bytes() { ls -ln "$1" 2>/dev/null | awk 'NR==1 {print $5}'; }
 _tam_kib()   { _b=$(_tam_bytes "$1"); [ -n "$_b" ] && echo "$((_b / 1024)) KiB" || echo "?"; }
 _tam_mib()   { _b=$(_tam_bytes "$1"); [ -n "$_b" ] && awk -v b="$_b" 'BEGIN{printf "%.1f MiB", b/1048576}' || echo "?"; }
 
@@ -734,9 +739,9 @@ mostrar_status() {
         echo "       versão: pacote sem arquivo VERSION (tratado como 1.x)"
     fi
     if existe_bin; then
-        # `wc -c` e não `stat`: nesta imagem o applet `stat` do busybox está
-        # desligado (`stat: not found`, medido em 05/12/2026), e a versão com
-        # `stat` imprimia "()" — vazio, sem erro.
+        # `_tam_kib` usa `ls -ln`: nesta imagem o applet `stat` do busybox está
+        # desligado (`stat: not found`, medido em 05/12/2026), e `wc -c` leria o
+        # binário inteiro (26 MB) só para contar bytes.
         ok "binário: $BIN ($(_tam_kib "$BIN"))"
         if e_elf_aarch64 "$BIN"; then
             ok "arquitetura: ELF aarch64"

@@ -29,8 +29,8 @@ baixar um 404, e aponta o pacote próprio.
 ## 2. O pacote
 
 `scripts/j2me-build.sh <aparelho>` gera
-`out/j2me/freej2me-aarch64-r1.tar.gz` (**45 664 988 B**, sha256
-`eafc6044765204994d5688d7123a56d30329b43452d1a312a02045d13c2c24ec`), com:
+`out/j2me/freej2me-aarch64-r3.tar.gz` (**45 960 674 B**, sha256
+`7faf8e287165b44962b5c7605fb17f80dcc6226e59bf7f4b4ba5e5b9bb8d94f2`), com:
 
 ```text
 retroarch/cores/freej2me_libretro.so                    (core, ELF64 aarch64)
@@ -41,15 +41,36 @@ LICENSE-FreeJ2ME.txt
 LEIA-ME.txt
 ```
 
-Medido no mesmo build (29/12/2026, host):
+Medido no build r3 (30/12/2026, host):
 
 | Peça | Tamanho | Observação |
 | --- | ---: | --- |
 | fonte FreeJ2ME | 452 424 B | tarball do commit; sha256 `a94aa6ea0cf86dc5165e54489e5c2406b5a4ee8d8defa41749c2d1b30842f06c` |
 | `freej2me_libretro.so` | 115 080 B | sha256 `513caecd1ab444a387f33cbb461971121130f01b38482208a7109c7437e8220f` |
-| `freej2me-lr.jar` | 529 262 B | 400 classes de 317 fontes `.java`; sha256 `b2db65cc142e369d32b7c94194fe13f70337c114c7178bee6f60fc6a6427079a` |
-| `jre.tar.gz` | 46 121 315 B | Temurin 17.0.21.1+2 aarch64; sha256 `ed968eb2cde06ba38c3d957956cab7faced9181aaeebed4904f89e2e6efa8d11` |
-| pacote | 45 664 988 B | dois builds seguidos deram o mesmo sha256 |
+| `freej2me-lr.jar` | 527 918 B | 400 classes de 317 fontes `.java`; sha256 `ddbf5ae1558f309e…` |
+| `jre.tar.gz` | 46 583 734 B | Temurin 17.0.21.1+2 aarch64 **repacotado** (sem symlink/hardlink) + `lib/fontconfig.properties`; sha256 `6690682500ed6ec6…` |
+| pacote | 45 960 674 B | sha256 `7faf8e28…` |
+
+### r1 → r2 → r3: por que o pacote foi refeito
+
+- **r2 (29/12/2026)**: medido no R35S — o `tar` do busybox **aborta no exFAT**
+  no primeiro symlink do JRE (`can't create symlink ... to
+  '../java.base/LICENSE'`) e o core responde `Could not unpack ... (is tar
+  available?)`. O tarball do Temurin tem 148 hardlinks além dos symlinks, e
+  `--dereference` sozinho **não** resolve (`can't create hardlink`). O build
+  agora repacota com `tar --dereference --hard-dereference` (determinístico:
+  `--sort=name --mtime=@0`, `gzip -n`). Gate: o JRE empacotado tem de ter
+  **zero** entradas `l`/`h` no `tar tvzf`.
+- **r3 (30/12/2026)**: o Temurin aarch64 **não traz libfontconfig** e a imagem
+  **não tem `/etc/fonts`** (medido no R35S). O AWT do FreeJ2ME (que desenha
+  texto com `Graphics2D.drawString`) morre em
+  `java.lang.RuntimeException: Fontconfig head is null, check your fonts or
+  fonts configuration`, e o core segfaulta (rc 139). O JDK cai no caminho (2)
+  quando `libfontconfig.so.1` falta: o arquivo
+  `$JAVA_HOME/lib/fontconfig.properties`. O build copia
+  `patches/j2me/fontconfig.properties` (DejaVu de `/usr/share/fonts/dejavu`,
+  que a imagem já tem) para `lib/` do JRE extraído. Gate: o JRE empacotado tem
+  de conter `lib/fontconfig.properties`.
 
 O `NEEDED` do core é só `libstdc++.so.6`, `libm.so.6`, `libgcc_s.so.1`,
 `libc.so.6` e `ld-linux-aarch64.so.1` — todas no `target/` do X55 (o build
@@ -70,6 +91,25 @@ O `tar` do busybox desta imagem tem `FEATURE_SEAMLESS_GZ=y` (medido em
 `bundled_jre.c` funciona. O JRE desempacotado ocupa ~136 MB (medido no JRE 17
 x64; o aarch64 não foi medido em aparelho).
 
+### Um `.jar` Java SE de desktop não é MIDlet (e o wrapper recusa)
+
+Medido no R35S em 30/12/2026: o ShatteredPD desktop (`Main-Class:
+...desktop.DesktopLauncher`, sem `MIDlet-1`/`MicroEdition-Profile`) faz o
+`MIDletLoader` lançar `NullPointerException` (`this.suitename is null`) e o core
+**segfaultar (rc 139)**. O `giochi-j2me`, no hook `antes_rodar`, lê o
+`META-INF/MANIFEST.MF` com `unzip -p` (desdobrando continuações de 72 colunas),
+e quando o manifesto existe e **não** tem `MIDlet-N` nem `MicroEdition-Profile`
+recusa antes de chamar o RetroArch:
+
+```text
+giochi-j2me: /user/roms/j2me/ShatteredPD-v4.0.4-Java.jar NÃO é um MIDlet (Java ME):
+  é um app Java SE de desktop (Main-Class: com.shatteredpixel.shatteredpixeldungeon.desktop.DesktopLauncher).
+giochi-j2me:   o FreeJ2ME só roda MIDlets de celular; um .jar Java SE (desktop) não abre.
+```
+
+Sem `unzip` ou sem manifesto legível (zip inválido), o wrapper **não opina** —
+a recusa por ferramenta ausente seria o falso negativo do §12.34.
+
 ### O jar é determinístico
 
 Dois builds idênticos davam sha256 de pacote diferente porque o `jar` grava a
@@ -83,9 +123,9 @@ usa `jar --date=2026-01-01T00:00:00Z` (opção do JDK 17+, conferido no fonte do
 ## 3. Instalar e usar
 
 ```bash
-bash scripts/j2me-build.sh powkiddy-x55          # gera out/j2me/freej2me-aarch64-r1.tar.gz
-scp out/j2me/freej2me-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
-ssh root@10.55.0.2 'giochi-j2me --instalar /tmp/freej2me-aarch64-r1.tar.gz'
+bash scripts/j2me-build.sh powkiddy-x55          # gera out/j2me/freej2me-aarch64-r3.tar.gz
+scp out/j2me/freej2me-aarch64-r3.tar.gz root@10.55.0.2:/tmp/
+ssh root@10.55.0.2 'giochi-j2me --instalar /tmp/freej2me-aarch64-r3.tar.gz'
 ssh root@10.55.0.2 'giochi-j2me --status'
 ```
 
@@ -195,24 +235,41 @@ O core foi compilado pelo toolchain do Buildroot (`platform=unix
 CC=aarch64-buildroot-linux-gnu-gcc`) e os `NEEDED` foram conferidos contra o
 `target/` do X55.
 
-## 7. O que NÃO foi medido
+## 7. Medido no R35S (30/12/2026)
 
-Nada foi executado no aparelho com este pacote. Ficam em aberto:
+O R35S rodava a imagem `main-9a78acd` (27/12) com o RetroArch **r6**
+(`retroarch-build.sh r35s`; o r5 do cartão era do X55/A55 e morria em SIGILL no
+A35 — ver `docs/emuladores.md` §6). Com o pacote r3 instalado do zero
+(`giochi-j2me --instalar`), um MIDlet mínimo (`TestMidlet.jar`, `javac
+--release 8`, desenha barras que andam e texto):
 
-- **desempenho**: fps, uso de CPU/GPU e RAM do JVM no X55/R35S/X35H;
-- **tempo e espaço do primeiro `--rodar`**: o `jre.tar.gz` de 46 MB desempacota
-  para ~136 MB em `freej2me_system/jre` no primeiro uso — o custo em tempo e o
-  espaço no `/user` (p3) não foram medidos no aparelho;
+```text
+[INFO] [Environ] SET_GEOMETRY: 240x320, Aspect: 0.750.
+[INFO] [KMS] New FB: 640x480 (stride: 2560).
+... Content ran for a total of: 00 hours, 00 minutes, 52 seconds  (timeout -k 3 60; rc=143)
+captura: 640x480, conteudo y[30..165] x[170..397] (MIDlet 240x320 em faixa central)
+         animou 2.34% dos pixels (a barra vermelha andando; x[164..397] y[30..89])
+```
+
+Ou seja, no aparelho funcionam: o desempacote do `jre.tar.gz` **sem links** (o
+`tar` do busybox no exFAT), o `java` aarch64, o AWT com
+`lib/fontconfig.properties`, o pipe core↔jar e o desenho por `glcore`. O
+`.jar` Java SE do pack (`ShatteredPD-v4.0.4-Java.jar`) foi recusado pelo wrapper
+com a mensagem acima — é o comportamento esperado.
+
+## 8. O que NÃO foi medido
+
+- **desempenho**: fps, uso de CPU/GPU e RAM do JVM no R35S; no X55/X35H nada
+  rodou;
+- **um jogo MIDlet real** de celular (só o MIDlet mínimo de teste);
 - **áudio** do JRE no aparelho (o ALSA do JVM via `javax.sound` e o pipe do
   FreeJ2ME);
-- **controle**: o `Giochi Gamepad` pelo RetroArch (o mapa de teclas padrão do
-  core e a opção `freej2me_phone`), e se algum jogo precisa de `pointertype`
-  alterado;
-- **um jogo real** de celular (só o MIDlet mínimo de teste);
-- **R35S/X35H**: painel 640x480 paisagem, sem rotação — a imagem deve ficar na
-  faixa central, mas não foi observada em hardware;
-- o caminho `bundled_jre.c` do **aarch64** (extração do `jre.tar.gz` e execução
-  do `java` aarch64) — foi provado no x64, não no ARM.
+- **controle**: o `Giochi Gamepad` pelo RetroArch e a opção `freej2me_phone`
+  (o core só viu o `r36s_Gamepad`/`Giochi Gamepad` como joypad não configurado,
+  `using fallback`);
+- **tempo** exato do primeiro desempacote do JRE no aparelho (foi feito, não
+  cronometrado);
+- **X55/X35H** com o r6 e o pacote r3 (painel retrato/paisagem, rotação).
 
 O pacote é GPL-3.0-or-later (e o JRE OpenJDK GPL-2.0+CE): nada disso entra na
 imagem; fica em `/user` e é removível por `rm -rf /user/retroarch/cores/freej2me* /user/retroarch/.config/retroarch/system/freej2me*`.

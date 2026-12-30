@@ -150,6 +150,9 @@ test("cada corpo carrega a instrução que aquela equipe precisa seguir", () => 
         // Emuladores novos: o corpo tem de falar dos assets do catálogo e dos
         // wrappers do Sistema (flycast_gles, giochi-dc, pcsx2), não de outra coisa.
         "APP-emuladores-novos.md": /flycast_gles|emuladores\.json|giochi-dc|pcsx2/i,
+        // Os pacotes refeitos para o R35S (Cortex-A35): o corpo tem de falar do
+        // ARMv8.0, do SIGILL e das revisões/hashes que o catálogo troca.
+        "APP-emuladores-armv8.md": /Cortex-A35|ARMv8\.0|SIGILL|emuladores\.json/i,
         // Compat X11/Wayland: o corpo tem de falar do wrapper e do empacotador.
         "APP-compat-x11-wayland.md": /giochi-compat|Xwayland|empacotador/i,
         // Pilha gráfica em dois níveis: o corpo do OS tem de falar do que ELE

@@ -136,7 +136,7 @@ test("o wrapper giochi-3ds existe, é executável e o --help é curto", async ()
   assert.match(t, /^#!\/bin\/sh$/m);
   assert.match(t, /EMU_CORE="azahar_libretro\.so"/);
   assert.match(t, /EMU_ORIGEM="pacote"/, "o buildbot não tem azahar: origem é pacote");
-  assert.match(t, /EMU_PACOTE="azahar-aarch64-r1\.tar\.gz"/);
+  assert.match(t, /EMU_PACOTE="azahar-aarch64-r2\.tar\.gz"/);
   assert.match(t, /renderizador de SOFTWARE/, "o status tem de dizer que não usa a GPU");
   assert.doesNotMatch(t, /\bstat\b/, "`stat` está desligado nesta imagem (§12.90)");
   assert.doesNotMatch(t, /\bps\b/, "`ps` tem seleção implícita (§12.46)");

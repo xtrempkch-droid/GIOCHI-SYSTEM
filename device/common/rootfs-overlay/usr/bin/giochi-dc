@@ -38,7 +38,7 @@ EMU_CMD="giochi-dc"
 EMU_TITULO="Dreamcast (core Flycast GLES3 sobre o RetroArch)"
 EMU_CORE="flycast_gles_libretro.so"
 EMU_ORIGEM="pacote"
-EMU_PACOTE="flycast-gles-aarch64-r1.tar.gz"
+EMU_PACOTE="flycast-gles-aarch64-r2.tar.gz"
 EMU_JOGOS_DIRS="/user/games /user/roms/dreamcast /user/roms/dc"
 
 # A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório

@@ -40,7 +40,7 @@ EMU_CMD="giochi-3ds"
 EMU_TITULO="Nintendo 3DS (core Azahar, renderizador de software)"
 EMU_CORE="azahar_libretro.so"
 EMU_ORIGEM="pacote"
-EMU_PACOTE="azahar-aarch64-r1.tar.gz"
+EMU_PACOTE="azahar-aarch64-r2.tar.gz"
 EMU_JOGOS_DIRS="/user/games /user/roms/3ds /user/roms/n3ds"
 
 # A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório

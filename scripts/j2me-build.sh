@@ -104,8 +104,20 @@ JRE_FILE_VERSION="$(printf '%s' "$JRE_VERSION" | sed 's/+/_/')"
 JRE_FILE="OpenJDK17U-jre_aarch64_linux_hotspot_${JRE_FILE_VERSION}.tar.gz"
 JRE_URL="https://github.com/adoptium/temurin17-binaries/releases/download/jdk-${JRE_URL_VERSION}/${JRE_FILE}"
 JRE_SHA256="${GIOCHI_JRE_SHA256:-ed968eb2cde06ba38c3d957956cab7faced9181aaeebed4904f89e2e6efa8d11}"
+# O AWT do JDK precisa de fontes. O Temurin aarch64 desta imagem NÃO traz
+# libfontconfig nem /etc/fonts (medido no R35S em 29/12/2026: o FreeJ2ME morria
+# em "java.lang.RuntimeException: Fontconfig head is null, check your fonts or
+# fonts configuration"), então o caminho (2) do JDK — o arquivo
+# $JAVA_HOME/lib/fontconfig.properties — é o que faz o Graphics2D.drawString
+# funcionar. Ele aponta para as fontes DejaVu que a imagem já traz
+# (/usr/share/fonts/dejavu, §11-A).
+J2ME_FONTCONFIG="$REPO_ROOT/patches/j2me/fontconfig.properties"
+[ -f "$J2ME_FONTCONFIG" ] || {
+    echo "ERRO: falta $J2ME_FONTCONFIG (fontconfig.properties do JRE embutido)" >&2
+    exit 1
+}
 
-PKG_REV="${GIOCHI_J2ME_PKG_REV:-r1}"
+PKG_REV="${GIOCHI_J2ME_PKG_REV:-r3}"
 
 SYSROOT="$WORK/build/host/aarch64-buildroot-linux-gnu/sysroot"
 TARGET="$WORK/build/target"
@@ -148,6 +160,36 @@ baixa_e_confere() {
 
 baixa_e_confere "$FJ_URL"  "$SRC_TAR" "$FJ_SOURCE_SHA256" "FreeJ2ME $FJ_COMMIT"
 baixa_e_confere "$JRE_URL" "$JRE_TAR" "$JRE_SHA256"       "Temurin JRE $JRE_VERSION"
+
+# ── o JRE vai SEM symlink nem hardlink ────────────────────────────────────
+#
+# Medido no R35S em 29/12/2026: `/user` é exFAT, que não suporta symlink, e o
+# `tar` do busybox aborta no primeiro link do Temurin
+# (`can't create symlink 'jdk-.../legal/jdk.unsupported/LICENSE' to
+# '../java.base/LICENSE'`) — o core imprime "Could not unpack ... (is tar
+# available?)" e o J2ME não abre. O tar do Temurin tem 148 hardlinks além
+# dos symlinks; o `--dereference` sozinho NÃO os resolve (o teste no aparelho
+# falhou em `can't create hardlink`).
+#
+# Repacotar com `--dereference --hard-dereference` materializa os links em
+# arquivos de verdade (o JRE ocupa ~136 MB desempacotado de qualquer jeito) e
+# extrai em exFAT, FAT e ext4. Determinístico (ordem, dono, data, `gzip -n`).
+JRE_LINKS_TAR="$OUT/${JRE_FILE%.tar.gz}-sem-links.tar.gz"
+if [ ! -f "$JRE_LINKS_TAR" ]; then
+    echo "repacotando o JRE sem symlink/hardlink (exFAT não aceita)"
+    JRE_TMP="$OUT/.jre-extraido"
+    rm -rf "$JRE_TMP"; mkdir -p "$JRE_TMP"
+    tar xzf "$JRE_TAR" -C "$JRE_TMP"
+    JRE_TOPO="$(find "$JRE_TMP" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    [ -d "$JRE_TOPO/lib" ] || {
+        echo "ERRO: o JRE extraído não tem lib/ em $JRE_TOPO" >&2; exit 1; }
+    cp "$J2ME_FONTCONFIG" "$JRE_TOPO/lib/fontconfig.properties"
+    tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+        --dereference --hard-dereference \
+        -cf - -C "$JRE_TMP" . | gzip -n >"$JRE_LINKS_TAR.part"
+    mv "$JRE_LINKS_TAR.part" "$JRE_LINKS_TAR"
+    rm -rf "$JRE_TMP"
+fi
 
 SRC_DIR="$OUT/$FJ_SRC_NAME"
 if [ ! -d "$SRC_DIR" ]; then
@@ -305,13 +347,26 @@ fi
     exit 1; }
 
 # 3. o JRE embutido tem de ter bin/java (o bundled_jre.c procura em bin/java ou
-#    no único diretório de topo do tarball).
-if ! JRE_JAVA="$(tar tzf "$JRE_TAR" | awk '/\/bin\/java$/ { n++ } END { print n + 0 }')"; then
-    echo "ERRO: não consegui ler $JRE_TAR" >&2
+#    no único diretório de topo do tarball) E não pode ter symlink/hardlink
+#    (o `tar` do busybox aborta no exFAT, e o J2ME não abre no aparelho).
+if ! JRE_JAVA="$(tar tzf "$JRE_LINKS_TAR" | awk '/\/bin\/java$/ { n++ } END { print n + 0 }')"; then
+    echo "ERRO: não consegui ler $JRE_LINKS_TAR" >&2
     exit 1
 fi
 [ "${JRE_JAVA:-0}" -ge 1 ] || {
-    echo "ERRO: $JRE_TAR não tem bin/java — bundled_jre.c não acharia o java" >&2
+    echo "ERRO: $JRE_LINKS_TAR não tem bin/java — bundled_jre.c não acharia o java" >&2
+    exit 1; }
+JRE_FONTCONFIG="$(tar tzf "$JRE_LINKS_TAR" | awk '/\/lib\/fontconfig\.properties$/ { n++ } END { print n + 0 }')"
+[ "${JRE_FONTCONFIG:-0}" -ge 1 ] || {
+    echo "ERRO: $JRE_LINKS_TAR não tem lib/fontconfig.properties." >&2
+    echo "      Sem ele o AWT morre em 'Fontconfig head is null' (não há" >&2
+    echo "      libfontconfig nem /etc/fonts nesta imagem) e o J2ME não desenha." >&2
+    exit 1; }
+JRE_LINKS="$(tar tvzf "$JRE_LINKS_TAR" | awk 'substr($1,1,1) ~ /[lh]/ { n++ } END { print n + 0 }')"
+[ "${JRE_LINKS:-0}" -eq 0 ] || {
+    echo "ERRO: $JRE_LINKS_TAR tem $JRE_LINKS symlink/hardlink." >&2
+    echo "      Em /user (exFAT) o tar do busybox aborta e o J2ME não abre." >&2
+    echo "      O repacote é --dereference --hard-dereference (veja o topo)." >&2
     exit 1; }
 
 # 4. NEEDED: todas existem no target/ (um .so com dependência ausente compila,
@@ -349,6 +404,13 @@ EMACH="$(dd if="$SO" bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n
     echo "ERRO: e_machine=$EMACH, esperado b700 (AARCH64)" >&2; exit 1; }
 echo "ABI:       ELF64 aarch64 (e_machine=b700)"
 
+# ── ARMv8.0: sem instrução LSE/RCpc fora de IFUNC ─────────────────────────
+# O R35S é Cortex-A35 (ARMv8.0); o toolchain do X55 (Cortex-A55, ARMv8.1) gera
+# `ldapr`/`swpal` e o aparelho morre com SIGILL. O core r3 sai do toolchain de
+# ARMv8.0 e este gate reprova se alguma instrução LSE fora de IFUNC voltar
+# (§12.114). O JRE é o Temurin oficial aarch64 (base ARMv8.0).
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$SO" --host "$WORK/build/host" --rotulo "$(basename "$SO")" || exit 1
+
 # ── empacotar ─────────────────────────────────────────────────────────────
 # O layout é o que o core e o RetroArch procuram, sem uma instrução de `mv`:
 #   retroarch/cores/freej2me_libretro.so                  (libretro_directory)
@@ -360,7 +422,7 @@ mkdir -p "$PKG_DIR/retroarch/cores" \
          "$PKG_DIR/retroarch/.config/retroarch/system/freej2me_system"
 cp "$SO" "$PKG_DIR/retroarch/cores/freej2me_libretro.so"
 cp "$JAR" "$PKG_DIR/retroarch/.config/retroarch/system/freej2me-lr.jar"
-cp "$JRE_TAR" "$PKG_DIR/retroarch/.config/retroarch/system/freej2me_system/jre.tar.gz"
+cp "$JRE_LINKS_TAR" "$PKG_DIR/retroarch/.config/retroarch/system/freej2me_system/jre.tar.gz"
 cp "$SRC_DIR/LICENSE" "$PKG_DIR/LICENSE-FreeJ2ME.txt"
 
 cat >"$PKG_DIR/LEIA-ME.txt" <<LEIAME

@@ -218,3 +218,13 @@ echo "sdl3_ttf:  compilando"
 [ -e "$PREFIX/lib/libSDL3_ttf.so.0" ] || {
     echo "ERRO: libSDL3_ttf.so.0 não foi instalada em $PREFIX/lib" >&2; exit 1; }
 echo "sdl3_ttf:  ok"
+
+# ── ARMv8.0: sem instrução LSE/RCpc fora de IFUNC ─────────────────────────
+# O toolchain do X55 (Cortex-A55, ARMv8.1) gera `swpal` no SDL3 (11 no
+# libSDL3, medido em 29/12/2026); o R35S (Cortex-A35, ARMv8.0) morre com
+# SIGILL. As duas bibliotecas saem do toolchain de ARMv8.0 e este gate reprova
+# se alguma instrução LSE fora de IFUNC voltar (§12.114).
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$SDL3_SO" --host "$WORK_BUILD/host" --rotulo "$(basename "$SDL3_SO")" || exit 1
+TTF_SO="$(ls "$PREFIX"/lib/libSDL3_ttf.so.0.* 2>/dev/null | head -n 1)"
+[ -n "$TTF_SO" ] || TTF_SO="$PREFIX/lib/libSDL3_ttf.so.0"
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$TTF_SO" --host "$WORK_BUILD/host" --rotulo "$(basename "$TTF_SO")" || exit 1

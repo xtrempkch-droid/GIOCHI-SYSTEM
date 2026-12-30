@@ -6,7 +6,7 @@ para a imagem atual (medido no X55 e em host com qemu; detalhe em
   porque o do buildbot pede GL de desktop e `libgomp.so.1` (ausente);
 - **ScummVM** — core do buildbot (`scummvm_libretro.so`, 150 MB) roda;
 - **PCSX2/LRPS2 (PlayStation 2)** — core do buildbot (`pcsx2_libretro.so`) roda,
-  exige BIOS do PS2 (conteúdo da Sony, o usuário fornece) e RetroArch r5;
+  exige BIOS do PS2 (conteúdo da Sony, o usuário fornece) e RetroArch r6;
 - **Azahar (3DS)** — core compilado do fonte em **renderizador de SOFTWARE**
   (`azahar_libretro.so`), porque o release não tem Linux aarch64, o `citra` do
   buildbot pede OpenGL de desktop 4.3 e o caminho GLES do Azahar pede ES 3.2
@@ -37,23 +37,25 @@ existem (ou foram baixados do buildbot em 22/12/2026) e devem ir para a release
 
 | arquivo | tamanho (bytes) | sha256 | de onde sai |
 | --- | ---: | --- | --- |
-| `retroarch-1.22.2-aarch64-r5.tar.gz` | 6 471 835 | `fbfe94324f362a71f71fb795aba863e8c7f34b6f7510c4b60d595f10516b2df5` | `GIOCHI-SYSTEM/out/retroarch/` (`scripts/retroarch-build.sh`) |
-| `flycast-gles-aarch64-r1.tar.gz` | 2 699 727 | `ea6537ed705ca86b7ce2d55ab511c07f4d682cbe90bc607664dea52ea9c0ba34` | `GIOCHI-SYSTEM/out/flycast/` (`scripts/flycast-gles-build.sh`) |
+| `retroarch-1.22.2-aarch64-r6.tar.gz` | 6 470 238 | `7e76d462064d350b49f7427474e6edad4a6c56762671bf512598d0a485102c73` | `GIOCHI-SYSTEM/out/retroarch/` (`scripts/retroarch-build.sh`) |
+| `flycast-gles-aarch64-r2.tar.gz` | 2 702 797 | `0166454968689d12948e93fe44c75e9a7285476ce2ef085eba25a6e2aece477f` | `GIOCHI-SYSTEM/out/flycast/` (`scripts/flycast-gles-build.sh`) |
 | `scummvm_libretro.so.zip` | 56 441 940 | `f600c8a4a0becb3985110a79d5ff46a027663dd0f06828b0a23fd48ef6262b4a` | buildbot aarch64 22/12/2026 |
 | `pcsx2_libretro.so.zip` | 3 880 481 | `4f5c7a4c90cef2bcdaed04c609b3832de0046aaeae4d408304d86016b63eec6b` | buildbot aarch64 22/12/2026 |
-| `azahar-aarch64-r1.tar.gz` | 10 380 104 | `d272ded2b4b768265b8fff61d3cfbf35851e6625bda3043abe354b645efee989` | `GIOCHI-SYSTEM/out/azahar/` (`scripts/azahar-build.sh`) |
+| `azahar-aarch64-r2.tar.gz` | 10 379 835 | `c3bd9c662bbb859dadf491c586338fb2b34f8d14d436bf6e28196751342813df` | `GIOCHI-SYSTEM/out/azahar/` (`scripts/azahar-build.sh`) |
 
 (Os dois zips do buildbot mudam de conteúdo todo dia — subir a cópia com o hash
-acima é o que fixa o que foi medido. O `r5` do RetroArch é obrigatório para o
+acima é o que fixa o que foi medido. O `r6` do RetroArch (ARMv8.0, §12.114) é obrigatório para o
 PCSX2: o r4 recusa o contexto `OPENGLES_VERSION` 3.1 que o LRPS2 pede e o core
 cai no renderizador de software; e é ele que traz `video_context_driver = ""` no
 cfg do sistema.)
 
-### 2. Atualizar o RetroArch no catálogo para o r5
+### 2. Atualizar o RetroArch no catálogo para o r6
 
 Hoje `emuladores.json` aponta para `retroarch-1.22.2-aarch64-r4.tar.gz` com
-`versao: "1.22.2"`. Trocar `arquivo`/`url` para o `r5`, `versao` para
-`"1.22.2-r5"` (ou equivalente) e o `sha256`/`tamanho_bytes` para os de cima.
+`versao: "1.22.2"`. Trocar `arquivo`/`url` para o `r6`, `versao` para
+`"1.22.2-r6"` (ou equivalente) e o `sha256`/`tamanho_bytes` para os de cima.
+(As revisões ARMv8.0 dos demais pacotes — ppsspp r3, n64 r2, flycast r2, azahar
+r2, freej2me r3 — estão em `APP-emuladores-armv8.md`, issue `GIOCHI-APP#17`.)
 Sem isso, `pcsx2` e `scummvm` instalam e não rodam como medido.
 
 ### 3. Quatro entradas novas no `emuladores.json`
@@ -62,10 +64,10 @@ Sem isso, `pcsx2` e `scummvm` instalam e não rodam como medido.
 {
   "id": "dc",
   "titulo": "Dreamcast (Flycast GLES3)",
-  "versao": "r1",
+  "versao": "r2",
   "licenca": "GPL-2.0",
-  "url": "https://github.com/xtrempkch-droid/GIOCHI-APP/releases/download/emuladores-1/flycast-gles-aarch64-r1.tar.gz",
-  "arquivo": "flycast-gles-aarch64-r1.tar.gz",
+  "url": "https://github.com/xtrempkch-droid/GIOCHI-APP/releases/download/emuladores-1/flycast-gles-aarch64-r2.tar.gz",
+  "arquivo": "flycast-gles-aarch64-r2.tar.gz",
   "formato": "tar",
   "extrair_em": "",
   "instalador": "",
@@ -89,7 +91,7 @@ Sem isso, `pcsx2` e `scummvm` instalam e não rodam como medido.
   "marcador": "retroarch/cores/scummvm_libretro.so",
   "status": "giochi-scummvm --status",
   "depende": ["retroarch"],
-  "aviso": "GPL-3.0-or-later: core de terceiro (150 MB); precisa do RetroArch r5"
+  "aviso": "GPL-3.0-or-later: core de terceiro (150 MB); precisa do RetroArch r6"
 },
 {
   "id": "ps2",
@@ -105,15 +107,15 @@ Sem isso, `pcsx2` e `scummvm` instalam e não rodam como medido.
   "marcador": "retroarch/cores/pcsx2_libretro.so",
   "status": "giochi-ps2 --status",
   "depende": ["retroarch"],
-  "aviso": "GPL-3.0-or-later: exige BIOS do PS2 (conteúdo da Sony, fornecida pelo usuário) e RetroArch r5"
+  "aviso": "GPL-3.0-or-later: exige BIOS do PS2 (conteúdo da Sony, fornecida pelo usuário) e RetroArch r6"
 },
 {
   "id": "3ds",
   "titulo": "Nintendo 3DS (Azahar, software)",
-  "versao": "2128.0-alpha1-r1",
+  "versao": "2128.0-alpha1-r2",
   "licenca": "GPL-3.0",
-  "url": "https://github.com/xtrempkch-droid/GIOCHI-APP/releases/download/emuladores-1/azahar-aarch64-r1.tar.gz",
-  "arquivo": "azahar-aarch64-r1.tar.gz",
+  "url": "https://github.com/xtrempkch-droid/GIOCHI-APP/releases/download/emuladores-1/azahar-aarch64-r2.tar.gz",
+  "arquivo": "azahar-aarch64-r2.tar.gz",
   "formato": "tar",
   "extrair_em": "",
   "instalador": "",

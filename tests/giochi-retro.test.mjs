@@ -620,7 +620,7 @@ test("--instalar-core recusa os cores que esta imagem NÃO consegue rodar, e diz
       ["cemu", /Vulkan ou OpenGL 4\.5/],
       ["citra", /OpenGL de desktop 4\.3|3DS/],
       ["azahar", /GLES 3\.2|3DS/],
-      ["freej2me", /404|freej2me-aarch64-r1/],
+      ["freej2me", /404|freej2me-aarch64-r3/],
     ];
     for (const [nome, motivo] of casos) {
       const r = b.rodar(["--instalar-core", nome]);
@@ -650,22 +650,22 @@ test("--instalar-core extrai um .tar.gz local, confere sha256 e recusa hash troc
     mkdirSync(path.join(pkg, "retroarch/cores"), { recursive: true });
     writeFileSync(path.join(pkg, "retroarch/cores/flycast_gles_libretro.so"), elf);
 
-    const tgz = path.join(b.raiz, "flycast-gles-aarch64-r1.tar.gz");
+    const tgz = path.join(b.raiz, "flycast-gles-aarch64-r2.tar.gz");
     const tar = spawnSync("tar", ["czf", tgz, "-C", pkg, "retroarch"], { encoding: "utf8" });
     assert.equal(tar.status, 0, tar.stderr);
 
     const sha = createHash("sha256").update(readFileSync(tgz)).digest("hex");
-    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r1.tar.gz\n`);
+    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r2.tar.gz\n`);
 
     // hash trocado: recusa antes de extrair
-    writeFileSync(`${tgz}.sha256`, `${"0".repeat(64)}  flycast-gles-aarch64-r1.tar.gz\n`);
+    writeFileSync(`${tgz}.sha256`, `${"0".repeat(64)}  flycast-gles-aarch64-r2.tar.gz\n`);
     const rErr = b.rodarComUser(["--instalar-core", tgz], b.raiz);
     assert.equal(rErr.status, 1);
     assert.match(rErr.stderr, /sha256 NÃO confere/);
     assert.ok(!existsSync(path.join(b.raiz, "retroarch/cores/flycast_gles_libretro.so")));
 
     // hash certo: extrai em GIOCHI_USER_DIR (o /user do teste)
-    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r1.tar.gz\n`);
+    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r2.tar.gz\n`);
     const rOk = b.rodarComUser(["--instalar-core", tgz], b.raiz);
     assert.equal(rOk.status, 0, rOk.stderr + rOk.stdout);
     assert.match(rOk.stdout, /sha256 confere/);

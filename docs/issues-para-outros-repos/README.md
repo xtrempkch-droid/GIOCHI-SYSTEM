@@ -43,6 +43,7 @@ porque é o que se usa para responder lá.
 | `GIOCHI-APP` | A rotação passou a ser feita pelo SDL2: a guarda que impede o app de girar duas vezes | [`APP-rotacao-no-toolkit.md`](APP-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
 | `GIOCHI-GAMES` | A rotação passou a ser feita pelo SDL2: os jogos não devem girar, e o aviso da engine virou mentira | [`GAMES-rotacao-no-toolkit.md`](GAMES-rotacao-no-toolkit.md) | aberta em 06/12/2026 |
 | `GIOCHI-APP` | Emuladores novos (Flycast, ScummVM, PS2, 3DS/Azahar): catálogo, release e RetroArch r5 | [`APP-emuladores-novos.md`](APP-emuladores-novos.md) | **`#14` aberta** — 22/12/2026 (corpo e título atualizados com o Azahar), corpo versionado aqui |
+| `GIOCHI-APP` | Emuladores no R35S (Cortex-A35, ARMv8.0): pacotes refeitos com o toolchain ARMv8.0 e o catálogo precisa das revisões novas | [`APP-emuladores-armv8.md`](APP-emuladores-armv8.md) | **`#17` aberta** — 30/12/2026 |
 
 | `GIOCHI-APP` | Compat X11/Wayland: o empacotador `.giochi` insere o wrapper `giochi-compat` | [`APP-compat-x11-wayland.md`](APP-compat-x11-wayland.md) | **`#15` aberta** — 26/12/2026, corpo conferido (3802 B, zero HTML) |
 | `GIOCHI-OS` | Pilha gráfica em dois níveis: o build estável continua na busca do Giochi os, o ALFA tem workflow próprio — e o `build-info` diz qual é qual | [`OS-imagens-alfa-e-build.md`](OS-imagens-alfa-e-build.md) | **`#7` aberta** — 27/12/2026, corpo conferido (5574 B, zero HTML) |

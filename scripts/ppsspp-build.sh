@@ -350,6 +350,7 @@ bash /repo/scripts/ppsspp-deps.sh --work "/cache/work/$1/build" --out /repo/out/
             -e PP_VERSION="$PP_VERSION" -e PP_SOURCE_SHA256="$PP_SOURCE_SHA256" \
             -e PP_URL="$PP_URL" -e DEVICE="$DEVICE" \
             -e PP_CMAKE_OPTS_STR="$PP_CMAKE_OPTS_STR" \
+            -e PP_BUILD="/repo/out/ppsspp/build-$DEVICE-$PP_VERSION" \
             "$IMAGE" bash -lc '
 set -euo pipefail
 W=/cache/work/$DEVICE/build
@@ -512,6 +513,18 @@ if [ -n "$SUSPEITAS" ]; then
     exit 1
 fi
 
+# ── ARMv8.0: sem instrução LSE/RCpc fora de IFUNC ─────────────────────────
+# O toolchain do X55 (Cortex-A55, ARMv8.1) gera `ldapr`/`swpal`; o R35S
+# (Cortex-A35, ARMv8.0) morre com SIGILL. O r2 tinha 2803 instruções dessas no
+# PPSSPPSDL e 11 no libSDL3 (medido em 29/12/2026) — o r3 sai do toolchain de
+# ARMv8.0 e este gate reprova se alguma voltar (§12.114).
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$BIN" --host "$WORK/build/host" --rotulo "PPSSPPSDL" || exit 1
+for _so in "$SDL3_PREFIX/lib/libSDL3.so.0" "$SDL3_PREFIX/lib/libSDL3_ttf.so.0"; do
+    _real_so="$(readlink -f "$_so" 2>/dev/null || echo "$_so")"
+    [ -f "$_real_so" ] || continue
+    node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$_real_so" --host "$WORK/build/host" --rotulo "$(basename "$_real_so")" || exit 1
+done
+
 # ── empacotar para /user ───────────────────────────────────────────────────
 #
 # O tarball extrai em `ppsspp/`, então `tar xzf ... -C /user` produz o layout
@@ -534,7 +547,13 @@ fi
 # app) e o `controls.ini` ganhou a linha `Exit App`. O conteúdo mudou, então o
 # nome do pacote mudou junto — trocar o arquivo sob um hash já publicado é a
 # mesma classe do `buildroot.sha256` (§12.89).
-PP_PKG_REV="${GIOCHI_PPSSPP_PKG_REV:-r2}"
+# r3 (30/12/2026): o r2 foi construído com o toolchain do X55 (Cortex-A55,
+# ARMv8.1) e no R35S (Cortex-A35, ARMv8.0) morre com SIGILL: o libSDL3 embutido
+# tem `swpal` em SDL_LockSpinlock e o PPSSPPSDL tem 2803 instruções LSE/RCpc
+# (medido no R35S em 29/12/2026: `undefined instruction in
+# libSDL3.so.0[3d14c]`). O r3 é construído com o toolchain de ARMv8.0 (r35s) —
+# a base comum que roda nos dois SoCs — e o conteúdo mudou (§12.89).
+PP_PKG_REV="${GIOCHI_PPSSPP_PKG_REV:-r3}"
 PKG="$OUT/ppsspp-$PP_VERSION-aarch64"
 rm -rf "$PKG"
 mkdir -p "$PKG/ppsspp/bin" "$PKG/ppsspp/lib" "$PKG/ppsspp/assets" \

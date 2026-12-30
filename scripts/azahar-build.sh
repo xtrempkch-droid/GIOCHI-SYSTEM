@@ -51,7 +51,7 @@
 # ## O que este script NÃO faz
 #
 # Não põe nada na imagem: o Azahar é GPL-3.0 (§15). O pacote vai para
-# `out/azahar/azahar-aarch64-r1.tar.gz` e é instalado em `/user`.
+# `out/azahar/azahar-aarch64-r2.tar.gz` e é instalado em `/user`.
 
 set -euo pipefail
 
@@ -90,7 +90,11 @@ AZ_SRC_NAME="azahar-unified-source-${AZ_TAG}"
 # O diretório de build carrega o aparelho porque o CMake grava o caminho
 # ABSOLUTO do fonte no cache: um build do container não se retoma no host (§12.40).
 AZ_BUILD="$OUT/build-$DEVICE"
-PKG_REV="${GIOCHI_AZAHAR_PKG_REV:-r1}"
+# r2 (30/12/2026): o r1 foi construído com o toolchain do X55 (Cortex-A55,
+# ARMv8.1) e no R35S (Cortex-A35, ARMv8.0) o core tem 17725 instruções LSE/RCpc
+# no texto (medido em 29/12/2026) — SIGILL garantido. O r2 é construído com o
+# toolchain de ARMv8.0 (r35s), a base comum que roda nos dois SoCs (§12.89).
+PKG_REV="${GIOCHI_AZAHAR_PKG_REV:-r2}"
 
 SYSROOT="$WORK/build/host/aarch64-buildroot-linux-gnu/sysroot"
 TARGET="$WORK/build/target"
@@ -356,6 +360,14 @@ EMACH="$(dd if="$SO" bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n
 [ "$EMACH" = "b700" ] || {
     echo "ERRO: e_machine=$EMACH, esperado b700 (AARCH64)" >&2; exit 1; }
 echo "ABI:       ELF64 aarch64 (e_machine=b700)"
+
+# ── ARMv8.0: sem instrução LSE/RCpc fora de IFUNC ─────────────────────────
+# O toolchain do X55 (Cortex-A55, ARMv8.1) gera `casa`/`ldaddal`/`swpal`; o
+# R35S (Cortex-A35, ARMv8.0) morre com SIGILL. O r1 tinha 17725 instruções
+# dessas (medido em 29/12/2026) — o r2 sai do toolchain de ARMv8.0 e este gate
+# reprova se alguma voltar. O binário é stripado, então as IFUNC do libgcc
+# são reconhecidas pelo padrão de fallback (`cbz` do flag + `ret`, §12.114).
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$SO" --host "$WORK/build/host" --rotulo "$(basename "$SO")" || exit 1
 
 # ── empacotar ─────────────────────────────────────────────────────────────
 # Layout `retroarch/cores/` de propósito: `tar -C /user -xzf` põe o core onde o

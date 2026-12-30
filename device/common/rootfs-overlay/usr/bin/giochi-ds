@@ -124,9 +124,11 @@ melonds_use_fw_settings = "disabled"'
 # `--rodar` achava o arquivo existente, não reescrevia, e o jogo abria com
 # `touch_mode = "Mouse"` — num aparelho sem mouse e sem touchscreen.
 
-# `wc -c` e não `stat`: o applet está DESLIGADO nesta imagem, e um teste com
-# `stat` passa no host e reprova no aparelho (§12.90, medido em 05/12/2026).
-tamanho() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+# Tamanho por `ls -ln`, e **não** `wc -c`: o applet `stat` está DESLIGADO nesta
+# imagem (§12.90, medido em 05/12/2026), e `wc -c` lê o arquivo inteiro para
+# contar os bytes — 55 s num ISO de 1,8 GiB em exFAT (medido no R35S em
+# 30/12/2026). `ls -ln` usa `stat(2)` (campo 5 = tamanho) e responde em ~10 ms.
+tamanho() { ls -ln "$1" 2>/dev/null | awk 'NR==1 {print $5}'; }
 
 # O ELF é lido nos offsets certos: byte 4 é `EI_CLASS` (02 = 64 bits) e
 # `e_machine` fica no 18 (`b7 00` = AARCH64). Exigir `7f454c46b7` recusa o

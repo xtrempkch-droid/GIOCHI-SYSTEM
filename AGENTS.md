@@ -7320,7 +7320,7 @@ GPU.
 #### O que continua valendo do §12.90
 
 O core é **GPL-2.0-or-later**, como o PPSSPP: ele **não entra na imagem**. O
-pacote é `out/n64/parallel-n64-gles-aarch64-r1.tar.gz` (2,4 MB) e vai para
+pacote é `out/n64/parallel-n64-gles-aarch64-r2.tar.gz` (2,4 MB) e vai para
 `/user/retroarch/cores/`. `tests/n64-gles.test.mjs` (8 casos) reprova qualquer
 `BR2_PACKAGE_*` que tente trazê-lo pela porta dos fundos.
 
@@ -13195,7 +13195,7 @@ GitHub responde 301) tem o caminho GLES, mas o bloco `platform=arm64` só passa
 acrescenta `-DHAVE_OPENGLES3`; `scripts/flycast-gles-build.sh` compila com
 `platform=arm64 ARCH=aarch64 CC/AS/AR/STRIP` do toolchain (`AS=$CC` porque
 `CC_AS := ${AS}` e o `as` do host é x86_64) e empacota
-`out/flycast/flycast-gles-aarch64-r1.tar.gz` (2,7 MB; core
+`out/flycast/flycast-gles-aarch64-r2.tar.gz` (2,7 MB; core
 `flycast_gles_libretro.so`, 33,5 MB).
 
 O gate do artefato pergunta pela consequência: no build ES2 os três símbolos
@@ -13282,7 +13282,7 @@ depende do repo deles (§2-A): o pedido abriu como
 [`GIOCHI-APP#14`](https://github.com/xtrempkch-droid/GIOCHI-APP/issues/14) em
 22/12/2026, corpo versionado em
 [`docs/issues-para-outros-repos/APP-emuladores-novos.md`](docs/issues-para-outros-repos/APP-emuladores-novos.md),
-com os nomes (`flycast-gles-aarch64-r1.tar.gz`, `scummvm_libretro.so.zip`,
+com os nomes (`flycast-gles-aarch64-r2.tar.gz`, `scummvm_libretro.so.zip`,
 `pcsx2_libretro.so.zip`, `retroarch-1.22.2-aarch64-r5.tar.gz`) e os `sha256`
 medidos.
 
@@ -14481,3 +14481,155 @@ controle, o desempacotamento do JRE no primeiro uso (tempo e espaço),
 MIDlet/jogo real, R35S/X35H (painel paisagem) e o caminho `bundled_jre.c` em
 aarch64 (provado no x64). O `giochi-system` entrega o wrapper; core, jar e JRE
 são de terceiros em `/user` (GPL-3.0-or-later / OpenJDK GPL-2.0+CE).
+
+### 12.114 Os emuladores no R35S: o pacote do X55 morre em SIGILL no Cortex-A35 (30/12/2026)
+
+Primeira sessão de testes dos emuladores no **R35S** (imagem `main-9a78acd`,
+27/12/2026, `10.55.0.2`, DRM liberado com `/run/giochi/dev-free-console`).
+O `giochi-selftest` estava saudável (`PASS 49 · WARN 1 · FAIL 0 · SKIP 3`, o
+WARN de internet), mas **todo emulador que vem de pacote fechava com exit 132
+(SIGILL)**:
+
+```text
+retroarch[5144]: unhandled exception: undefined instruction in retroarch[56ab74,...]
+  → ldapr x1, [x20]   (spirv_cross, logo após "Using Slang shader backend")
+PPSSPPSDL         → undefined instruction in libSDL3.so.0[3d14c] (swpa em SDL_LockSpinlock)
+parallel_n64      → undefined instruction no core (rc 132)
+flycast           → travava no handler de SIGSEGV do dynarec ("was not in a vram") e morria em 133
+```
+
+**Causa medida:** os binários foram construídos com o toolchain do **X55**
+(`--with-cpu=cortex-a55`, ARMv8.1), que emite instruções LSE/RCpc (`ldapr`,
+`ldaddal`, `swpal`, `casal`, `ldclr*`, `ldset*`…) que o **Cortex-A35 (RK3326,
+ARMv8.0)** não implementa. Contagem nos binários antigos: RetroArch r5 **34**,
+PPSSPPSDL **2803**, libSDL3 **11**, N64 **117**, Azahar **17725**, Flycast
+**345**, FreeJ2ME **0**. Verificação:
+
+```sh
+OD=~/.cache/giochi-system/work/r35s/build/host/bin/aarch64-buildroot-linux-gnu-objdump
+$OD -d <bin> | grep -cE '^\s*[0-9a-f]+:\s+[0-9a-f]+ \s+(ldapr|ldapur|ldadd\w*|ldclr\w*|ldeor\w*|ldset\w*|swp\w*|stadd\w*|cas\w*)'
+```
+
+**Correção:** reconstruir cada pacote com o toolchain de **ARMv8.0** (r35s) — a
+base comum que roda nos dois SoCs (A35 e A55). As únicas instruções ARMv8.1 que
+sobram (2–18 por binário) são as IFUNC `__aarch64_*` do libgcc/glibc, escolhidas
+em runtime por HWCAP (seguras no A35). Pacotes e revisões novas:
+
+| Pacote | Rev | Tamanho | sha256 |
+| --- | --- | ---: | --- |
+| `retroarch-1.22.2-aarch64-r6.tar.gz` | r5→r6 | 6 470 238 | `7e76d462…02c73` |
+| `ppsspp-2.0.1-aarch64-r3.tar.gz` | r2→r3 | 22 789 678 | `77dcc3a2…15da0` |
+| `parallel-n64-gles-aarch64-r2.tar.gz` | r1→r2 | 2 423 000 | `edc19473…2b67a` |
+| `flycast-gles-aarch64-r2.tar.gz` | r1→r2 | 2 702 797 | `01664549…e477f` |
+| `azahar-aarch64-r2.tar.gz` | r1→r2 | 10 379 835 | `c3bd9c66…813df` |
+| `freej2me-aarch64-r3.tar.gz` | r1→r3 | 45 960 674 | `7faf8e28…8d94f2` |
+
+Medido no R35S (30/12/2026, capturas `drm-capture` + `captura-analisar.py`):
+
+| Emulador | Jogo | Resultado |
+| --- | --- | --- |
+| RetroArch r6 (`glcore`) | NES Contra, GBA Minish Cap, MD UMK3, NDS NSMB (melonDS) | abrem e animam; NDS 256x384 · 59,9 fps |
+| PPSSPP 2.0.1 r3 | Monster Hunter Portable 3rd (ISO 1,8 GB) | `SDL video driver: kmsdrm`, SDL 3.4.22, 16:9 em 640x480, **75,3%** dos pixels mudaram |
+| parallel-n64 r2 | Super Mario 64 | `FPS 60.02`, 26,9% animado |
+| Flycast GLES3 r2 | Crazy Taxi 2 (reios) | `FPS 59.94`, tela cheia, 0,67% animado, sem SIGSEGV |
+| Azahar r2 (software) | 3DShell.3dsx | `Geometry 400x480`, desenha (imagem estática sem input; 0,00%) |
+| FreeJ2ME r3 | `TestMidlet.jar` (MIDlet mínimo) | `SET_GEOMETRY 240x320`, animou 2,34%, 52 s até o timeout (rc 143) |
+
+O catálogo do `GIOCHI-APP` aponta para as revisões antigas — aberta a issue
+`GIOCHI-APP#17` (corpo em `docs/issues-para-outros-repos/APP-emuladores-armv8.md`)
+com os nomes/sha256 para atualizar `emuladores.json` e a release.
+
+#### 12.114-A `wc -c` lê o arquivo inteiro — 55 s num ISO de 1,8 GB em exFAT
+
+`giochi-psp --jogos` ficou pendurado (>30 s) no R35S: `_tam_bytes()` usava
+`wc -c`, e em exFAT isso **lê o arquivo inteiro**; o ISO do MHP3rd (1,8 GB) levou
+**55 s**. O applet `stat` está desligado nesta imagem (`stat: not found`,
+§12.90). Trocado em `giochi-psp`, `giochi-ds`, `giochi-retro` e
+`core-libretro.sh` por `ls -ln "$1" 2>/dev/null | awk 'NR==1 {print $5}'` (campo
+5 = `st_size`, ~10 ms, funciona com espaço no nome). Teste
+`tests/tamanho-arquivo.test.mjs` (4 casos) prende os quatro pontos e executa a
+linha real contra um arquivo com espaço no nome.
+
+#### 12.114-B exFAT não tem symlink: o `tar` do busybox aborta no JRE do FreeJ2ME
+
+O `freej2me_system/jre.tar.gz` do pacote r1 tem 148 symlinks/hardlinks (Temurin).
+No R35S (`/user` exFAT), o `tar` do busybox aborta no primeiro symlink
+(`can't create symlink 'jdk-…/legal/jdk.unsupported/LICENSE' to
+'../java.base/LICENSE'`), o core diz `Could not unpack ... (is tar available?)`
+e o J2ME não abre. `--dereference` sozinho **não** resolve (falhou depois em
+`can't create hardlink`): o build repacota com
+`tar --dereference --hard-dereference` (determinístico) e um gate conta entradas
+`l`/`h` (tem de ser zero). Pacote r2 (29/12) — e r3 (30/12) já o traz.
+
+#### 12.114-C AWT sem fontconfig: o FreeJ2ME morre em "Fontconfig head is null"
+
+Com o JRE repacotado, o MIDlet carrega e o AWT do FreeJ2ME (`drawString`) morre:
+`java.lang.RuntimeException: Fontconfig head is null, check your fonts or fonts
+configuration` → NPE no `MIDletLoader` → segfault do core (rc 139). O Temurin
+aarch64 **não traz libfontconfig**, e a imagem **não tem `/etc/fonts`** (medido
+no R35S). O JDK cai no caminho (2) quando `libfontconfig.so.1` falta: o arquivo
+`$JAVA_HOME/lib/fontconfig.properties`. O build copia
+`patches/j2me/fontconfig.properties` (DejaVu de `/usr/share/fonts/dejavu`, que a
+imagem já tem; `sequence.allfonts=latin-1`; 5 fontes lógicas × 4 estilos) para
+`lib/` do JRE extraído; gate no artefato. Pacote r3. No armazenamento `jre.tar.gz`
+tem 46 583 734 B (sha256 `66906825…`); o MIDlet mínimo abriu em 240x320 e animou.
+
+#### 12.114-D `.jar` Java SE de desktop não é MIDlet — o wrapper recusa pelo manifesto
+
+O `ShatteredPD-v4.0.4-Java.jar` do pack de teste é um app **Java SE de desktop**
+(`Main-Class: …desktop.DesktopLauncher`, sem `MIDlet-1`/`MicroEdition-Profile`):
+no FreeJ2ME o `MIDletLoader` lança `NullPointerException` (`this.suitename is
+null`) e o core segfaulta (rc 139). O `giochi-j2me` (`antes_rodar`) lê o
+`META-INF/MANIFEST.MF` com `unzip -p` (desdobrando continuações de 72 colunas) e,
+se o manifesto existe e não tem `MIDlet-N`/`MicroEdition-Profile`, recusa com a
+consequência escrita antes de chamar o RetroArch. Sem `unzip` ou sem manifesto
+legível **não opina** (recusar por ferramenta ausente seria o falso negativo do
+§12.34). Teste em `tests/giochi-j2me.test.mjs`.
+
+#### 12.114-E O pack de teste e o layout de ROMs
+
+- As ROMs do pack estavam em `/user/games/roms/<console>/` (não padrão); o
+  launcher e os wrappers leem `/user/roms/<console>/` (nes, gba, megadrive,
+  n64, ds, dc, 3ds, j2me) — movidas para lá, e verificadas com `giochi-dc
+  --jogos`, `giochi-ds --jogos`, `giochi-j2me --jogos`, `giochi-3ds --jogos`.
+- `Crazy Taxi 2.zip` é **7z**, não zip (`unzip` falha). Extraído com o
+  `7zzs.aarch64` do PortMaster (`x`, `-o`) para `/user/roms/dc/Crazy Taxi 2 (USA)/`.
+- O `giochi-psp` lê `/user/ppsspp/jogos`; o `Dante's Inferno (USA).iso` que está
+  lá é ISO de **PS2**, não PSP (o PSP do pack é o Monster Hunter Portable 3rd).
+
+**O que NÃO foi medido:** fps do Azahar no R35S (só o 3DShell 2D, imagem estática
+sem input), fps do PPSSPP/N64/Flycast (só animação percentual entre capturas),
+um jogo MIDlet real, áudio/controle do J2ME, e nada no X55/X35H com os pacotes
+novos (o r6/r3/r2 são ARMv8.0 e devem rodar nos dois, mas não foram observados lá).
+
+#### 12.114-F O gate de ARMv8.0 nos scripts, e dois defeitos do caminho de build
+
+O defeito do §12.114 passou a ter gate: `scripts/lib/verifica-lse.mjs` lê o
+desassembly (`objdump -d`, com o toolchain do `work/<device>/build/host`) e
+reprova instrução LSE/RCpc (`ldapr`, `ldaddal`, `swpal`, `casal`, …) fora das
+IFUNC `__aarch64_*` do libgcc/glibc (as escolhidas por HWCAP; seguras no A35).
+Em binário stripado (o Azahar é), a IFUNC é reconhecida pelo padrão de fallback
+`adrp`+`ldrb`+`cbz`→`ret` do libgcc. Os **sete** scripts de build de emulador o
+chamam (`retroarch-build.sh`, `ppsspp-deps.sh`, `ppsspp-build.sh`,
+`parallel-n64-gles-build.sh`, `flycast-gles-build.sh`, `azahar-build.sh`,
+`j2me-build.sh`), depois do ABI e antes de empacotar. Medido nos binários do
+r35s: todos passam (`ok … ARMv8.0 sem LSE`); no `libSDL3` do X55 antigo reprova
+com as 11 instruções e a consequência. `tests/verifica-lse.test.mjs` (5 casos)
+prende os sete pontos, a execução com ferramentas falsas (fora de IFUNC reprova,
+`__aarch64_*` passa, padrão de fallback passa) e a ausência de dependência npm.
+
+Dois defeitos encontrados ao reconstruir os pacotes para o r35s:
+
+1. **`ppsspp-build.sh` no container: `PP_BUILD: unbound variable`.** O
+   `docker run` do CMake usava `$PP_BUILD` dentro de um heredoc de aspas simples
+   sem `-e PP_BUILD=…`; o `--local` funcionava e só o caminho container morria
+   em 0 s. Corrigido passando `-e PP_BUILD="/repo/out/ppsspp/build-$DEVICE-$PP_VERSION"`.
+   Teste em `tests/ppsspp.test.mjs` (30 casos).
+2. **`core-libretro.sh` ignorava `--instalar <arquivo.tar.gz>` quando o core já
+   existia.** Instalar o azahar r2 sobre o r1 respondia "core já instalado" e
+   não extraía o pacote novo (`if e_elf_aarch64 "$CORE"` antes da extração).
+   Agora pacote explícito (`_arg` não vazio) sempre extrai — é o caminho de
+   atualização; sem argumento o "já instalado" continua (o pacote próprio só
+   instala o que falta, e o `giochi-j2me` tem `pacote_incompleto` para forçar
+   a reextração quando falta jar/JRE). Teste em
+   `tests/emuladores-libretro.test.mjs` (18 casos).

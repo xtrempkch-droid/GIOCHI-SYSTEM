@@ -275,6 +275,14 @@ if [ -n "$SUSPEITAS" ]; then
     exit 1
 fi
 
+# ── ARMv8.0: sem instrução LSE/RCpc fora de IFUNC ──────────────────────────
+#
+# O toolchain do X55 é Cortex-A55 (ARMv8.1) e gera `ldapr`/`ldaddal`/`swpal`;
+# o R35S é Cortex-A35 (ARMv8.0) e morre com SIGILL (exit 132). O binário da
+# base comum tem de sair do toolchain de ARMv8.0 — o `verifica-lse.mjs` lê o
+# desassembly e reprova instrução LSE fora das IFUNC `__aarch64_*` (§12.114).
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$BIN" --host "$WORK/build/host" --rotulo "retroarch" || exit 1
+
 # ── empacotar para /user ───────────────────────────────────────────────────
 #
 # O tarball extrai em `retroarch/`, então `tar xzf ... -C /user` produz o

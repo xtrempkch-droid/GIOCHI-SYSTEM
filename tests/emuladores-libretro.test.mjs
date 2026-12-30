@@ -303,7 +303,7 @@ test("--instalar do giochi-dc sem argumento aponta o pacote GLES3 e não baixa o
     const r = b.rodar(DC, ["--instalar"]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /não vem do buildbot/);
-    assert.match(r.stderr, /flycast-gles-aarch64-r1\.tar\.gz/);
+    assert.match(r.stderr, /flycast-gles-aarch64-r2\.tar\.gz/);
     assert.match(r.stderr, /giochi-dc --instalar <arquivo\.tar\.gz>/);
     assert.ok(!existsSync(path.join(b.ra, "cores/flycast_gles_libretro.so")));
   } finally {
@@ -357,11 +357,11 @@ test("--instalar do giochi-dc extrai o pacote GLES3 local e confere o sha256", (
     const pkg = path.join(b.raiz, "pkg");
     mkdirSync(path.join(pkg, "retroarch/cores"), { recursive: true });
     writeFileSync(path.join(pkg, "retroarch/cores/flycast_gles_libretro.so"), elfAarch64());
-    const tgz = path.join(b.raiz, "flycast-gles-aarch64-r1.tar.gz");
+    const tgz = path.join(b.raiz, "flycast-gles-aarch64-r2.tar.gz");
     const t = spawnSync("tar", ["czf", tgz, "-C", pkg, "retroarch"], { encoding: "utf8" });
     assert.equal(t.status, 0, t.stderr);
     const sha = createHash("sha256").update(readFileSync(tgz)).digest("hex");
-    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r1.tar.gz\n`);
+    writeFileSync(`${tgz}.sha256`, `${sha}  flycast-gles-aarch64-r2.tar.gz\n`);
 
     const r = b.rodar(DC, ["--instalar", tgz]);
     assert.equal(r.status, 0, r.stderr + r.stdout);
@@ -373,7 +373,7 @@ test("--instalar do giochi-dc extrai o pacote GLES3 local e confere o sha256", (
     // hash trocado: recusa antes de extrair
     const b2 = bancada({ comCore: false });
     try {
-      writeFileSync(`${tgz}.sha256`, `${"0".repeat(64)}  flycast-gles-aarch64-r1.tar.gz\n`);
+      writeFileSync(`${tgz}.sha256`, `${"0".repeat(64)}  flycast-gles-aarch64-r2.tar.gz\n`);
       const rErr = b2.rodar(DC, ["--instalar", tgz]);
       assert.equal(rErr.status, 1);
       assert.match(rErr.stderr, /sha256 NÃO confere/);
@@ -439,8 +439,50 @@ test("--instalar do giochi-3ds sem argumento aponta o pacote do Azahar e não ba
     const r = b.rodar(TDS, ["--instalar"]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /não vem do buildbot/);
-    assert.match(r.stderr, /azahar-aarch64-r1\.tar\.gz/);
+    assert.match(r.stderr, /azahar-aarch64-r2\.tar\.gz/);
     assert.ok(!existsSync(path.join(b.ra, "cores/azahar_libretro.so")));
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar com pacote explícito SUBSTITUI o core existente (atualização r1 → r2)", () => {
+  // Medido em 30/12/2026 instalando o azahar r2 no R35S: o core r1 já estava
+  // como ELF64 aarch64, o `instalar()` respondia "core já instalado" e pulava a
+  // extração do arquivo que o usuário passou — a atualização de pacote era
+  // silenciosamente ignorada. Com argumento explícito, o arquivo é a intenção.
+  const b = bancada({ comCore: true });
+  try {
+    const core = path.join(b.ra, "cores/azahar_libretro.so");
+    writeFileSync(core, elfAarch64());
+
+    const novo = elfAarch64();
+    novo[60] = 0x99;
+    const pkg = path.join(b.raiz, "pkg-r2");
+    mkdirSync(path.join(pkg, "retroarch/cores"), { recursive: true });
+    writeFileSync(path.join(pkg, "retroarch/cores/azahar_libretro.so"), novo);
+    const tgz = path.join(b.raiz, "azahar-aarch64-r2.tar.gz");
+    const t = spawnSync("tar", ["czf", tgz, "-C", pkg, "retroarch"], { encoding: "utf8" });
+    assert.equal(t.status, 0, t.stderr);
+    const sha = createHash("sha256").update(readFileSync(tgz)).digest("hex");
+    writeFileSync(`${tgz}.sha256`, `${sha}  azahar-aarch64-r2.tar.gz\n`);
+
+    const r = b.rodar(TDS, ["--instalar", tgz]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.doesNotMatch(r.stdout, /core já instalado/, "com pacote explícito não pode pular a extração");
+    assert.match(r.stdout, /core instalado/);
+    assert.equal(readFileSync(core)[60], 0x99, "o core instalado tem de ser o do pacote novo");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--instalar sem argumento com core presente continua rápido: 'core já instalado'", () => {
+  const b = bancada({ comCore: true });
+  try {
+    const r = b.rodar(TDS, ["--instalar"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /core já instalado/);
   } finally {
     b.limpar();
   }

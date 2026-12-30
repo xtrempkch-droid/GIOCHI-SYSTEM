@@ -5,7 +5,7 @@
 # giochi-system:help:begin
 # Uso:
 #   giochi-j2me --status               # core, app Java, runtime e opções
-#   giochi-j2me --instalar [pacote]    # freej2me-aarch64-r1.tar.gz (core + jar + JRE)
+#   giochi-j2me --instalar [pacote]    # freej2me-aarch64-r3.tar.gz (core + jar + JRE)
 #   giochi-j2me --jogos                # .jar e .jad em /user/games (e /user/roms/j2me)
 #   giochi-j2me --rodar <jogo|numero>  # abre .jar ou .jad (o .jad aponta o .jar)
 #   giochi-j2me --tela <WxH>           # resolução virtual (ex.: 240x320, 176x208)
@@ -79,7 +79,7 @@ EMU_CMD="giochi-j2me"
 EMU_TITULO="Java ME / J2ME (core FreeJ2ME sobre o RetroArch)"
 EMU_CORE="freej2me_libretro.so"
 EMU_ORIGEM="pacote"
-EMU_PACOTE="freej2me-aarch64-r1.tar.gz"
+EMU_PACOTE="freej2me-aarch64-r3.tar.gz"
 EMU_JOGOS_DIRS="/user/games /user/roms/j2me /user/j2me"
 
 # A biblioteca compartilhada mora em /usr/lib/giochi no aparelho. No repositório
@@ -282,12 +282,42 @@ pos_instalar() {
     return 0
 }
 
+# Um .jar de Java SE (desktop) não é MIDlet: o FreeJ2ME lê MIDlet-Name/MIDlet-1
+# do manifesto (MIDletLoader) e o core crasha (NullPointerException + segfault
+# no R35S em 30/12/2026 com o ShatteredPD desktop). Quando o unzip existe e o
+# manifesto pode ser lido, recuse com a consequência escrita; se não dá para
+# ler (sem unzip, zip inválido, sem manifesto), NÃO opine — o core dirá o que
+# puder (a recusa por ferramenta ausente seria o falso negativo do §12.34).
+eh_midlet() {
+    _jar="$1"
+    command -v unzip >/dev/null 2>&1 || return 0
+    # Manifest desdobra linhas longas com continuação de 1 espaço (Main-Class
+    # quebrado em 72 colunas: sem desdobrar, a mensagem truncava o nome).
+    _mf="$(unzip -p "$_jar" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' | awk '
+        { if (substr($0, 1, 1) == " ") { linha = linha substr($0, 2) }
+          else { if (linha != "") print linha; linha = $0 } }
+        END { if (linha != "") print linha }')" || true
+    [ -n "$_mf" ] || return 0
+    if printf '%s\n' "$_mf" \
+        | grep -qE '^(MIDlet-[0-9]+|MicroEdition-(Profile|Configuration))[[:space:]]*:'; then
+        return 0
+    fi
+    _main="$(printf '%s\n' "$_mf" | sed -n 's/^Main-Class[[:space:]]*:[[:space:]]*//p' | head -n 1)"
+    if [ -n "$_main" ]; then
+        aviso "$_jar NÃO é um MIDlet (Java ME): é um app Java SE de desktop (Main-Class: $_main)."
+        aviso "  o FreeJ2ME só roda MIDlets de celular; um .jar Java SE (desktop) não abre."
+    else
+        aviso "$_jar não parece um MIDlet: o manifesto não tem MIDlet-1 nem MicroEdition-Profile."
+    fi
+    return 1
+}
+
 antes_rodar() {
     valores_actuais
     escrever_opt "$OPT" "$_R" "$_F" "$_P" "$_S" "$_T" || return 1
     if [ ! -f "$APP_JAR" ]; then
         aviso "falta o freej2me-lr.jar em $APP_JAR"
-        aviso "  rode: $EMU_CMD --instalar <freej2me-aarch64-r1.tar.gz>"
+        aviso "  rode: $EMU_CMD --instalar <freej2me-aarch64-r3.tar.gz>"
         return 1
     fi
     if ! java_embutido && ! command -v java >/dev/null 2>&1; then
@@ -295,6 +325,7 @@ antes_rodar() {
         aviso "  o pacote do $EMU_CMD traz o JRE embutido — rode: $EMU_CMD --instalar <pacote>"
         return 1
     fi
+    eh_midlet "$1" || return 1
     return 0
 }
 

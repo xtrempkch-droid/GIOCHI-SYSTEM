@@ -362,6 +362,13 @@ EMACH="$(dd if="$SO" bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n
     echo "ERRO: e_machine=$EMACH, esperado b700 (AARCH64)" >&2; exit 1; }
 echo "ABI:       ELF64 aarch64 (e_machine=b700)"
 
+# ── ARMv8.0: sem instrução LSE/RCpc fora de IFUNC ─────────────────────────
+# O toolchain do X55 (Cortex-A55, ARMv8.1) gera `ldapr`/`swpal`; o R35S
+# (Cortex-A35, ARMv8.0) morre com SIGILL. O r1 tinha 345 instruções dessas
+# (medido em 29/12/2026) — o r2 sai do toolchain de ARMv8.0 e este gate
+# reprova se alguma voltar (§12.114).
+node "$REPO_ROOT/scripts/lib/verifica-lse.mjs" "$SO" --host "$WORK/build/host" --rotulo "$(basename "$SO")" || exit 1
+
 # ── empacotar ─────────────────────────────────────────────────────────────
 # O layout é `retroarch/cores/…` de propósito: extraído em `/user`, o core cai
 # onde o RetroArch procura (`libretro_directory=/user/retroarch/cores`), sem uma
@@ -397,7 +404,7 @@ Crazy Taxi 2 (GDI). Com BIOS, ponha os arquivos em
   /user/retroarch/.config/retroarch/system/dc/   (dc_boot.bin, dc_flash.bin)
 
 Instalar (o pacote já traz retroarch/cores/, então extrair em /user basta):
-  tar -C /user -xzf flycast-gles-aarch64-r1.tar.gz
+  tar -C /user -xzf flycast-gles-aarch64-r2.tar.gz
 ou copiar o .so para /user/retroarch/cores/.
 
 Jogos: .gdi (com os tracks .bin ao lado), .cue, .chd, .cdi ou .m3u em /user/games.
@@ -408,7 +415,12 @@ LEIAME
 # execução muda o sha256 do pacote sem mudar o conteúdo, e o hash publicado
 # (catálogo da loja, issue) deixa de casar com o arquivo no dia seguinte. É a
 # lição do `buildroot.sha256` aplicada ao próprio artefato.
-TAR="$OUT/flycast-gles-aarch64-r1.tar.gz"
+# r2 (30/12/2026): o r1 foi construido com o toolchain do X55 (Cortex-A55,
+# ARMv8.1) e no R35S (Cortex-A35, ARMv8.0) morre com SIGILL nas instrucoes
+# LSE/RCpc (medido em 29/12/2026). O r2 usa o toolchain de ARMv8.0 (r35s),
+# base comum que roda nos dois SoCs; o conteudo mudou (§12.89).
+PKG_REV="${GIOCHI_FLYCAST_PKG_REV:-r2}"
+TAR="$OUT/flycast-gles-aarch64-$PKG_REV.tar.gz"
 tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
     -cf - -C "$PKG_DIR" . | gzip -n >"$TAR"
 ( cd "$OUT" && sha256sum "$(basename "$TAR")" > "$(basename "$TAR").sha256" )

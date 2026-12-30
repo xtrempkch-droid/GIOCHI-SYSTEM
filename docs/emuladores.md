@@ -56,8 +56,9 @@ caminho GLES3, mas o bloco `platform=arm64` só passa
 - `patches/flycast/0001-gles3-no-arm64.patch` — acrescenta
   `CORE_DEFINES += -DHAVE_OPENGLES3` ao bloco `arm64`;
 - `scripts/flycast-gles-build.sh` — compila (commit `af8f31fb…` + sha256
-  `b0dfc2e4…`) e empacota `out/flycast/flycast-gles-aarch64-r1.tar.gz`
-  (**2,7 MB**, core **33,5 MB**, sha256 `ea6537ed…` (tar determinístico: recompilar dá o mesmo hash)).
+  `b0dfc2e4…`) e empacota `out/flycast/flycast-gles-aarch64-r2.tar.gz`
+  (**2,7 MB**, core **33,5 MB**; no r2 — construído para ARMv8.0, §1.8 — sha256
+  `0166454968689d12948e93fe44c75e9a7285476ce2ef085eba25a6e2aece477f`).
 
 O build GLES3 usa `platform=arm64 ARCH=aarch64`, `CC/AS/AR/STRIP` do toolchain
 (`AS=$CC`: o Makefile faz `CC_AS := ${AS}` e o `as` do host é x86_64 — sem isso
@@ -164,7 +165,7 @@ fonte tem — e o aparelho suporta — é o **renderizador de software**
 | Peça | O que faz |
 | --- | --- |
 | `scripts/azahar-build.sh` | baixa o `azahar-unified-source-2128.0-alpha1.tar.xz` (43,3 MB, sha256 `eb14904a…`; traz os submódulos), configura com `-DENABLE_LIBRETRO=ON -DENABLE_OPENGL=OFF -DENABLE_VULKAN=OFF -DENABLE_SOFTWARE_RENDERER=ON -DENABLE_LTO=OFF -DENABLE_TESTS=OFF`, compila o alvo `azahar_libretro` e empacota |
-| `out/azahar/azahar-aarch64-r1.tar.gz` | `retroarch/cores/azahar_libretro.so` + `.sha256` + `LEIA-ME.txt` (tar determinístico) |
+| `out/azahar/azahar-aarch64-r2.tar.gz` | `retroarch/cores/azahar_libretro.so` + `.sha256` + `LEIA-ME.txt` (tar determinístico) |
 | `giochi-3ds` | o wrapper: `--status`, `--instalar [pacote]`, `--jogos` (`.3ds/.cia/.cci/.app/.3dsx`), `--rodar <jogo\|numero>`, `--log` |
 
 O **gate das opções** lê o `CMakeCache.txt` e exige `ENABLE_SOFTWARE_RENDERER=ON`,
@@ -231,7 +232,7 @@ Diferente dos demais, o FreeJ2ME **não está no buildbot** (`freej2me_libretro.
 → 404 em 29/12/2026) e é **GPL-3.0-or-later**; além disso o core C precisa da
 metade Java (`freej2me-lr.jar`) e de um **JRE embutido** (`jre.tar.gz`, Temurin
 17 aarch64, 46,1 MB). Por isso há um pacote próprio
-(`out/j2me/freej2me-aarch64-r1.tar.gz`, gerado por `scripts/j2me-build.sh`),
+(`out/j2me/freej2me-aarch64-r3.tar.gz`, gerado por `scripts/j2me-build.sh`),
 um wrapper próprio (`giochi-j2me`) e um documento próprio:
 [`docs/j2me.md`](j2me.md).
 
@@ -248,11 +249,94 @@ O que foi medido no host (29/12/2026, JRE 17 x64):
   lê `MIDlet-Jar-URL` e passa o `.jar` resolvido ao RetroArch; URL remota é
   recusada.
 
-Nada disto rodou no aparelho ainda: fps, RAM do JVM, áudio, controle e o custo
-do desempacotamento do JRE (~136 MB) são as medições que faltam — a lista está
-em [`docs/j2me.md`](j2me.md) §7.
+Medido no R35S em 30/12/2026 com o pacote **r3** (JRE repacotado sem
+symlink/hardlink + `lib/fontconfig.properties`, §1.8 e `docs/j2me.md` §7): o
+MIDlet mínimo (`TestMidlet.jar`) abre, desenha em 240x320 e anima (2,34% dos
+pixels mudaram entre duas capturas). O `.jar` Java SE de desktop do pack
+(ShatteredPD) é **recusado** pelo wrapper antes de chamar o RetroArch. O que
+segue sem medição: fps, RAM do JVM, áudio, controle e o tempo exato do
+desempacotamento do JRE (~136 MB).
 
-## 2. O RetroArch r5
+## 1.8 R35S (Cortex-A35, ARMv8.0): os pacotes refeitos com o toolchain ARMv8.0 (30/12/2026)
+
+Os pacotes de emulador tinham sido construídos com o toolchain do **X55**
+(`--with-cpu=cortex-a55`, ARMv8.1) e no **R35S** (RK3326, Cortex-A35, ARMv8.0)
+morriam com `undefined instruction` (SIGILL, exit 132):
+
+```text
+retroarch[5144]: unhandled exception: undefined instruction in retroarch[56ab74,...]
+  → ldapr x1, [x20]   (RCpc; spirv_cross::CompilerGLSL::replace_illegal_names)
+PPSSPPSDL         → undefined instruction in libSDL3.so.0[3d14c] (swpa em SDL_LockSpinlock)
+parallel_n64      → undefined instruction no core (rc 132)
+flycast           → travava no handler de SIGSEGV do dynarec ("was not in a vram") e morria em 133
+```
+
+Contagem de instruções ARMv8.1+ (LSE/RCpc: `ldapr`/`ldadd*`/`ldclr*`/`ldset*`/`swp*`/`cas*`)
+nos binários do X55: RetroArch r5 **34**, PPSSPPSDL **2803**, libSDL3 **11**,
+N64 **117**, Azahar **17725**, Flycast **345**, FreeJ2ME **0**. O
+`retroarch-build.sh`, `ppsspp-deps.sh`/`ppsspp-build.sh`, `parallel-n64-gles-build.sh`,
+`flycast-gles-build.sh`, `azahar-build.sh` e `j2me-build.sh` aceitam o aparelho
+como argumento; construir com **`r35s`** gera código ARMv8.0, que roda nos
+**dois** SoCs (A35 e A55). As únicas instruções ARMv8.1 que sobram em cada
+binário são 2–18 dentro das IFUNC `__aarch64_*` do libgcc/glibc, escolhidas em
+tempo de execução por HWCAP (seguras no A35). Comando de verificação usado:
+
+```sh
+OD=~/.cache/giochi-system/work/r35s/build/host/bin/aarch64-buildroot-linux-gnu-objdump
+$OD -d <binário> | grep -cE '^\s*[0-9a-f]+:\s+[0-9a-f]+ \s+(ldapr|ldapur|ldadd\w*|ldclr\w*|ldeor\w*|ldset\w*|swp\w*|stadd\w*|cas\w*)'
+```
+
+O gate `scripts/lib/verifica-lse.mjs` faz essa checagem em cada build e reprova
+instrução LSE fora das IFUNC `__aarch64_*` (inclui o binário stripado do
+Azahar, reconhecendo o padrão de fallback `cbz`+`ret` do libgcc) — ver
+`AGENTS.md` §12.114-F.
+
+Pacotes novos (todos construídos com `r35s`):
+
+| Pacote | Revisão | Tamanho | sha256 |
+| --- | --- | ---: | --- |
+| `retroarch-1.22.2-aarch64-r6.tar.gz` | r5→**r6** | 6 470 238 B | `7e76d462064d350b49f7427474e6edad4a6c56762671bf512598d0a485102c73` |
+| `ppsspp-2.0.1-aarch64-r3.tar.gz` | r2→**r3** | 22 MB | `77dcc3a28b2eee860885fb76118ef7fc72158fdb0ffa0bd30f0e5f69e0152da0` |
+| `parallel-n64-gles-aarch64-r2.tar.gz` | r1→**r2** | 2 423 000 B | `edc194737f1f80e31f7cd160b3c2de54a2df236f2f7ae627ce2adefe3b52b67a` |
+| `flycast-gles-aarch64-r2.tar.gz` | r1→**r2** | 2 702 797 B | `0166454968689d12948e93fe44c75e9a7285476ce2ef085eba25a6e2aece477f` |
+| `azahar-aarch64-r2.tar.gz` | r1→**r2** | 10 379 835 B | `c3bd9c662bbb859dadf491c586338fb2b34f8d14d436bf6e28196751342813df` |
+| `freej2me-aarch64-r3.tar.gz` | r1→r2→**r3** | 45 960 674 B | `7faf8e287165b44962b5c7605fb17f80dcc6226e59bf7f4b4ba5e5b9bb8d94f2` |
+
+Medido no R35S em 30/12/2026 (imagem `main-9a78acd`, DRM liberado, capturas
+pelo `scripts/drm-capture` + `captura-analisar.py`):
+
+| Emulador | Jogo | Resultado |
+| --- | --- | --- |
+| RetroArch r6 (glcore) | NES Contra, GBA Minish Cap, MD UMK3, NDS NSMB (melonDS) | rodam e animam; NDS 256x384 · 59,9 fps |
+| PPSSPP 2.0.1 r3 | Monster Hunter Portable 3rd (ISO 1,8 GB) | `PPSSPP 2.0.1`, `SDL video driver: kmsdrm`, SDL 3.4.22, 16:9 em 640x480 (362 linhas), **75,3%** dos pixels mudaram entre capturas |
+| parallel-n64 r2 | Super Mario 64 (USA) | `SET_SYSTEM_AV_INFO: 640x480, FPS 60.02`, 26,9% animado, 94% de altura |
+| Flycast GLES3 r2 | Crazy Taxi 2 (USA).gdi (reios) | `SET_SYSTEM_AV_INFO 640x480, FPS 59.94`, 0,67% animado, tela cheia, sem o SIGSEGV do dynarec |
+| Azahar r2 (software) | 3DShell.3dsx | `Geometry 400x480`, tela desenhada (400 colunas de 640); imagem estática sem input (0,00% entre capturas) |
+| FreeJ2ME r3 | `TestMidlet.jar` (MIDlet mínimo) | `SET_GEOMETRY 240x320`, animou 2,34%, rodou 52 s até o `timeout` (rc 143) |
+
+Notas do caminho no R35S:
+
+- **exFAT em `/user`**: não há symlink, e o `tar` do busybox **aborta** em
+  symlink/hardlink. O JRE do FreeJ2ME era o único caso (r2: repacotado com
+  `--dereference --hard-dereference`), e o `giochi-j2me --instalar` agora
+  instala o pacote r3 que já leva o JRE sem links.
+- **AWT sem fontconfig**: o Temurin aarch64 não traz `libfontconfig`, a imagem
+  não tem `/etc/fonts`; o FreeJ2ME morre em `Fontconfig head is null` até o
+  `lib/fontconfig.properties` (DejaVu de `/usr/share/fonts/dejavu`) entrar no
+  JRE (r3).
+- **`.jar` Java SE ≠ MIDlet**: o ShatteredPD do pack é Java SE de desktop
+  (`Main-Class`), não MIDlet; o `giochi-j2me` recusa pelo manifesto antes de
+  chamar o RetroArch (antes o core fazia NPE + segfault).
+- **`wc -c` é leitura do arquivo inteiro**: em exFAT um ISO de 1,8 GB levava
+  **55 s** em `wc -c` e o `giochi-psp --jogos` ficava pendurado. Trocado por
+  `ls -ln | awk 'NR==1 {print $5}'` em `giochi-psp`, `giochi-ds`,
+  `giochi-retro` e `core-libretro.sh` (teste `tests/tamanho-arquivo.test.mjs`).
+- **`Crazy Taxi 2.zip` é 7z** (não zip): extraído com o `7zzs.aarch64` do
+  PortMaster para `/user/roms/dc/Crazy Taxi 2 (USA)/`. As ROMs foram movidas de
+  `/user/games/roms/<console>/` para `/user/roms/<console>/`, que é o caminho
+  que o launcher e os wrappers leem.
+
+## 2. O RetroArch r5 (→ r6 para o R35S)
 
 `scripts/retroarch-build.sh` passou de `r4` para **`r5`**:
 
@@ -276,8 +360,8 @@ cartões do launcher (`gl` + `gl_sdl`) continua vencendo, porque vem depois.
 | `giochi-dc` | Dreamcast/Flycast GLES3: `--instalar [pacote.tar.gz]`, `--jogos` (`.gdi/.cue/.chd/.cdi/.m3u`), `--rodar <jogo\|numero>`, `--status`, `--log` |
 | `giochi-scummvm` | ScummVM: `--instalar` (buildbot), `--jogos` (pastas com dados e `.scummvm`), `--rodar`, `--status`, `--log` |
 | `giochi-ps2` | PS2/LRPS2: `--instalar` (buildbot), `--jogos` (`.iso/.chd/.m3u/.cue/.img/.elf`), `--rodar` (recusa sem BIOS), `--status` (diz se a BIOS está lá), `--log` |
-| `giochi-3ds` | 3DS/Azahar em **software**: `--instalar [azahar-aarch64-r1.tar.gz]` (pacote próprio), `--jogos` (`.3ds/.cia/.cci/.app/.3dsx`), `--rodar`, `--status` (diz que não usa a GPU e avisa do `citra_libretro.so` do buildbot), `--log` |
-| `giochi-j2me` | Java ME (`.jar` e `.jad` pelo FreeJ2ME): `--instalar [freej2me-aarch64-r1.tar.gz]` (pacote próprio com core + jar + JRE 17), `--jogos` (`.jar`, e `.jad` sem `.jar` de mesmo nome), `--rodar` (resolve `MIDlet-Jar-URL` do `.jad`), `--tela/--fps/--teclado/--som/--rotacao/--reset` (`.opt`), `--status`, `--log` — ver [`docs/j2me.md`](j2me.md) |
+| `giochi-3ds` | 3DS/Azahar em **software**: `--instalar [azahar-aarch64-r2.tar.gz]` (pacote próprio), `--jogos` (`.3ds/.cia/.cci/.app/.3dsx`), `--rodar`, `--status` (diz que não usa a GPU e avisa do `citra_libretro.so` do buildbot), `--log` |
+| `giochi-j2me` | Java ME (`.jar` e `.jad` pelo FreeJ2ME): `--instalar [freej2me-aarch64-r3.tar.gz]` (pacote próprio com core + jar + JRE 17), `--jogos` (`.jar`, e `.jad` sem `.jar` de mesmo nome), `--rodar` (resolve `MIDlet-Jar-URL` do `.jad`), `--tela/--fps/--teclado/--som/--rotacao/--reset` (`.opt`), `--status`, `--log` — ver [`docs/j2me.md`](j2me.md) |
 | `giochi-retro --instalar-core <nome\|zip\|tar.gz>` | instala um core avulso: baixa do buildbot aarch64, confere ELF64/aarch64 e NEEDED (`ldd`), ou extrai um pacote local (e imprime o wrapper correspondente); **recusa** nomeadamente `flycast` (buildbot), `vita3k`, `cemu`, `citra`, `azahar` (agora com o ponteiro para o pacote de software) e `freej2me` (404; ponteiro para o pacote nosso) |
 | `giochi-retro --status` | além do de sempre: acusa cfg sem `video_context_driver = ""` (o defeito do gl_sdl) e diz `giochi-retro --cores` |
 | `giochi-retro --cores` | agora também escreve `video_context_driver = ""` (conserta cfg r4 sem reinstalar o runtime) |
@@ -295,8 +379,8 @@ gira pelo patch do SDL2. Os wrappers seguem o caminho `glcore`.
 
 ```sh
 # Flycast (pacote GLES3, gerado por scripts/flycast-gles-build.sh)
-scp out/flycast/flycast-gles-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
-ssh root@10.55.0.2 'giochi-retro --instalar-core /tmp/flycast-gles-aarch64-r1.tar.gz'
+scp out/flycast/flycast-gles-aarch64-r2.tar.gz root@10.55.0.2:/tmp/
+ssh root@10.55.0.2 'giochi-retro --instalar-core /tmp/flycast-gles-aarch64-r2.tar.gz'
 ssh root@10.55.0.2 'giochi-dc --status && giochi-dc --jogos'
 ssh root@10.55.0.2 'giochi-dc --rodar 2'
 
@@ -308,20 +392,21 @@ ssh root@10.55.0.2 'giochi-scummvm --rodar "/user/games/bass"'
 ssh root@10.55.0.2 'giochi-ps2 --status && giochi-ps2 --rodar "/user/games/jogo.iso"'
 
 # Azahar (3DS, renderizador de SOFTWARE — pacote próprio, gerado por scripts/azahar-build.sh)
-scp out/azahar/azahar-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
-ssh root@10.55.0.2 'giochi-retro --instalar-core /tmp/azahar-aarch64-r1.tar.gz'
+scp out/azahar/azahar-aarch64-r2.tar.gz root@10.55.0.2:/tmp/
+ssh root@10.55.0.2 'giochi-retro --instalar-core /tmp/azahar-aarch64-r2.tar.gz'
 ssh root@10.55.0.2 'giochi-3ds --status && giochi-3ds --jogos'
 ssh root@10.55.0.2 'giochi-3ds --rodar 1'
 
 # Java ME (J2ME — pacote próprio com core + freej2me-lr.jar + JRE 17, gerado por scripts/j2me-build.sh)
-scp out/j2me/freej2me-aarch64-r1.tar.gz root@10.55.0.2:/tmp/
-ssh root@10.55.0.2 'giochi-j2me --instalar /tmp/freej2me-aarch64-r1.tar.gz'
+scp out/j2me/freej2me-aarch64-r3.tar.gz root@10.55.0.2:/tmp/
+ssh root@10.55.0.2 'giochi-j2me --instalar /tmp/freej2me-aarch64-r3.tar.gz'
 ssh root@10.55.0.2 'giochi-j2me --status && giochi-j2me --jogos'
 ssh root@10.55.0.2 'giochi-j2me --rodar 1'
 ```
 
-O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
-(`video_context_driver` vazio): `giochi-retro --instalar <r5.tar.gz>`.
+O RetroArch tem de ser o **r5** (X55, ARMv8.1) ou o **r6** (r35s/ARMv8.0, que
+roda nos dois) para o LRPS2 (ES 3.1) e para o ScummVM (`video_context_driver`
+vazio): `giochi-retro --instalar <r5|r6.tar.gz>`.
 
 ## 5. O que NÃO foi medido
 
@@ -338,9 +423,9 @@ O RetroArch tem de ser o **r5** para o LRPS2 (ES 3.1) e para o ScummVM
   `/user/retroarch/.config/retroarch/saves/Azahar/Azahar`.
 - **Vita3K/Cemu** — bloqueados antes de qualquer tentativa de jogo (Vulkan/GL e
   libudev/firmware).
-- **Java ME (J2ME) no aparelho**: não foi executado em hardware nenhum (fps,
-  RAM do JVM, áudio, controle, desempacotamento do JRE de 46 MB). O que há é a
-  medição no host descrita em [`docs/j2me.md`](j2me.md) §6–§7.
+- **Java ME (J2ME) no aparelho**: o MIDlet mínimo abriu e animou no R35S
+  (§1.8, `docs/j2me.md` §7); fps, RAM do JVM, áudio, controle e um jogo MIDlet
+  real continuam sem medição. E nada rodou no X55/X35H com o r6/r3.
 - **A imagem de release não tem estes wrappers**: o cartão do X55 recebeu os
   wrappers e o r5 por SSH; ela é de 20/12 (`d78628b`). O próximo build do
   `main` os inclui.

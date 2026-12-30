@@ -62,9 +62,11 @@ USER_DIR="${GIOCHI_USER_DIR:-/user}"
 aviso() { echo "$EMU_CMD: $*" >&2; }
 ok()    { echo "  ok   $*"; }
 
-# `wc -c` e não `stat`: o applet está DESLIGADO nesta imagem, e um teste com
-# `stat` passa no host e reprova no aparelho (§12.90, medido em 05/12/2026).
-tamanho() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+# Tamanho por `ls -ln`, e **não** `wc -c`: o applet `stat` está DESLIGADO nesta
+# imagem (§12.90, medido em 05/12/2026), e `wc -c` lê o arquivo inteiro para
+# contar os bytes — 55 s num ISO de 1,8 GiB em exFAT (medido no R35S em
+# 30/12/2026). `ls -ln` usa `stat(2)` (campo 5 = tamanho) e responde em ~10 ms.
+tamanho() { ls -ln "$1" 2>/dev/null | awk 'NR==1 {print $5}'; }
 
 # O ELF é lido nos offsets certos: byte 4 é `EI_CLASS` (02 = 64 bits) e
 # `e_machine` fica no 18 (`b7 00` = AARCH64). Exigir `7f454c46b7` recusa o
@@ -126,7 +128,12 @@ instalar() {
         aviso "não consegui criar $CORES (o /user está montado?)"; return 1; }
 
     _completo=0
-    if e_elf_aarch64 "$CORE"; then
+    # `--instalar <arquivo.tar.gz>` com o pacote explícito SEMPRE extrai: é o
+    # caminho de ATUALIZAR o core (r1 → r2), e antes um core ELF já presente
+    # fazia o script responder "core já instalado" e pular o r2 em silêncio
+    # (medido em 30/12/2026 instalando o azahar r2 sobre o r1). Sem argumento,
+    # o pacote próprio só instala o que falta — aí não há arquivo novo para ler.
+    if [ -z "$_arg" ] && e_elf_aarch64 "$CORE"; then
         if command -v pacote_incompleto >/dev/null 2>&1 && pacote_incompleto; then
             _completo=0
         else

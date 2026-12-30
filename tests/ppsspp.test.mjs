@@ -743,3 +743,17 @@ test("o patch do SDL3 tambem esquece os ponteiros de GL no unload do EGL", async
   const posEsquece = p.indexOf("KMSDRM_RotEsqueceGL();", posUnload);
   assert.ok(posEsquece > posUnload, "a chamada tem de vir depois do unload");
 });
+
+test("o caminho do container passa PP_BUILD ao cmake (estava unbound e morria no build)", async () => {
+  // Medido em 30/12/2026 ao reconstruir o r3 do PPSSPP: o `docker run` rodava o
+  // heredoc com aspas simples e usava `$PP_BUILD`, que NÃO vinha por `-e` —
+  // `set -u` matava o container com "PP_BUILD: unbound variable". O `--local`
+  // funcionava, então o defeito só aparecia em quem buildava com docker.
+  const b = await readFile(BUILD, "utf8");
+  assert.match(b, /-e PP_BUILD="\/repo\/out\/ppsspp\/build-\$DEVICE-\$PP_VERSION"/,
+    "o docker run do PPSSPP precisa receber PP_BUILD apontando para o caminho do container");
+  const iDocker = b.indexOf("bash -lc '\nset -euo pipefail\nW=/cache/work/$DEVICE/build");
+  assert.ok(iDocker > 0, "não achei o heredoc do build no container");
+  const heredoc = b.slice(iDocker, b.indexOf("'\n", iDocker + 10));
+  assert.match(heredoc, /-B "\$PP_BUILD"/, "o cmake dentro do container tem de usar $PP_BUILD");
+});

@@ -577,7 +577,7 @@ instalar() {
 #   giochi-retro --instalar-core scummvm        # baixa do buildbot aarch64
 #   giochi-retro --instalar-core pcsx2          # idem (LRPS2)
 #   giochi-retro --instalar-core /caminho/x.zip # um zip local
-#   giochi-retro --instalar-core /caminho/flycast-gles-aarch64-r1.tar.gz
+#   giochi-retro --instalar-core /caminho/flycast-gles-aarch64-r2.tar.gz
 #
 # A tabela de recusas abaixo é MEDIÇÃO, não política: cada nome listado tem
 # um motivo que o build não resolve (GL de desktop, libgomp ausente, Vulkan,
@@ -674,8 +674,8 @@ FIM
     case "$_nome" in
         flycast)
             aviso "o flycast do buildbot NÃO roda nesta imagem: é GL de desktop e pede libgomp.so.1 (ausente)"
-            aviso "  use o pacote flycast-gles-aarch64-r1.tar.gz (core GLES3, ./scripts/flycast-gles-build.sh):"
-            aviso "  giochi-retro --instalar-core /caminho/flycast-gles-aarch64-r1.tar.gz"
+            aviso "  use o pacote flycast-gles-aarch64-r2.tar.gz (core GLES3, ./scripts/flycast-gles-build.sh):"
+            aviso "  giochi-retro --instalar-core /caminho/flycast-gles-aarch64-r2.tar.gz"
             return 1 ;;
         vita3k)
             aviso "vita3k exige Vulkan ou OpenGL 4.4; este RetroArch é GLES 3.1 sem Vulkan"
@@ -687,18 +687,18 @@ FIM
         citra)
             aviso "3DS: o citra do buildbot pede OpenGL de desktop 4.3 — esta imagem é GLES/EGL"
             aviso "  use o core do Azahar em renderizador de SOFTWARE (./scripts/azahar-build.sh):"
-            aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r1.tar.gz"
+            aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r2.tar.gz"
             return 1 ;;
         azahar)
             aviso "o buildbot NÃO tem core azahar — o 2128.0-alpha1 não tem binário Linux aarch64"
             aviso "  e o Azahar pede GLES 3.2 (o panfrost entrega 3.1); o core nosso é de SOFTWARE:"
-            aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r1.tar.gz"
+            aviso "  giochi-retro --instalar-core /caminho/azahar-aarch64-r2.tar.gz"
             aviso "  (o pacote sai de ./scripts/azahar-build.sh; veja docs/emuladores.md)"
             return 1 ;;
         freej2me)
             aviso "o buildbot NÃO tem core freej2me (404 medido em 29/12/2026)"
             aviso "  o FreeJ2ME é Java e GPL-3.0-or-later; o pacote leva core + jar + JRE embutido:"
-            aviso "  giochi-j2me --instalar /caminho/freej2me-aarch64-r1.tar.gz"
+            aviso "  giochi-j2me --instalar /caminho/freej2me-aarch64-r3.tar.gz"
             aviso "  (o pacote sai de ./scripts/j2me-build.sh; veja docs/j2me.md)"
             return 1 ;;
     esac
@@ -717,7 +717,7 @@ FIM
     rm -f "$_tmp"
     _so="$RA_DIR/cores/${_nome}_libretro.so"
     conferir_core_so "$_so" || return 1
-    ok "core instalado: $_so ($(wc -c <"$_so" | tr -d ' ') bytes)"
+    ok "core instalado: $_so ($(ls -ln "$_so" 2>/dev/null | awk 'NR==1 {print $5}') bytes)"
     case "$_nome" in
         pcsx2)
             echo "       PS2 precisa de BIOS: copie um dump legal (SCPH-*.bin) para"

@@ -204,7 +204,7 @@ test("o wrapper existe, é executável, usa sentinelas e o --help é curto", () 
   assert.match(t, /^# giochi-system:help:end$/m, "falta a sentinela end");
   assert.match(t, /EMU_CORE="freej2me_libretro\.so"/);
   assert.match(t, /EMU_ORIGEM="pacote"/, "o buildbot não tem freej2me: origem é pacote");
-  assert.match(t, /EMU_PACOTE="freej2me-aarch64-r1\.tar\.gz"/);
+  assert.match(t, /EMU_PACOTE="freej2me-aarch64-r3\.tar\.gz"/);
   // `stat` está desligado nesta imagem e `ps` sem argumento só vê a TTY
   // (§12.90, §12.46).
   assert.doesNotMatch(t, /\bstat\b/, "'stat' não existe nesta imagem");
@@ -450,6 +450,38 @@ test("opção inválida sai 2 sem tocar no .opt", () => {
   }
 });
 
+test("--rodar recusa .jar Java SE (desktop) antes de chamar o RetroArch", () => {
+  // Medido no R35S em 30/12/2026: o ShatteredPD desktop (Main-Class, sem
+  // MIDlet-1) faz o MIDletLoader lançar NPE e o core segfaultar (rc 139).
+  // O wrapper lê o META-INF/MANIFEST.MF com unzip e recusa com a consequência.
+  const b = bancada();
+  try {
+    const unzip = path.join(b.bin, "unzip");
+    writeFileSync(unzip, `#!/bin/sh
+case "$2" in
+  *desktop*) printf 'Manifest-Version: 1.0\nMain-Class: com.exemplo.DesktopLauncher\n\n' ;;
+  *) printf 'Manifest-Version: 1.0\nMIDlet-1: TestMidlet, , TestMidlet\nMIDlet-Name: TestMidlet\nMicroEdition-Profile: MIDP-2.0\n' ;;
+esac
+`);
+    chmodSync(unzip, 0o755);
+    writeFileSync(path.join(b.games, "jogo-desktop.jar"), "zip falso");
+
+    const r = b.rodar(["--rodar", path.join(b.games, "jogo-desktop.jar")]);
+    assert.equal(r.status, 1, `esperava recusa, veio ${r.status}: ${r.stdout}`);
+    assert.match(r.stderr, /NÃO é um MIDlet/);
+    assert.match(r.stderr, /Main-Class: com\.exemplo\.DesktopLauncher/);
+    assert.match(r.stderr, /Java SE de desktop/);
+    assert.ok(!existsSync(b.registro), "não pode chamar o giochi-retro para um jar Java SE");
+
+    // O MIDlet passa (EAVentura.jar no harness é texto, mas o unzip falso responde MIDlet)
+    const ok = b.rodar(["--rodar", path.join(b.games, "Aventura.jar")]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(readFileSync(b.registro, "utf8"), /Aventura\.jar/);
+  } finally {
+    b.limpar();
+  }
+});
+
 test("--rodar grava o .opt com os padrões antes de abrir o jogo", () => {
   const b = bancada();
   try {
@@ -473,7 +505,7 @@ test("--instalar sem argumento aponta o pacote próprio e não baixa do buildbot
     const r = b.rodar(["--instalar"]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /não vem do buildbot/);
-    assert.match(r.stderr, /freej2me-aarch64-r1\.tar\.gz/);
+    assert.match(r.stderr, /freej2me-aarch64-r3\.tar\.gz/);
     assert.match(r.stderr, /giochi-j2me --instalar <arquivo\.tar\.gz>/);
     assert.ok(!existsSync(path.join(b.ra, "cores/freej2me_libretro.so")));
   } finally {
@@ -539,7 +571,7 @@ test("o giochi-retro recusa o freej2me do buildbot e aponta o pacote nosso", () 
     "o --instalar-core de um .tar.gz nosso tem de apontar o wrapper giochi-j2me");
   assert.match(t, /freej2me\)/);
   assert.match(t, /NÃO tem core freej2me \(404/);
-  assert.match(t, /giochi-j2me --instalar \/caminho\/freej2me-aarch64-r1\.tar\.gz/);
+  assert.match(t, /giochi-j2me --instalar \/caminho\/freej2me-aarch64-r3\.tar\.gz/);
 });
 
 test("o build fixa fonte e JRE em commit/sha256, e confere os hashes", () => {
@@ -582,6 +614,49 @@ test("o pacote leva core + jar + JRE no layout que o core procura", () => {
   assert.match(s, /LICENSE-FreeJ2ME\.txt/, "a licença GPL tem de ir no pacote");
   assert.match(s, /freej2me-aarch64-\$PKG_REV\.tar\.gz/);
   assert.match(s, /sha256sum freej2me_libretro\.so > freej2me_libretro\.so\.sha256/);
+});
+
+test("o JRE do pacote vai SEM symlink/hardlink (exFAT não aceita) e o gate prende", () => {
+  // Medido no R35S em 29/12/2026: `/user` é exFAT, e o tar do busybox aborta
+  // no primeiro symlink do Temurin ("can't create symlink ... to
+  // '../java.base/LICENSE'") — o core responde "Could not unpack ... (is tar
+  // available?)" e o J2ME não abre. O `--dereference` sozinho não resolve os
+  // 148 hardlinks do tarball; tem de ser `--dereference --hard-dereference`.
+  const s = readFileSync(BUILD, "utf8");
+  assert.match(s, /--dereference --hard-dereference/,
+    "o build tem de repacotar o JRE com --dereference --hard-dereference");
+  assert.match(s, /JRE_LINKS_TAR/, "falta o tarball do JRE sem links");
+  assert.match(s, /cp "\$JRE_LINKS_TAR" "\$PKG_DIR\/retroarch\/\.config\/retroarch\/system\/freej2me_system\/jre\.tar\.gz"/,
+    "o pacote tem de levar o JRE sem links (não o original com symlinks)");
+  assert.match(s, /substr\(\$1,1,1\) ~ \/\[lh\]\//,
+    "falta o gate que conta symlink/hardlink no JRE empacotado");
+  assert.match(s, /JRE_LINKS:-0.*-eq 0|\[ "\$\{JRE_LINKS:-0\}" -eq 0 \]/s,
+    "o gate tem de RECUSAR o pacote com link");
+});
+
+test("o JRE embutido leva lib/fontconfig.properties (AWT sem libfontconfig)", () => {
+  // Medido no R35S em 29/12/2026: o Temurin aarch64 não tem libfontconfig e a
+  // imagem não tem /etc/fonts; o AWT do FreeJ2ME (Graphics2D.drawString) morre
+  // em "Fontconfig head is null, check your fonts or fonts configuration" —
+  // o JDK cai no caminho (2), o arquivo $JAVA_HOME/lib/fontconfig.properties.
+  const s = readFileSync(BUILD, "utf8");
+  assert.match(s, /patches\/j2me\/fontconfig\.properties/,
+    "o build tem de pegar patches/j2me/fontconfig.properties");
+  assert.match(s, /lib\/fontconfig\.properties/,
+    "o fontconfig.properties tem de ir para lib/ do JRE extraído");
+  assert.match(s, /\/\\\/lib\\\/fontconfig\\\.properties\$/,
+    "falta o gate que exige o fontconfig.properties no JRE empacotado");
+  const fc = readFileSync(path.join(ROOT, "patches/j2me/fontconfig.properties"), "utf8");
+  assert.match(fc, /^version=1$/m, "fontconfig.properties sem version=1");
+  assert.match(fc, /^sequence\.allfonts=latin-1$/m);
+  assert.match(fc, /^sansserif\.plain\.latin-1=DejaVu Sans$/m);
+  assert.match(fc, /^filename\.DejaVu_Sans=\/usr\/share\/fonts\/dejavu\/DejaVuSans\.ttf$/m,
+    "o caminho da fonte tem de ser o que a imagem tem (/usr/share/fonts/dejavu)");
+  for (const fam of ["sansserif", "serif", "monospaced", "dialog", "dialoginput"]) {
+    for (const st of ["plain", "bold", "italic", "bolditalic"]) {
+      assert.ok(fc.includes(`${fam}.${st}.latin-1=`), `parece faltar ${fam}.${st}.latin-1`);
+    }
+  }
 });
 
 test("os gates do build perguntam pela consequência no ARTEFATO (core, jar, JRE, NEEDED, ABI)", () => {

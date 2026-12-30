@@ -106,3 +106,5 @@ import "./libmali.test.mjs";
 import "./opengl-probe.test.mjs";
 import "./compat.test.mjs";
 import "./update.test.mjs";
+import "./tamanho-arquivo.test.mjs";
+import "./verifica-lse.test.mjs";
