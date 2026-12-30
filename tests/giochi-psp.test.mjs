@@ -429,3 +429,19 @@ test("--jogos e --rodar <numero> respeitam espaço no nome do jogo", async () =>
   assert.match(r.out, /Monster Hunter Portable 3rd \(BR\)\.iso/, r.out);
   assert.doesNotMatch(r.out, /não achei o jogo/, r.out);
 });
+
+test("--rodar põe o PPSSPP sob giochi-compat-filho (morre junto no START+B)", async () => {
+  const { raiz, pp, env } = await bancada();
+  const helper = path.join(raiz, "compat-filho");
+  const log = path.join(raiz, "helper-args.txt");
+  await writeFile(helper, `#!/bin/sh\nprintf '%s\\n' "$@" > ${log}\nexit 0\n`);
+  await chmod(helper, 0o755);
+
+  const r = await rodar({ ...env, GIOCHI_PDEATHSIG_BIN: helper }, ["--rodar", "b.cso"]);
+  assert.equal(r.code, 0, r.out);
+  const args = (await ler(log)).trim().split("\n");
+  assert.equal(args[0], path.join(pp, "bin/PPSSPPSDL"), "o alias tem de executar o BIN do PPSSPP");
+  assert.match(args[1], /b\.cso$/);
+  assert.match(await ler(CLI), /GIOCHI_PDEATHSIG_BIN-\/usr\/bin\/giochi-compat-filho/,
+    "o helper padrão é o que o post-build instala");
+});

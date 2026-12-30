@@ -732,3 +732,99 @@ test("--instalar-core recusa core com biblioteca AUSENTE (ELF presente não é c
     b.limpar();
   }
 });
+
+test("--rodar escolhe o overlay de rotação pelo painel (video_rotation no glcore)", () => {
+  // Medido no X55 em 30/12/2026: o menu do launcher girava (gl+gl_sdl), mas o
+  // jogo aberto pelo `--rodar` saía deitado — o glcore só gira quando
+  // `video_rotation` está setado. O valor vem do DTB (`/etc/giochi/rotacao`),
+  // e vai como listas `cfg|overlay` ao dispatcher.
+  const b = bancada();
+  try {
+    const rot = path.join(b.raiz, "rotacao");
+    const dir = path.join(b.raiz, "rotcfg");
+    mkdirSync(dir);
+    const origem = path.join(ROOT, "device/common/rootfs-overlay/usr/share/giochi/retroarch");
+    for (const g of [0, 90, 180, 270]) {
+      writeFileSync(path.join(dir, `rotacao-${g}.cfg`), readFileSync(path.join(origem, `rotacao-${g}.cfg`)));
+    }
+    writeFileSync(rot, "graus=0\npainel_graus=270\nsdl=270\n");
+    const envf = path.join(b.raiz, "env-rot.txt");
+    writeFileSync(b.raiz + "/shim", `#!/bin/sh\nprintf '%s' "$GIOCHI_RETROARCH_CFG" > ${envf}\nexit 0\n`);
+    chmodSync(b.raiz + "/shim", 0o755);
+    const r = spawnSync("sh", [RETRO, "--rodar", "/tmp/x.so"], {
+      env: { ...b.env(), GIOCHI_ROTACAO_ARQ: rot, GIOCHI_RETROARCH_ROTACAO_DIR: dir },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(envf, "utf8"), `${b.cfg}|${path.join(dir, "rotacao-270.cfg")}`,
+      "o overlay tem de ser aplicado depois do cfg do sistema");
+
+    // Painel 0° também força rotação 0 (cfg de usuário antigo não deixa deitado).
+    writeFileSync(rot, "graus=0\npainel_graus=0\n");
+    const r0 = spawnSync("sh", [RETRO, "--rodar", "/tmp/x.so"], {
+      env: { ...b.env(), GIOCHI_ROTACAO_ARQ: rot, GIOCHI_RETROARCH_ROTACAO_DIR: dir },
+      encoding: "utf8",
+    });
+    assert.equal(r0.status, 0, r0.stderr);
+    assert.equal(readFileSync(envf, "utf8"), `${b.cfg}|${path.join(dir, "rotacao-0.cfg")}`);
+  } finally {
+    b.limpar();
+  }
+});
+
+test("os overlays de rotação mapeiam painel -> video_rotation do glcore", () => {
+  const dir = path.join(ROOT, "device/common/rootfs-overlay/usr/share/giochi/retroarch");
+  for (const [graus, idx] of [[0, "0"], [90, "3"], [180, "2"], [270, "1"]]) {
+    const t = readFileSync(path.join(dir, `rotacao-${graus}.cfg`), "utf8");
+    assert.match(t, new RegExp(`^video_rotation = "${idx}"$`, "m"),
+      `painel ${graus}° deveria usar video_rotation ${idx} (gl->rotation = 270 * rotation)`);
+    assert.match(t, /^video_allow_rotate = "true"$/m);
+    // Sem isto o RetroArch grava o `video_rotation` no cfg do usuário no exit,
+    // e a rotação do jogo vaza para o menu do launcher (`gl` + `gl_sdl`).
+    assert.match(t, /^config_save_on_exit = "false"$/m);
+  }
+});
+
+test("--rodar põe o RetroArch sob giochi-compat-filho (morre junto no START+B)", () => {
+  const b = bancada();
+  try {
+    const helper = path.join(b.raiz, "compat-filho");
+    const hargs = path.join(b.raiz, "helper-args.txt");
+    const sargs = path.join(b.raiz, "shim-args.txt");
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s\\n' "$@" > ${hargs}\nexec "$@"\n`);
+    chmodSync(helper, 0o755);
+    writeFileSync(b.raiz + "/shim", `#!/bin/sh\nprintf '%s\\n' "$@" > ${sargs}\nexit 0\n`);
+    chmodSync(b.raiz + "/shim", 0o755);
+
+    const r = spawnSync("sh", [RETRO, "--rodar", "/tmp/x.so"], {
+      env: { ...b.env(), GIOCHI_PDEATHSIG_BIN: helper },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const h = readFileSync(hargs, "utf8").trim().split("\n");
+    assert.equal(h[0], path.join(b.raiz, "shim"), "o alias pdeathsig tem de executar o dispatcher");
+    const s = readFileSync(sargs, "utf8").trim().split("\n");
+    assert.match(s.join(" "), /-L \/tmp\/x\.so/, `os argumentos do RetroArch mudaram: ${s.join(" ")}`);
+    assert.match(readFileSync(RETRO, "utf8"), /GIOCHI_PDEATHSIG_BIN-\/usr\/bin\/giochi-compat-filho/,
+      "o helper padrão tem de ser o já instalado pelo post-build");
+  } finally {
+    b.limpar();
+  }
+});
+
+test("--rodar sem o giochi-compat-filho continua chamando o shim direto", () => {
+  const b = bancada();
+  try {
+    const sargs = path.join(b.raiz, "shim-args.txt");
+    writeFileSync(b.raiz + "/shim", `#!/bin/sh\nprintf '%s\\n' "$@" > ${sargs}\nexit 0\n`);
+    chmodSync(b.raiz + "/shim", 0o755);
+    const r = spawnSync("sh", [RETRO, "--rodar", "/tmp/x.so"], {
+      env: { ...b.env(), GIOCHI_PDEATHSIG_BIN: "" },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(sargs, "utf8"), /-L\n\/tmp\/x\.so/);
+  } finally {
+    b.limpar();
+  }
+});

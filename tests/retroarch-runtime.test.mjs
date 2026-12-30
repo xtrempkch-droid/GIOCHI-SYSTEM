@@ -371,3 +371,38 @@ test("o build do RetroArch limpa os objetos quando o layout muda", () => {
   assert.ok(iGuarda < iContainer && iGuarda < iLocal,
     "a guarda roda antes de escolher container ou --local");
 });
+
+test("o dispatcher aceita lista de configs `a|b` e exige que TODAS existam", () => {
+  const b = bancada();
+  try {
+    const alvo = path.join(b.raDir, "bin/retroarch");
+    const registro = path.join(b.raiz, "args.txt");
+    writeFileSync(alvo, `#!/bin/sh\nprintf '%s\\n' "$@" > ${registro}\nexit 0\n`);
+    chmodSync(alvo, 0o755);
+    const cfg1 = path.join(b.raDir, "bin/retroarch.cfg");
+    const cfg2 = path.join(b.raDir, "bin/rotacao-270.cfg");
+    writeFileSync(cfg1, 'video_driver = "glcore"\n');
+    writeFileSync(cfg2, 'video_rotation = "1"\n');
+
+    const r = spawnSync("sh", [SHIM, "-L", "/user/retroarch/cores/x.so"], {
+      encoding: "utf8",
+      env: { ...process.env, GIOCHI_RETROARCH_DIR: b.raDir, GIOCHI_RETROARCH_CFG: `${cfg1}|${cfg2}` },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readFileSync(registro, "utf8").trim().split("\n"), [
+      "--appendconfig", `${cfg1}|${cfg2}`,
+      "-L", "/user/retroarch/cores/x.so",
+    ], "a lista `cfg|overlay` tem de chegar inteira ao RetroArch");
+
+    // Se um dos arquivos da lista falta, não passa NENHUMA lista: o
+    // `--appendconfig` com caminho inexistente faria o RetroArch reclamar.
+    const r2 = spawnSync("sh", [SHIM, "--version"], {
+      encoding: "utf8",
+      env: { ...process.env, GIOCHI_RETROARCH_DIR: b.raDir, GIOCHI_RETROARCH_CFG: `${cfg1}|/nao/existe.cfg` },
+    });
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.deepEqual(readFileSync(registro, "utf8").trim().split("\n"), ["--version"]);
+  } finally {
+    b.limpar();
+  }
+});

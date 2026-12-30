@@ -77,6 +77,14 @@ SHIM="${GIOCHI_RETROARCH_SHIM:-/usr/bin/retroarch}"
 PORTS_DIR="${GIOCHI_PORTS_DIR:-/user/ports}"
 # O DB do SDL (mapa SDL → botão físico). Sobrepõe-se por ambiente para o teste.
 SDL_DB="${GIOCHI_GAMECONTROLLER_DB:-/etc/giochi/gamecontrollerdb.txt}"
+# A rotação do painel vem do build (DTB), e os overlays que a traduzem para o
+# `video_rotation` do glcore moram no rootfs comum.
+ROTACAO_ARQ="${GIOCHI_ROTACAO_ARQ:-/etc/giochi/rotacao}"
+ROTACAO_CFG_DIR="${GIOCHI_RETROARCH_ROTACAO_DIR:-/usr/share/giochi/retroarch}"
+# `giochi-compat-filho` liga PR_SET_PDEATHSIG(SIGKILL) e executa o RetroArch:
+# se o launcher matar o giochi-retro (START+B manda SIGKILL no filho direto),
+# o emulador morre junto em vez de ficar órfão segurando /dev/dri/card0.
+PDEATH_BIN="${GIOCHI_PDEATHSIG_BIN-/usr/bin/giochi-compat-filho}"
 
 aviso() { echo "giochi-retro: $*" >&2; }
 ok() { echo "  ok   $*"; }
@@ -730,6 +738,29 @@ FIM
 }
 
 # ── rodar ───────────────────────────────────────────────────────────────────
+# Devolve o arquivo de overlay do `video_rotation` para o painel declarado em
+# /etc/giochi/rotacao (`painel_graus`; `graus` é reserva de imagem antiga).
+# Painel 0° (R35S/X35H) devolve o overlay que zera a rotação, para um cfg de
+# usuário com valor antigo não deixar o jogo deitado.
+cfg_rotacao() {
+    _rg=""
+    if [ -f "$ROTACAO_ARQ" ]; then
+        _rg=$(sed -n 's/^painel_graus=//p' "$ROTACAO_ARQ" 2>/dev/null | head -n 1 | tr -d ' \r')
+        [ -n "$_rg" ] || _rg=$(sed -n 's/^graus=//p' "$ROTACAO_ARQ" 2>/dev/null | head -n 1 | tr -d ' \r')
+    fi
+    case "$_rg" in
+        0|90|180|270) ;;
+        *) return 0 ;;
+    esac
+    _rcfg="$ROTACAO_CFG_DIR/rotacao-$_rg.cfg"
+    if [ -f "$_rcfg" ]; then
+        printf '%s\n' "$_rcfg"
+        return 0
+    fi
+    aviso "rotação ${_rg}° em $ROTACAO_ARQ, mas falta $_rcfg — o jogo fica sem giro"
+    return 1
+}
+
 rodar() {
     _core="${1:-}"
     # `shift` porque o que sobra em `$@` são argumentos PARA o RetroArch, e o
@@ -843,10 +874,32 @@ rodar() {
             && cp -rn /root/.config/retroarch "$RA_HOME/.config/" 2>/dev/null \
             && echo "giochi-retro: config de /root migrado para $RA_HOME/.config" >&2
     fi
+    # A rotação do painel entra como overlay do `--appendconfig` (o dispatcher
+    # aceita a lista `cfg|overlay`): o `glcore` gira o próprio conteúdo quando
+    # `video_rotation` está setado — medido no X55 em 30/12/2026, painel 270°,
+    # `video_rotation = "1"` (ver /usr/share/giochi/retroarch/rotacao-270.cfg).
+    # Sem isso o menu do launcher girava (ele usa gl+gl_sdl), mas o jogo
+    # aberto pelo `--rodar` saía deitado.
+    _rot_cfg=""
+    if [ -f "$ROTACAO_ARQ" ]; then
+        _rot_cfg=$(cfg_rotacao || true)
+    fi
+    if [ -n "$_rot_cfg" ]; then
+        GIOCHI_RETROARCH_CFG="$RA_CFG|$_rot_cfg"
+        export GIOCHI_RETROARCH_CFG
+    fi
     # Exportado, e não prefixado no comando: o `--log-file` do filho e o próprio
     # RetroArch resolvem caminhos relativos a `$HOME`, e um `VAR=x cmd` só vale
     # para aquele processo — o `trap`/`wait` daqui continuaria com o HOME velho.
-    HOME="$RA_HOME" "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
+    #
+    # O filho direto é o giochi-compat-filho quando ele existe: o `exec` mantém
+    # o PID (o trap continua matando o RetroArch), e o PR_SET_PDEATHSIG mata o
+    # emulador se este shell morrer por SIGKILL (START+B no launcher).
+    if [ -n "$PDEATH_BIN" ] && [ -x "$PDEATH_BIN" ]; then
+        HOME="$RA_HOME" "$PDEATH_BIN" "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
+    else
+        HOME="$RA_HOME" "$SHIM" --verbose --log-file="$_tmp_log" -L "$_core" "$@" &
+    fi
     _pid=$!
     # TERM, prazo e KILL — nunca só TERM. Um app SDL que ignora o sinal vira
     # órfão segurando o `/dev/dri/card0`, e o sintoma é o próximo lançamento

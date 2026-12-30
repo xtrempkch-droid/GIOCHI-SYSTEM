@@ -52,9 +52,26 @@ RA_BIN="$RA_DIR/bin/retroarch"
 # `--appendconfig` depois vence estas linhas.
 RA_CFG="${GIOCHI_RETROARCH_CFG:-$RA_DIR/bin/retroarch.cfg}"
 
+# O `--appendconfig` do RetroArch aceita vários arquivos separados por `|`
+# (configuration.c: `strtok_r(tmp_append_path, "|", ...)`). O `giochi-retro`
+# usa isso para acrescentar o overlay de rotação ao cfg do sistema; aqui a
+# lista inteira só vale se TODOS os arquivos existirem — `--appendconfig` com
+# um caminho inexistente faria o RetroArch reclamar, e cair no `exec` sem cfg
+# é melhor que perder o cfg do sistema por causa de um overlay que falta.
 if [ -x "$RA_BIN" ]; then
-    if [ -f "$RA_CFG" ]; then
-        exec "$RA_BIN" --appendconfig "$RA_CFG" "$@"
+    if [ -n "$RA_CFG" ]; then
+        _cfg_ok=1
+        _ifs_antes=$IFS
+        IFS='|'
+        set -f
+        for _cfg_parte in $RA_CFG; do
+            [ -f "$_cfg_parte" ] || _cfg_ok=0
+        done
+        set +f
+        IFS=$_ifs_antes
+        if [ "$_cfg_ok" = 1 ]; then
+            exec "$RA_BIN" --appendconfig "$RA_CFG" "$@"
+        fi
     fi
     exec "$RA_BIN" "$@"
 fi

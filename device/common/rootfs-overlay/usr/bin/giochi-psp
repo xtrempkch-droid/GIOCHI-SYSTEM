@@ -55,6 +55,10 @@ MEM_DIR="$CFG_DIR/PSP"
 SDL_DB="${GIOCHI_GAMECONTROLLER_DB:-/etc/giochi/gamecontrollerdb.txt}"
 PROC_DIR="${GIOCHI_PROC_DIR:-/proc}"
 USERDIR="${GIOCHI_USER_DIR:-/user}"
+# `giochi-compat-filho` aplica PR_SET_PDEATHSIG(SIGKILL) e executa o PPSSPP:
+# se o launcher matar o giochi-psp (START+B manda SIGKILL no filho direto), o
+# emulador morre junto em vez de ficar órfão segurando /dev/dri/card0.
+PDEATH_BIN="${GIOCHI_PDEATHSIG_BIN-/usr/bin/giochi-compat-filho}"
 
 aviso() { echo "giochi-psp: $*" >&2; }
 ok()    { echo "  ok   $*"; }
@@ -686,7 +690,11 @@ rodar() {
         export LD_LIBRARY_PATH
     fi
 
-    HOME="$RAIZ" "$BIN" "$_jogo" >>"$LOG" 2>&1 &
+    if [ -n "$PDEATH_BIN" ] && [ -x "$PDEATH_BIN" ]; then
+        HOME="$RAIZ" "$PDEATH_BIN" "$BIN" "$_jogo" >>"$LOG" 2>&1 &
+    else
+        HOME="$RAIZ" "$BIN" "$_jogo" >>"$LOG" 2>&1 &
+    fi
     _pid=$!
     # **O PPSSPP ignora SIGTERM** — medido no X55 em 06/12/2026: `kill -TERM`
     # num `PPSSPPSDL` vivo, 3 s depois ele continua lá; só `kill -9` o tira. E

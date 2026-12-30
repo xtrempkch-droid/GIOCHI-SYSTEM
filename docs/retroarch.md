@@ -207,33 +207,52 @@ $ ssh root@10.55.0.2 'retroarch --menu --verbose 2>&1 | grep -E "Input|Fatal"'
 [INFO] [KMS] New FB: 720x1280 (stride: 2880).
 ```
 
-### `video_rotation` não gira o conteúdo — medido
+### `video_rotation` não gira o MENU — mas gira o JOGO (medido em 30/12/2026)
 
-O binário tem `video_rotation` (0..3) e o `gl3_set_rotation` existe, então a
-conclusão óbvia seria "basta pôr 1 ou 3". **Não gira.** Medido no X55 em
-03/12/2026, com o menu RGUI e captura do framebuffer ativo por DRM:
+O binário tem `video_rotation` (0..3) e o `gl3_set_rotation` existe. A primeira
+medição (X55, 03/12/2026) foi feita no **menu RGUI** e concluiu que ele não
+girava: `rot=1` e `rot=3` davam a mesma imagem, só o viewport trocava
+(`retroarch_get_rotation() % 2`). **Isso valia para o menu**, desenhado pelo
+caminho de fonte/menu que chama `gl3_set_viewport(..., allow_rotate=false)`.
 
-| `video_rotation` | conteúdo no buffer 720x1280 | ocupação | texto |
-| --- | --- | --- | --- |
-| 0 | 720x540 | 42% | horizontal |
-| 1 | 720x960 | 75% | horizontal |
-| 2 | 720x540 | 42% | horizontal |
-| 3 | 720x960 | 75% | horizontal |
+No **jogo** o `gl3_set_rotation` aplica de verdade: `gl->rotation = 270 *
+video_rotation` (`gl3.c:3345`), e o conteúdo da cena gira. Medido no X55 em
+30/12/2026 com um core de padrão de teste (barra branca no topo, vermelho/verde
+em cima, azul/ciano embaixo) e captura do scanout por DRM, na vista do usuário:
 
-E `rot=1` vs `rot=3` dá **0,0% de diferença** nos pixels (comparação amostrada
-de 14 400 pontos), enquanto `rot=1` vs `rot=2` dá 54,8%. As duas metades de 90°
-produzem a mesma imagem: o que muda é só o **viewport**
-(`video_driver.c`: `retroarch_get_rotation() % 2` troca largura por altura). O
-texto continua horizontal no buffer — deitado para quem segura o aparelho em
-paisagem.
+| `video_rotation` | padrão na vista 1280×720 |
+| --- | --- |
+| 0 | deitado (só a barra vermelha no topo virtual) |
+| **1** | **em pé: vermelho/verde em cima, azul/ciano embaixo, barra branca no topo, 4:3 centralizado (960×720)** |
+| 2 | deitado/espelhado |
+| 3 | de cabeça para baixo (180° do correto) |
 
-A rotação de 90° no `glcore` depende de **shader** (`shader_glsl.c` passa o
-valor como uniform); sem shader ela não é aplicada. Consequência: **o RetroArch
-não consome `/etc/giochi/rotacao`**, como o PortMaster e os jogos — cada app de
-tela cheia gira o próprio conteúdo (§12.88).
+E com os cores reais no glcore + `video_rotation = "1"`: NES (Contra, logo em
+pé), GBA, NDS, Mega Drive, Flycast (HW GLES3), N64 (HW GLES3), ScummVM e Azahar
+(software) — todos rodaram sem erro; os quadros capturados na vista mostram o
+conteúdo em pé. **O `gl_sdl` não é necessário para girar o jogo**: `glcore` +
+`video_rotation` cobre também os cores de renderização por hardware e evita o
+`SDL_NO_SIGNAL_HANDLERS` que o `gl_sdl` exige para o Flycast não cair no
+handler de sinal do SDL.
 
-Por isso o `retroarch.cfg` do pacote **não** fixa `video_rotation`: fixá-lo daria
-a impressão de que o problema está resolvido.
+Mapa do `/etc/giochi/rotacao` (`painel_graus`) para `video_rotation` (glcore):
+
+| `painel_graus` | `video_rotation` | arquivo do overlay |
+| --- | --- | --- |
+| 0° (R35S, X35H) | 0 | `rotacao-0.cfg` |
+| 90° | 3 | `rotacao-90.cfg` |
+| 180° | 2 | `rotacao-180.cfg` |
+| 270° (X55) | 1 | `rotacao-270.cfg` |
+
+O `giochi-retro --rodar` acrescenta esse overlay via `GIOCHI_RETROARCH_CFG`
+(`cfg|overlay`, que o dispatcher `/usr/bin/retroarch` passa em
+`--appendconfig`). O **menu** do launcher continua com `gl` + `gl_sdl` (o
+`emulador.cfg`), porque é o caminho que gira o RGUI.
+
+Por isso o `retroarch.cfg` do pacote **não** fixa `video_rotation`: o valor é
+do painel, não do runtime — quem o aplica é o `giochi-retro` lendo
+`/etc/giochi/rotacao`, e o overlay existe para contrariar um cfg de usuário que
+tenha ficado com valor antigo.
 
 ### Contraprova (20/12/2026): `glcore` não passa pelo SDL2 — `gl` + `gl_sdl` passa
 
@@ -274,10 +293,9 @@ independente — quem roda por SDL2 KMSDRM recebe o giro, quem não passa por el
 context: "gl_sdl"`, `KMSDRM: FBO de 1280x720 criado para o app`, `Vendor:
 Mesa, Renderer: Mali-G52 r1 (Panfrost)`, `Geometry 240x160 · 59,73 fps`;
 captura da vista **1280x720, 100% de conteúdo em x e em y**, animou 9,32%,
-`rc=0` (TERM encerrou limpo). O `retroarch.cfg` do pacote continua `glcore`
-(o `giochi-retro --rodar` não gira); quem precisar de RetroArch girado põe
-`gl` + `gl_sdl` no cfg do usuário (ou no overlay do launcher), e sabe que o
-`glcore` pode falhar dependendo do contexto que recebe.
+`rc=0` (TERM encerrou limpo). O `retroarch.cfg` do pacote continua `glcore`; o
+`giochi-retro --rodar` gira pelo `video_rotation` do overlay de rotação (acima),
+e o menu do launcher gira pelo `gl` + `gl_sdl` do `emulador.cfg`.
 
 Se um dia o `linuxraw` for necessário (não há motivo hoje), ele exige
 `/dev/tty0` explícito **e** o `bwrap` sem `--new-session` nos ports libretro —
@@ -384,6 +402,16 @@ E o filho roda em background com `wait` + `trap`: com ele em primeiro plano o
 `trap` não roda enquanto executa, o script morre no TERM e **deixa o RetroArch
 órfão segurando o DRM** — a execução seguinte então falha com `Error when
 switching mode` (§34, a mesma forma).
+
+**A saída rápida do launcher (START+B) manda SIGKILL no filho direto**, e
+SIGKILL não executa o `trap`: o `giochi-retro` morria e o RetroArch ficava
+órfão com o `card0` aberto. O `--rodar` agora lança o RetroArch através do
+`giochi-compat-filho` (`PR_SET_PDEATHSIG(SIGKILL)` + `execvp`): o PID é o mesmo
+(o `trap` continua matando o RetroArch no TERM), e se o `giochi-retro` morrer
+por qualquer motivo — inclusive SIGKILL — o kernel mata o emulador junto. O
+`giochi-psp --rodar` recebeu a mesma proteção. Medido no X55 em 30/12/2026:
+`kill -9` no `giochi-retro` com o Contra rodando ⇒ RetroArch morto e `card0`
+livre; idem para o PPSSPP com o MHP3rd.
 
 ### 8.3-A Duas armadilhas de ambiente, medidas no caminho
 

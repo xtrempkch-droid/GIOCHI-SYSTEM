@@ -14709,3 +14709,55 @@ entre capturas e o fps do próprio core no log); controle (nenhum botão apertad
 o `Giochi Gamepad` existia mas ninguém o usou); som; o X35H com os pacotes
 ARMv8.0; um jogo MIDlet real; e a rotação do `gl` + `gl_sdl` com os outros cores
 (só GBA). O `glcore` sem giro no X55 é limitação documentada (§12.102, §12.88).
+
+## 57. RetroArch: rotação nos JOGOS pelo glcore e o START+B do launcher (30/12/2026)
+
+Dois relatos no X55: **"no RetroArch o menu está ok mas nos jogos a orientação
+está errada"** e **"o botão de saída rápida não funcionou"**. Os dois eram
+defeitos do `giochi-retro`/`giochi-psp`, medidos no aparelho e corrigidos.
+
+### Orientação: `video_rotation` gira o JOGO no glcore (a medição antiga era do MENU)
+
+O `docs/retroarch.md` §5-A dizia que `video_rotation` não girava — mas a
+medição de 03/12 foi feita no **menu RGUI**, cujo caminho de fonte/menu chama
+`gl3_set_viewport(..., allow_rotate=false)`. No **jogo** o `glcore` aplica
+`gl->rotation = 270 * video_rotation` (`gl3.c:3345`). Medido no X55 em
+30/12/2026 com um core de padrão de teste (barra branca no topo, quadrantes
+vermelho/verde/azul/ciano) e captura DRM na vista do usuário:
+
+| painel (`/etc/giochi/rotacao`) | `video_rotation` glcore | resultado |
+| --- | --- | --- |
+| 0° (R35S, X35H) | 0 | normal |
+| 90° | 3 | em pé |
+| 180° | 2 | em pé |
+| 270° (X55) | 1 | em pé, 4:3 centralizado (960x720 em 1280x720) |
+
+O `giochi-retro --rodar` passa o overlay
+`/usr/share/giochi/retroarch/rotacao-<graus>.cfg` via
+`GIOCHI_RETROARCH_CFG="$RA_CFG|$overlay"`; o dispatcher `/usr/bin/retroarch`
+aceita a lista `a|b` (só passa se TODOS existirem). O overlay também seta
+`config_save_on_exit = "false"` — sem isso o RetroArch grava a rotação no cfg
+do usuário e ela vaza para o menu do launcher (`gl` + `gl_sdl`).
+
+Verificado no X55 com NES (Contra), GBA, NDS, Mega Drive, Flycast (HW GLES3),
+N64 (HW GLES3), ScummVM e Azahar (software): todos abrem sem erro e a captura
+da vista mostra o conteúdo em pé. O `gl` + `gl_sdl` continua correto para o
+menu, mas o `glcore` + `video_rotation` cobre também os cores de HW e evita o
+`SDL_NO_SIGNAL_HANDLERS` que o `gl_sdl` exige para o Flycast.
+
+### Saída rápida do launcher (START+B): `PR_SET_PDEATHSIG` no filho do `--rodar`
+
+O launcher manda **SIGKILL** no filho direto; o `giochi-retro`/`giochi-psp`
+morria sem rodar o `trap`, e o RetroArch/PPSSPP ficava **órfao segurando o
+`/dev/dri/card0`** — a tela ficava no jogo e o próximo lançamento falhava com
+`Error when switching mode`. Agora o `--rodar` dos dois lança o emulador via
+`giochi-compat-filho` (`PR_SET_PDEATHSIG(SIGKILL)` + `execvp`, já instalado
+pelo `post-build.sh`), com fallback direto se o helper não existir. O PID é
+o mesmo, então o `trap` (TERM→KILL) continua funcionando.
+
+Medido no X55 em 30/12/2026: `kill -9` no `giochi-retro` com o Contra rodando
+⇒ RetroArch morto e `card0` livre; idem `kill -9` no `giochi-psp` com o MHP3rd
+⇒ PPSSPP morto e `card0` livre. Testes novos em `tests/giochi-retro.test.mjs`
+(rotação por painel, overlays, pdeathsig, fallback),
+`tests/retroarch-runtime.test.mjs` (lista `a|b` no dispatcher) e
+`tests/giochi-psp.test.mjs` (pdeathsig).
