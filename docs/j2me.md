@@ -235,7 +235,7 @@ O core foi compilado pelo toolchain do Buildroot (`platform=unix
 CC=aarch64-buildroot-linux-gnu-gcc`) e os `NEEDED` foram conferidos contra o
 `target/` do X55.
 
-## 7. Medido no R35S (30/12/2026)
+## 7. Medido no R35S e no X55 (30/12/2026)
 
 O R35S rodava a imagem `main-9a78acd` (27/12) com o RetroArch **r6**
 (`retroarch-build.sh r35s`; o r5 do cartão era do X55/A55 e morria em SIGILL no
@@ -257,10 +257,17 @@ Ou seja, no aparelho funcionam: o desempacote do `jre.tar.gz` **sem links** (o
 `.jar` Java SE do pack (`ShatteredPD-v4.0.4-Java.jar`) foi recusado pelo wrapper
 com a mensagem acima — é o comportamento esperado.
 
+**No X55 (30/12/2026)**, com o mesmo pacote r3 e o RetroArch r6: o JRE sem links
+desempacotou no exFAT do X55 sem erro (`Unpacking the Java runtime … into
+…/freej2me_system/jre`), `SET_GEOMETRY: 240x320, Aspect: 0.750`, e a captura
+mostrou o MIDlet desenhando e animando 3,01% dos pixels — o mesmo
+`TestMidlet.jar`. O `ShatteredPD` foi recusado lá também. (O `glcore` do X55 não
+gira a tela; ver `docs/retroarch.md` §5-A.)
+
 ## 8. O que NÃO foi medido
 
-- **desempenho**: fps, uso de CPU/GPU e RAM do JVM no R35S; no X55/X35H nada
-  rodou;
+- **desempenho**: fps, uso de CPU/GPU e RAM do JVM no R35S e no X55; no X35H
+  nada rodou;
 - **um jogo MIDlet real** de celular (só o MIDlet mínimo de teste);
 - **áudio** do JRE no aparelho (o ALSA do JVM via `javax.sound` e o pipe do
   FreeJ2ME);
@@ -269,7 +276,7 @@ com a mensagem acima — é o comportamento esperado.
   `using fallback`);
 - **tempo** exato do primeiro desempacote do JRE no aparelho (foi feito, não
   cronometrado);
-- **X55/X35H** com o r6 e o pacote r3 (painel retrato/paisagem, rotação).
+- **X35H** com o r6 e o pacote r3 (painel paisagem).
 
 O pacote é GPL-3.0-or-later (e o JRE OpenJDK GPL-2.0+CE): nada disso entra na
 imagem; fica em `/user` e é removível por `rm -rf /user/retroarch/cores/freej2me* /user/retroarch/.config/retroarch/system/freej2me*`.

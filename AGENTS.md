@@ -14633,3 +14633,79 @@ Dois defeitos encontrados ao reconstruir os pacotes para o r35s:
    instala o que falta, e o `giochi-j2me` tem `pacote_incompleto` para forçar
    a reextração quando falta jar/JRE). Teste em
    `tests/emuladores-libretro.test.mjs` (18 casos).
+
+### 12.115 O X55 com os pacotes ARMv8.0 (30/12/2026): rodam no A55 também, e o `gl` + `gl_sdl` vira prova de jogo
+
+O X55 (Cortex-A55, Mali-G52 r1, Mesa 24.0.9, painel 720x1280 retrato com
+`rotation = 270`, imagem `main-9a78acd` de 27/12, `/etc/giochi/rotacao` com
+`graus=0 painel_graus=270 sdl=270 fbcon=3 escala=0.5625`) foi testado com os
+**mesmos** pacotes do §12.114/§12.114-F (toolchain `r35s`, ARMv8.0 — a base
+comum A35/A55). A compatibilidade é para baixo: o que roda no A35 roda no A55.
+Cada binário instalado foi conferido por sha256 contra o `out/` antes de rodar
+(`retroarch r6` 17 705 448 B, `PPSSPPSDL r3`, `libSDL3.so.0` 2 626 240 B, cores
+N64/Flycast/Azahar/FreeJ2ME — todos iguais). DRM liberado com
+`/tmp/drmfree.sh`; capturas pelo `drm-capture` + `captura-analisar.py`.
+
+| Emulador | Jogo | Medido no X55 |
+| --- | --- | --- |
+| RetroArch r6 (`glcore`) | NES Contra (fceumm) | anima, 2,72% entre capturas |
+| RetroArch r6 (`glcore`) | GBA Minish Cap (mgba) | `Geometry 240x160 · 59,73 fps`, animou 38,47% |
+| RetroArch r6 (`glcore`) | MD UMK3 (genesis_plus_gx) | `Geometry 256x192 · 59,92 fps` |
+| RetroArch r6 (`glcore`) | NDS NSMB (melonDS) | `Geometry 256x384 · 59,90 fps`, animou 74,75% |
+| parallel-n64 r2 | Super Mario 64 | `Requesting OpenGLES3 context`, `Geometry 640x480 · 60,02 fps`, vista 1280x720 **cheia**, animou 95,46% |
+| Flycast GLES3 r2 | Crazy Taxi 2 (reios) | `Geometry 640x480 · 59,83 fps`, 540/1280 linhas no buffer (720 de largura), 0,28% animado, sem SIGSEGV |
+| Azahar r2 (software) | 3DShell.3dsx | 864/1280 linhas × 720 colunas (400×480), estático sem input (0,00%) |
+| FreeJ2ME r3 | `TestMidlet.jar` | **JRE sem links desempacotou no exFAT do X55**, `SET_GEOMETRY 240x320`, animou 3,01% |
+| PPSSPP 2.0.1 r3 | Monster Hunter Portable 3rd | `SDL video driver: kmsdrm`, `PPSSPP 2.0.1`, vista 1280x720 cheia (1270/1280 linhas, 720/720 colunas), animou 87,55% |
+
+O `ShatteredPD` (Java SE) foi recusado pelo `giochi-j2me --rodar` no X55
+também (manifesto sem `MIDlet-N`), e o `giochi-ps2` recusou o `.iso` sem BIOS —
+os dois como esperado. `giochi-selftest` no início e no fim: **PASS 49 · WARN 3
+· FAIL 0 · SKIP 1** (WARN=internet ausente, bateria `present=0`, relógio em
+2017 — os três são estado do aparelho, não defeito). `giochi-opengl --resumo`:
+`OpenGL ES 3.1 Mesa 24.0.9 | Mali-G52 r1 (Panfrost) | 43 PASS, 0 FAIL, 3 SKIP`
+(igual ao medido antes).
+
+#### A rotação: `glcore` não gira (medido com jogo), `gl` + `gl_sdl` gira
+
+O `glcore` desenha no buffer retrato 720x1280 sem girar: o conteúdo sai como
+720x480 no buffer (paisagem escalada para a largura; o usuário em paisagem vê
+deitado). É o que o `docs/retroarch.md` §5-A já dizia. **Novo:** o
+`gl` + `gl_sdl` foi medido com um **jogo** (GBA, mgba), não só com o menu RGUI
+que era a única coisa testada em 20/12/2026:
+
+```text
+INFO: KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+INFO: KMSDRM: FBO de 1280x720 criado para o app
+[INFO] [GL] Found GL context: "gl_sdl".
+[INFO] [GL] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[INFO] [GL] Version: OpenGL ES 3.1 Mesa 24.0.9.
+[INFO] [Core] Geometry: 240x160, Aspect: 1.500, FPS: 59.73
+```
+
+Captura da vista: **1280x720, 100% de conteúdo em x e em y**, animou 9,32%,
+`rc=0` (o TERM do timeout encerrou limpo). Comando: `HOME=/user/retroarch
+/user/retroarch/bin/retroarch --appendconfig
+"/user/retroarch/bin/retroarch.cfg|/tmp/ra-gl.cfg" --verbose --log-file=/tmp/ra-gl.log
+-L /user/retroarch/cores/mgba_libretro.so "<rom>"`, com `/tmp/ra-gl.cfg` =
+`video_driver = "gl"` + `video_context_driver = "gl_sdl"`. O `giochi-retro
+--rodar` continua com `glcore` (o cfg do pacote não muda) — um jogo girado no
+X55 exige `gl` + `gl_sdl` no cfg do usuário ou no overlay do launcher.
+
+#### O que ficou no aparelho e o que foi limpo
+
+As ROMs do pack foram para `/user/roms/<console>` (NES, GBA, MD, DS, N64, DC,
+3DS, J2ME) e o MHP3rd para `/user/ppsspp/jogos`; `Crazy Taxi 2.zip` foi extraído
+com o `7zzs.aarch64` do PortMaster para `/user/roms/dc/Crazy Taxi 2 (USA)/`, com
+o `.gdi` e os `.bin` num só nível (o 7z cria uma subpasta homônima; o `giochi-dc
+--jogos` precisa deles na pasta do jogo). O `/tmp` do X55 foi limpo dos tarballs e
+capturas; o marcador `dev-free-console` foi removido (`drmfree.sh stop`) e o
+**launcher voltou sozinho** (pid 10239, `card0` de volta a ele; `init.log`
+registra "launcher saiu com 0 — encerramento deliberado, cota zerada" e depois
+a volta).
+
+**O que NÃO foi medido:** fps do PPSSPP/N64/Flycast no X55 (só animação percentual
+entre capturas e o fps do próprio core no log); controle (nenhum botão apertado —
+o `Giochi Gamepad` existia mas ninguém o usou); som; o X35H com os pacotes
+ARMv8.0; um jogo MIDlet real; e a rotação do `gl` + `gl_sdl` com os outros cores
+(só GBA). O `glcore` sem giro no X55 é limitação documentada (§12.102, §12.88).

@@ -336,6 +336,56 @@ Notas do caminho no R35S:
   `/user/games/roms/<console>/` para `/user/roms/<console>/`, que é o caminho
   que o launcher e os wrappers leem.
 
+## 1.9 Medido no X55 em 30/12/2026 com os pacotes ARMv8.0
+
+Os mesmos pacotes do §1.8 (toolchain **r35s**, ARMv8.0 — base comum A35/A55)
+instalados no **X55** (Cortex-A55, Mali-G52 r1, Mesa 24.0.9, painel 720x1280
+retrato com `rotation = 270`, imagem `main-9a78acd` de 27/12) **rodam também
+no A55** — a compatibilidade é para baixo, não para cima. Cada binário foi
+conferido por sha256 contra o `out/` antes de rodar. Resultado com o DRM
+liberado (`dev-free-console`) e capturas por `drm-capture` + `captura-analisar`:
+
+| Emulador | Jogo | Resultado no X55 |
+| --- | --- | --- |
+| RetroArch r6 (`glcore`) | NES Contra (fceumm) | abre e anima, 2,72% dos pixels entre capturas |
+| RetroArch r6 (`glcore`) | GBA Minish Cap (mgba) | `Geometry 240x160 · 59,73 fps`, animou 38,47% |
+| RetroArch r6 (`glcore`) | MD UMK3 (genesis_plus_gx) | `Geometry 256x192 · 59,92 fps`, desenha |
+| RetroArch r6 (`glcore`) | NDS NSMB (melonDS) | `Geometry 256x384 · 59,90 fps`, animou 74,75% |
+| parallel-n64 r2 | Super Mario 64 | `Requesting OpenGLES3 context`, `Geometry 640x480 · 60,02 fps`, vista **1280x720 cheia**, animou 95,46% |
+| Flycast GLES3 r2 | Crazy Taxi 2 (reios) | `Geometry 640x480 · 59,83 fps`, 540/1280 linhas no buffer (720 de largura), 0,28% animado, **sem SIGSEGV** do dynarec |
+| Azahar r2 (software) | 3DShell.3dsx | 864/1280 linhas × 720 colunas (400×480), imagem estática sem input (0,00%) |
+| FreeJ2ME r3 | `TestMidlet.jar` | **JRE sem links desempacotou no exFAT do X55**, `SET_GEOMETRY 240x320`, animou 3,01% |
+| PPSSPP 2.0.1 r3 | Monster Hunter Portable 3rd | `SDL video driver: kmsdrm`, `PPSSPP 2.0.1`, vista **1280x720 cheia** (1270/1280 linhas, 720/720 colunas), animou **87,55%** |
+
+O `ShatteredPD` (Java SE de desktop) também foi **recusado** pelo `giochi-j2me
+--rodar` no X55 (manifesto sem `MIDlet-N`), e o `giochi-ps2` recusou o `.iso`
+sem BIOS — os dois como esperado.
+
+**A rotação que o `glcore` não faz, e o `gl` + `gl_sdl` que faz (jogo, não só
+menu).** O `glcore` desenha no buffer retrato 720x1280 sem girar — o conteúdo
+sai como 720x480 no buffer (paisagem escalada para caber na largura; o usuário
+em paisagem vê deitado). É o comportamento documentado em `docs/retroarch.md`
+§5-A: o `glcore` usa KMS/EGL próprio e não passa pelo patch de rotação do SDL2.
+Medido agora com um **core rodando** (GBA, mgba) e o overlay
+`video_driver = "gl"` + `video_context_driver = "gl_sdl"`:
+
+```text
+INFO: KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+INFO: KMSDRM: apresentando em 1280x720 (o painel e' 720x1280)
+INFO: KMSDRM: FBO de 1280x720 criado para o app
+[INFO] [GL] Found GL context: "gl_sdl".
+[INFO] [GL] Vendor: Mesa, Renderer: Mali-G52 r1 (Panfrost).
+[INFO] [GL] Version: OpenGL ES 3.1 Mesa 24.0.9.
+[INFO] [Core] Geometry: 240x160, Aspect: 1.500, FPS: 59.73
+```
+
+Captura da vista: 1280x720, **100% de conteúdo em x e em y**, animou 9,32%,
+`rc=0` (o TERM do timeout encerrou limpo). O `giochi-retro --rodar` continua
+com `glcore` (o cfg do pacote não muda): a receita para um jogo girado é o
+cfg do usuário com `gl` + `gl_sdl` (ou o overlay do launcher), como o
+`docs/retroarch.md` §5-A já dizia — a diferença é que agora está medido com
+jogo, não só com o menu RGUI.
+
 ## 2. O RetroArch r5 (→ r6 para o R35S)
 
 `scripts/retroarch-build.sh` passou de `r4` para **`r5`**:
@@ -423,9 +473,9 @@ vazio): `giochi-retro --instalar <r5|r6.tar.gz>`.
   `/user/retroarch/.config/retroarch/saves/Azahar/Azahar`.
 - **Vita3K/Cemu** — bloqueados antes de qualquer tentativa de jogo (Vulkan/GL e
   libudev/firmware).
-- **Java ME (J2ME) no aparelho**: o MIDlet mínimo abriu e animou no R35S
-  (§1.8, `docs/j2me.md` §7); fps, RAM do JVM, áudio, controle e um jogo MIDlet
-  real continuam sem medição. E nada rodou no X55/X35H com o r6/r3.
+- **Java ME (J2ME) no aparelho**: o MIDlet mínimo abriu e animou no R35S e no
+  X55 (§1.8 e §1.9, `docs/j2me.md` §7); fps, RAM do JVM, áudio, controle e um
+  jogo MIDlet real continuam sem medição. No **X35H** nada rodou com o r6/r3.
 - **A imagem de release não tem estes wrappers**: o cartão do X55 recebeu os
   wrappers e o r5 por SSH; ela é de 20/12 (`d78628b`). O próximo build do
   `main` os inclui.

@@ -268,11 +268,16 @@ que sobra no log é `snd_seq_open failed` (MIDI), benigno.
 
 **O que isso é:** a contraprova do patch de rotação do SDL2 num app
 independente — quem roda por SDL2 KMSDRM recebe o giro, quem não passa por ele
-(`glcore`) não recebe. **O que isso não é:** prova de jogo por `gl` + `gl_sdl`.
-O menu RGUI é a única coisa medida com essa combinação (não havia core baixado
-no aparelho nesta rodada), e por isso o `retroarch.cfg` do pacote continua
-`glcore`. Quem precisar de RetroArch girado tem, aqui, a configuração a testar
-— e a saber que o `glcore` pode falhar dependendo do contexto que recebe.
+(`glcore`) não recebe. **Jogo por `gl` + `gl_sdl` — medido no X55 em
+30/12/2026** (GBA Minish Cap, core mgba, `--appendconfig
+"$RA_CFG|/tmp/ra-gl.cfg"` com o overlay `gl` + `gl_sdl`): `[GL] Found GL
+context: "gl_sdl"`, `KMSDRM: FBO de 1280x720 criado para o app`, `Vendor:
+Mesa, Renderer: Mali-G52 r1 (Panfrost)`, `Geometry 240x160 · 59,73 fps`;
+captura da vista **1280x720, 100% de conteúdo em x e em y**, animou 9,32%,
+`rc=0` (TERM encerrou limpo). O `retroarch.cfg` do pacote continua `glcore`
+(o `giochi-retro --rodar` não gira); quem precisar de RetroArch girado põe
+`gl` + `gl_sdl` no cfg do usuário (ou no overlay do launcher), e sabe que o
+`glcore` pode falhar dependendo do contexto que recebe.
 
 Se um dia o `linuxraw` for necessário (não há motivo hoje), ele exige
 `/dev/tty0` explícito **e** o `bwrap` sem `--new-session` nos ports libretro —
