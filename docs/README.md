@@ -8,6 +8,13 @@
   ninguém compilar.
 - [Notas da versão v0.2.0](release-v0.2.0.md) — o que mudou, o que foi **provado** e o
   que **não** foi. Comece por aqui se está chegando agora.
+- **[Manifesto de portabilidade](manifesto-portabilidade.md)** — **para quem faz
+  jogos**: o que o Giochi garante, o que não existe, a matriz dos três aparelhos
+  (RAM, tela, GPU) e as dez regras para o jogo não pedir demais nem de menos.
+- **[Tutorial: portar um jogo para o Giochi](tutorial-portar-jogo.md)** — passo a
+  passo do código ao `.giochi` assinado: compilar aarch64 (ARMv8.0), janela e
+  rotação, `Giochi Gamepad`, áudio, saves em `/user`, `metadata.json`,
+  `forge.json`, empacotar, instalar e testar no aparelho.
 - [Arquitetura](architecture.md) — como o Buildroot, os devices e o workflow se encaixam.
 - [Adicionar um dispositivo](adding-a-device.md) — passo a passo para Powkiddy X55, Steam Deck ou novo hardware.
 - [Build local](building-locally.md) — como compilar no Linux/WSL2 e quais variáveis usar.

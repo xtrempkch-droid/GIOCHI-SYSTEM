@@ -199,24 +199,35 @@ pacote no aparelho. O pedido formal à equipe do app está em
 | Patch do cage contra `cage-0.2.0/output.c` | `patch -p1 --dry-run -F0` limpo; a ordem dos includes compila limpa contra os headers reais do wlroots 0.18.2 (`-Werror -Wundef`), e a ordem errada reproduz os três erros do CI |
 | `giochi-compat` (decisão, `--check`, DRM ocupado, `--forcar-*`, `SDL_VIDEODRIVER`) e `giochi-elf-needs` (ELF sintético com `DT_NEEDED`, estático, não-ELF) e `giochi-compat-filho` (morre com SIGKILL do pai) | `tests/compat.test.mjs` — 21 casos verdes |
 
+## O que foi medido depois (27–30/12/2026)
+
+- **O build com `GIOCHI_WITH_COMPAT=1` fechou nos quatro aparelhos.** O run
+  `52053546389` (estável, 27/12) parou no include do `drm.h` (corrigido acima);
+  depois da correção, o run `52057882266` (estável) e o `52069961535` (ALFA)
+  saíram **4/4 success** com `GIOCHI_WITH_COMPAT=1` + `PORTMASTER=1` nos
+  handhelds. Desde 29/12/2026 é assim que a imagem de release dos handhelds é
+  construída (o `qemu-aarch64` continua sem compat).
+- **O `satryn` rodou pelo cage no X55**, em 30/12/2026, com a imagem
+  `main-9a78acd` (0.1.7.1), DRM liberado pelo `dev-free-console`:
+  `giochi-compat --check` → `pede: visual=1 — X11 (libX11.so.6 libGL.so.1)`,
+  cage/Xwayland/GLX/udev presentes; o jogo abriu com `--video-driver GLES2`
+  (`OpenGL ES 2.0 Renderer: softpipe`), a captura mostrou conteúdo de tela cheia
+  no buffer retrato (1241/1280 linhas, 705/720 colunas; bandas verticais), e
+  botões injetados no `Giochi Gamepad` mudaram o quadro (10,78% → 27,25% →
+  11,16% dos pixels); `dmesg` com **0** falhas de página do panfrost.
+- **O tamanho da tela no Xwayland com o output girado** foi observado na mesma
+  rodada: o jogo desenhou em tela cheia (o layout herdou a caixa girada).
+- **Entrada dentro do cage** funcionou pelo `Giochi Gamepad` virtual (o Godot 3
+  abriu com `JoypadLinux: udev enabled and loaded successfully` e respondeu aos
+  botões injetados).
+
 ## O que **não** foi medido ainda
 
-- **Nenhum build completo com `GIOCHI_WITH_COMPAT=1`.** O CI já foi até o
-  cage/lua: o run `52053546389` (estável, 27/12/2026) compilou wlroots/wayland
-  e morreu no `cage` por causa do include do `drm.h` (corrigido — ver "Rotação do
-  painel"); o que falta é a imagem inteira terminar (mesa/GLX, Xwayland, libs
-  X11) e o tamanho real do artefato.
-- **Nada rodou no aparelho pelo cage.** O satryn foi testado com um Xorg
-  temporário (ver o relato da sessão), não com o Xwayland do cage.
-- **O tamanho da tela no Xwayland com o output girado (1280x720)** não foi
-  observado: o patch do cage transforma o output, e o layout do Xwayland deve
-  herdar a caixa girada — mas isso é expectativa, não medição.
-- **Entrada (gamepad/teclado) dentro do cage**: o cage usa libinput/udev; o
-  `Giochi Gamepad` virtual (`uinput`) deve aparecer, e o Godot 3 lê evdev/udev
-  por conta própria — não medido.
-- **Áudio e desempenho** sob Xwayland (o satryn sob Xorg mediu ~60 fps com
-  `vblank_mode=0`; o GLX do Xwayland tem outro caminho).
-- **O workflow do CI já liga `GIOCHI_WITH_COMPAT=1` nos handhelds** (e `0` no
-  `qemu-aarch64`) — e o build estável (`113b419`) chegou até o `cage` antes de
-  parar no include do `drm.h`; com a correção, o próximo run é que vai dizer se
-  Xwayland/GLX/Mesa compilam até o fim e qual o tamanho real da imagem.
+- **GLX acelerado / desempenho sob Xwayland**: no Mesa 24.0.9 estável o `glamor`
+  do Xwayland não inicializou e caiu para software (`softpipe`); o jogo abriu e
+  respondeu, mas não há número de fps com GPU nesse caminho. O Mesa 26.3.3 ALFA
+  (GL 3.3 Core na X55/X35H) ainda não foi testado com um jogo X11 sob o cage.
+- **Outros jogos X11/Wayland** além do `satryn` (Godot 4, Unity, etc.).
+- **R35S e X35H** com o cage (a mesma imagem tem compat, mas a medição de
+  30/12 foi só na X55).
+- **Áudio dentro do cage** (o satryn não teve o som verificado nessa rodada).

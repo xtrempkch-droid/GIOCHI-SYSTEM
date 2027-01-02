@@ -108,3 +108,4 @@ import "./compat.test.mjs";
 import "./update.test.mjs";
 import "./tamanho-arquivo.test.mjs";
 import "./verifica-lse.test.mjs";
+import "./manifesto-portabilidade.test.mjs";

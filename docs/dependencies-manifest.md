@@ -27,8 +27,8 @@ Consequência: a escolha anterior por YAML fica revertida. O arquivo **não** se
 | Chave | Tipo | Valores |
 | --- | --- | --- |
 | `arch` | enum | `aarch64` |
-| `runtime` | enum | `godot` \| `retroarch` \| `proton` |
-| `graphics_api_min` | enum | `gles2` \| `gles3` \| `vulkan` |
+| `runtime` | enum | `godot` \| `retroarch` \| `proton` \| `native` |
+| `graphics_api_min` | enum | `none` \| `gles2` \| `gles3` \| `vulkan` |
 | `graphics_api_fallback` | enum | `gles2` \| `gles3` |
 | `godot_version` | string | `^[0-9]+\.[0-9]+$` |
 | `ram_min_mb` | inteiro ≥ 0 | |
@@ -67,14 +67,24 @@ O veredito é **calculado**, nunca declarado. Compara `forge.json` × `device_pr
 - `Parcial` — algo entre 80% e 100% do recurso (`NEAR_LIMIT_RATIO = 0.80`), sinalizado como risco de swap;
 - `Incompatível` — alguma exigência não atendida.
 
-O veredito é o **pior caso** e lista **todas** as exigências não atendidas, nunca só a primeira. `vulkan` em `graphics_api_min` é sempre incompatível: o aparelho só tem GLES 3.x (3.0 como piso; 3.1 é o esperado no panfrost, ainda não medido).
+O veredito é o **pior caso** e lista **todas** as exigências não atendidas, nunca só a primeira. `vulkan` em `graphics_api_min` é sempre incompatível no caminho padrão: o parque medido entrega **GLES 3.1** (Mesa 24.0.9/panfrost); o Mesa 26.3.3 **ALFA** traz OpenGL 3.3 Core e PanVK só na X55/X35H, e é opt-in — não muda o classificador padrão.
+
+`runtime: godot` é **Incompatível** nos três aparelhos medidos (`godot_runtime: false`): nenhum build oficial do Godot tem KMSDRM e o runtime não está na imagem. Quem exporta Godot deve declarar `runtime: native` e usar o wrapper `giochi-compat` (ver [compat-x11-wayland.md](compat-x11-wayland.md)).
 
 **Decisão do time do app (04/11/2026):** o Godot 4 deles usa o renderizador **Compatibility (GLES3)**, e a imagem **não** declara Vulkan. Isso não é economia de espaço — é contrato: se algum `forge.json` declarar `graphics_api_min: vulkan`, o validador recusa o app, e esse é o comportamento desejado. Se o Godot só abrir em Forward+, o problema é de renderizador padrão deles, não da imagem.
 
-## Estado
+## Estado (atualizado em 30/12/2026)
 
-Nada implementado. `Giochi app/` e `Giochi os/` estão **vazias**. Não existe `forge.json` neste repositório, e `build-device.sh` ainda não aceita `--apps-manifest`.
+O contrato está **implementado** do lado do `Giochi app`: o schema
+`forge.schema.json`, o validador e o `giochi-forge check --device
+x55|x35h|x35s|rk3326-1gb|…` usam perfis embutidos (RAM e painel medidos) e
+calculam `Compatível` / `Parcial` / `Incompatível`. Os valores da tabela e o
+guia de preenchimento estão em
+[`GIOCHI-APP/docs/forge.md`](https://github.com/xtrempkch-droid/GIOCHI-APP/blob/main/docs/forge.md).
 
-## O que falta decidir depois
-
-O `Giochi System` ainda não gera `device_profile.json`. Sem ele não há com o que comparar, então o próximo passo natural é: schema do `device_profile.json` → gerador a partir de `device.json` → leitor de `forge.json`.
+O `Giochi System` **ainda não gera** `/user/.giochi/device_profile.json` no
+aparelho; os perfis usados hoje vêm do `Giochi app` (tabela embutida) e aceitam
+`--profile device_profile.json` para um perfil medido novo. Um manifesto de
+referência para criadores está em
+[`manifesto-portabilidade.md`](manifesto-portabilidade.md), com o passo a passo
+em [`tutorial-portar-jogo.md`](tutorial-portar-jogo.md).
