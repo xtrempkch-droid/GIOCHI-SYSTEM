@@ -9,6 +9,14 @@
 > `bin/`, definido em
 > [docs/pacote.md](https://github.com/xtrempkch-droid/GIOCHI-APP/blob/main/docs/pacote.md).
 
+**Se você não programa:** não precisa decorar os comandos de compilação. Se o
+seu jogo já tem um export **Linux arm64/aarch64** (Godot, itch.io, engine com
+essa opção), o caminho é só organizar a pasta, preencher `metadata.json` e
+`forge.json`, empacotar (Passo 5) e testar no aparelho (Passo 6). Se o jogo só
+existe em Windows/x86_64 ou é um `.jar` Java SE, o Passo 1 mostra o que pedir a
+quem programa. Se o que você tem é uma **ROM** de console, nem precisa portar:
+pule para a tabela abaixo.
+
 ## O que você vai produzir
 
 ```text
